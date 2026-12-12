@@ -6,6 +6,7 @@ import {
   getDailyEventCount,
 } from "@src/api/event.js";
 import { logout } from "@src/api/user.js";
+import { Avatar } from "@src/components/Avatar.jsx";
 import { Favorite } from "@src/modules/favorite";
 import { openUserAssetsLogModal } from "@src/modules/user-assets-log";
 import { getUserAssetsWithSync } from "@src/services/userAssetsSync.js";
@@ -53,8 +54,17 @@ export function UserCard() {
       // 授权和加载失败状态沿用首页用户信息的卡片外观
       if (!authorized) {
         return (
-          <div className="tg-bg-content tg-border-card my-2 rounded-xl shadow-sm transition-shadow hover:shadow-md">
-            <UserAssetsFeedback result={state.assetsError} onRetry={loadUserAssets} />
+          <div className="tg-bg-content tg-border-card my-2 flex items-center rounded-xl shadow-sm transition-shadow hover:shadow-md">
+            {state.assetsError.unauthorized && (
+              <Avatar
+                src="https://tinygrail.com/icon.png"
+                alt="小圣杯"
+                className="my-3 ml-3 shrink-0"
+              />
+            )}
+            <div className="min-w-0 flex-1 text-balance">
+              <UserAssetsFeedback result={state.assetsError} onRetry={loadUserAssets} />
+            </div>
           </div>
         );
       }
