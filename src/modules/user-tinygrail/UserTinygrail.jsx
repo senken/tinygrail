@@ -121,9 +121,10 @@ function createUserTinygrailModal({
   const { setState: setTitleState, destroy: destroyTitle } = createMountedComponentWithStore(
     titleContainer,
     storeKey,
-    (state) => {
+    (state, setState) => {
       const { id, name, nickname, balance, lastIndex, assets, avatar, state: userState } =
         state || {};
+      const abbreviateBalance = state?.abbreviateBalance ?? true;
 
       if (state?.assetsError) return <div />;
 
@@ -151,6 +152,8 @@ function createUserTinygrailModal({
           name={name}
           nickname={nickname}
           balance={balance}
+          abbreviateBalance={abbreviateBalance}
+          onToggleAbbreviate={() => setState({ abbreviateBalance: !abbreviateBalance })}
           lastIndex={lastIndex}
           assets={assets}
           avatar={avatar}

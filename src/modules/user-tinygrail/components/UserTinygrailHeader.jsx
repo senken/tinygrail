@@ -9,6 +9,8 @@ import { getCachedUserAssets, isGameMaster } from "@src/utils/session.js";
  * @param {string} props.name - 用户名称
  * @param {string} props.nickname - 用户昵称
  * @param {number} props.balance - 余额
+ * @param {boolean} props.abbreviateBalance - 是否缩略显示余额
+ * @param {Function} props.onToggleAbbreviate - 切换余额显示方式
  * @param {number} props.assets - 总资产
  * @param {string} props.avatar - 头像URL
  * @param {number} props.state - 用户状态
@@ -23,6 +25,8 @@ export function UserTinygrailHeader({
   name,
   nickname,
   balance,
+  abbreviateBalance = true,
+  onToggleAbbreviate,
   lastIndex,
   assets,
   avatar,
@@ -44,25 +48,17 @@ export function UserTinygrailHeader({
   // 判断用户是否被封禁
   const isBanned = state === 666;
 
-  // 管理余额缩略状态
-  let abbreviateBalance = true;
   const balanceButton = (
     <button
       className="flex items-center gap-1 border-none bg-transparent p-0 text-xs font-medium opacity-60 transition-opacity hover:opacity-80"
       title={abbreviateBalance ? "显示完整金额" : "显示缩略金额"}
       aria-label="切换缩略显示"
+      onClick={onToggleAbbreviate}
     >
       <span>余额: {formatCurrency(balance, "₵", 2, abbreviateBalance)}</span>
       <ArrowRightLeftIcon className="h-3 w-3" />
     </button>
   );
-
-  balanceButton.onclick = () => {
-    abbreviateBalance = !abbreviateBalance;
-    balanceButton.querySelector("span").textContent =
-      `余额: ${formatCurrency(balance, "₵", 2, abbreviateBalance)}`;
-    balanceButton.title = abbreviateBalance ? "显示完整金额" : "显示缩略金额";
-  };
 
   return (
     <div id="tg-user-tinygrail-header" className={`pt-1 ${bgClassName}`}>

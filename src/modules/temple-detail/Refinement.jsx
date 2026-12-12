@@ -1,6 +1,7 @@
 import { fetchRefinement, refineCharacter } from "@src/api/magic.js";
 import { getStorageItem, setStorageItem } from "@src/utils/storage.js";
 import { XIcon } from "@src/icons";
+import { formatNumber } from "@src/utils/format.js";
 import { openModal } from "@src/utils/modalManager.js";
 import { startReveal } from "./RefinementReveal.jsx";
 import "./refinement.css";
@@ -79,6 +80,7 @@ function History({ panel, rows, more, busy }) {
 
 export function openRefinement({ characterId, name, imageUrl, onUpdate }) {
   const root = <div className="rf-panel" />;
+  const wallet = <span />;
   let animate =
     getStorageItem(
       "refine-motion",
@@ -119,11 +121,14 @@ export function openRefinement({ characterId, name, imageUrl, onUpdate }) {
         rows = panel.History;
         settled = action === "submit";
         if (settled && rows[0].Outcome === 4) mode = 0;
+        // 结算后马上更新余额，完整重绘要等结果弹窗关闭。
+        const balance = formatNumber(panel.Balance) + " cc";
+        wallet.textContent = "余额 " + balance;
         onUpdate(panel);
         if (reveal) {
           await reveal.ready;
           const row = rows[0];
-          await reveal.show(row, results[row.Outcome], states[row.Outcome], fee(row.Cost));
+          await reveal.show(row, results[row.Outcome], states[row.Outcome], fee(row.Cost), balance);
         }
       }
     } catch (e) {
@@ -297,7 +302,7 @@ export function openRefinement({ characterId, name, imageUrl, onUpdate }) {
                 )}
               </div>
               <div className="rf-line rf-wallet">
-                <span>余额 {number(Math.floor(panel.Balance))} cc</span>
+                {wallet}
                 <span>每次消耗 1 股</span>
               </div>
               <div className="rf-submit">

@@ -75,7 +75,7 @@ export function startReveal(root, title, level, animate) {
 
   return {
     ready,
-    async show(row, result, state, fee) {
+    async show(row, result, state, fee, balance) {
       if (!dialog.isConnected) return;
       dialog.removeEventListener("cancel", cancel);
       const done = new Promise((resolve) =>
@@ -99,6 +99,7 @@ export function startReveal(root, title, level, animate) {
             </div>
             <div className="rf-effect">下一次 · {state}</div>
             <div className="rf-paid">消耗 {fee} 和 1 股固定资产</div>
+            <div className="rf-paid">剩余余额 {balance}</div>
           </div>
           {back}
         </div>

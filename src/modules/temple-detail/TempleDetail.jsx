@@ -10,6 +10,7 @@ import { openScratchCardModal } from "@src/modules/scratch-card/index.js";
 import { openStarForcesModal } from "@src/modules/star-forces/index.js";
 import { openStardustModal } from "@src/modules/stardust/index.js";
 import { openTempleSearchModal } from "@src/modules/temple-search/index.js";
+import { syncCurrentUserBalance } from "@src/services/userAssetsSync.js";
 import { createMountedComponent } from "@src/utils/createMountedComponent.js";
 import { dataURLtoBlob, hashDataURL } from "@src/utils/image.js";
 import {
@@ -189,7 +190,8 @@ export function TempleDetail({ temple, characterName, imageOnly = false }) {
         characterId: templeData.CharacterId,
         name: characterName || templeData.CharacterName,
         imageUrl,
-        onUpdate: ({ Refine, Assets, Sacrifices }) => {
+        onUpdate: ({ Refine, Assets, Sacrifices, Balance }) => {
+          syncCurrentUserBalance(templeData.UserId, Balance);
           setState({ templeData: { ...templeData, Refine, Assets, Sacrifices } });
         },
       });
