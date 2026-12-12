@@ -1,5 +1,5 @@
 import { changeTempleCover, destroyTemple, linkTemples, resetTempleCover } from "@src/api/chara.js";
-import { chaosCube, refineCharacter } from "@src/api/magic.js";
+import { chaosCube } from "@src/api/magic.js";
 import { buildOssUrl, getOssSignature, uploadToOss } from "@src/api/oss.js";
 import { TempleLink } from "@src/components/TempleLink.jsx";
 import { openAttackModal } from "@src/modules/attack/index.js";
@@ -11,12 +11,17 @@ import { openStarForcesModal } from "@src/modules/star-forces/index.js";
 import { openStardustModal } from "@src/modules/stardust/index.js";
 import { openTempleSearchModal } from "@src/modules/temple-search/index.js";
 import { createMountedComponent } from "@src/utils/createMountedComponent.js";
-import { formatNumber } from "@src/utils/format.js";
 import { dataURLtoBlob, hashDataURL } from "@src/utils/image.js";
-import { closeModal, openConfirmModal, openModal, openAlertModal } from "@src/utils/modalManager.js";
+import {
+  closeModal,
+  openConfirmModal,
+  openModal,
+  openAlertModal,
+} from "@src/utils/modalManager.js";
 import { getLargeCover, normalizeAvatar } from "@src/utils/oos.js";
 import { getCachedUserAssets } from "@src/utils/session.js";
 import { showError, showSuccess, showWarning } from "@src/utils/toastManager.jsx";
+import { openRefinement } from "./Refinement.jsx";
 import { TempleActions } from "./components/TempleActions.jsx";
 import { TempleImage } from "./components/TempleImage.jsx";
 import { TempleInfo } from "./components/TempleInfo.jsx";
@@ -180,47 +185,15 @@ export function TempleDetail({ temple, characterName, imageOnly = false }) {
     };
 
     // 精炼圣殿
-    const handleRefine = () => {
-      const cost = Math.pow(1.3, templeData.Refine) * 10000;
-
-      openConfirmModal({
-        title: "精炼圣殿",
-        message: `确定要消耗1股固定资产和${formatNumber(cost, 0)}cc进行精炼？`,
-        onConfirm: async () => {
-          try {
-            const result = await refineCharacter(templeData.CharacterId);
-            if (!result.success) {
-              showError(result.message);
-              return;
-            }
-
-            openAlertModal({ message: result.data });
-
-            // 根据结果更新temple对象
-            if (result.data.indexOf("成功") !== -1) {
-              setState({
-                templeData: {
-                  ...templeData,
-                  Refine: templeData.Refine + 1,
-                  Assets: templeData.Assets - 1,
-                },
-              });
-            } else if (result.data.indexOf("失败") !== -1) {
-              setState({
-                templeData: {
-                  ...templeData,
-                  Refine: 0,
-                  Assets: templeData.Assets - 1,
-                },
-              });
-            }
-          } catch (error) {
-            console.error("精炼失败:", error);
-            showError("精炼失败");
-          }
+    const handleRefine = () =>
+      openRefinement({
+        characterId: templeData.CharacterId,
+        name: characterName || templeData.CharacterName,
+        imageUrl,
+        onUpdate: ({ Refine, Assets, Sacrifices }) => {
+          setState({ templeData: { ...templeData, Refine, Assets, Sacrifices } });
         },
       });
-    };
 
     // 打开虚空道标搜索弹窗
     const openPostSearchModal = () => {

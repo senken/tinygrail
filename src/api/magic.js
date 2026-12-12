@@ -1,32 +1,19 @@
-import { post } from "@src/utils/http.js";
+import { get, post } from "@src/utils/http.js";
 
-/**
- * 精炼角色
- * @param {number} characterId - 角色ID
- * @returns {Promise<Object>} 精炼结果
- */
-export async function refineCharacter(characterId) {
-  try {
-    const data = await post(`magic/refine/${characterId}`);
+export async function fetchRefinement(characterId, before = 0) {
+  const data = await get(`magic/refine/v2/${characterId}`, { before }, { cache: false });
+  if (data?.State !== 0 || !data.Value) throw new Error(data?.Message || "无法读取精炼记录");
+  return data.Value;
+}
 
-    if (!data || data.State !== 0) {
-      return {
-        success: false,
-        message: data?.Message || "精炼失败",
-      };
-    }
-
-    return {
-      success: true,
-      data: data.Value,
-    };
-  } catch (error) {
-    console.error("精炼失败:", error);
-    return {
-      success: false,
-      message: "精炼失败",
-    };
-  }
+export async function refineCharacter(characterId, mode, quote, acceptLegacyRisk) {
+  const data = await post(`magic/refine/v2/${characterId}`, {
+    Mode: mode,
+    Quote: quote,
+    AcceptLegacyRisk: acceptLegacyRisk,
+  });
+  if (data?.State !== 0 || !data.Value) throw new Error(data?.Message || "请刷新后核对精炼记录");
+  return data.Value;
 }
 
 /**

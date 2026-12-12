@@ -22,8 +22,12 @@ export function TempleInfo({ templeData }) {
     <div id="tg-temple-info" className="flex flex-col gap-2 px-4 pb-2 pt-2">
       {/* 进度条 */}
       <div id="tg-temple-info-progress" className="flex w-full flex-col gap-1">
-        <div className="text-sm opacity-60">
-          {formatNumber(templeData.Assets ?? 0, 0)} / {formatNumber(templeData.Sacrifices ?? 0, 0)}
+        <div className="flex justify-between text-sm opacity-60">
+          <span>
+            {formatNumber(templeData.Assets ?? 0, 0)} /{" "}
+            {formatNumber(templeData.Sacrifices ?? 0, 0)}
+          </span>
+          {templeData.Refine > 0 && <strong>精炼 +{templeData.Refine}</strong>}
         </div>
         <ProgressBar
           value={templeData.Assets ?? 0}
