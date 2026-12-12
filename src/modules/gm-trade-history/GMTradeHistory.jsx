@@ -1,5 +1,5 @@
 import { createMountedComponent } from "@src/utils/createMountedComponent.js";
-import { getUserTradeHistory } from "@src/api/user.js";
+import { getUserTradeCount, getUserTradeHistory } from "@src/api/user.js";
 import { getCharacterTradeHistory } from "@src/api/chara.js";
 import { createRequestManager } from "@src/utils/requestManager.js";
 import { formatCurrency, formatDateTime } from "@src/utils/format.js";
@@ -36,7 +36,13 @@ export function GMTradeHistory({ userId, characterId, onUserClick, onCharacterCl
       return <div className="p-4 text-center">加载失败</div>;
     }
 
-    const { items = [], totalPages = 0, currentPage = 1 } = tradeHistoryData;
+    const { items = [], totalPages = 0, currentPage = 1, totalItems, countPending,
+      countReady, countCached, hasNextPage } = tradeHistoryData;
+    const tracking = isUserMode && countReady !== undefined;
+    const pages = tracking && !countReady ? currentPage + Number(!!hasNextPage) : totalPages;
+    const summary = countReady || countCached
+      ? `共 ${totalItems.toLocaleString()} 条交易 · ${totalPages.toLocaleString()} 页`
+      : "";
 
     // 分页处理
     const handlePageChange = (page) => {
@@ -45,6 +51,22 @@ export function GMTradeHistory({ userId, characterId, onUserClick, onCharacterCl
 
     return (
       <div>
+        {tracking && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-gray-500 dark:text-gray-400" role="status">
+            <span>第 {currentPage} 页</span>
+            {summary && <span>{summary}</span>}
+            {!countReady && (
+              <span>{countPending ? (countCached ? "更新中…" : "正在统计总页数…")
+                : (countCached ? "上次统计，更新失败" : "暂时无法统计总页数")}</span>
+            )}
+            {!countReady && !countPending && (
+              <button className="tg-link" onClick={() => loadTradeHistoryPage(currentPage)}>重试</button>
+            )}
+            {countReady && currentPage < totalPages && (
+              <button className="tg-link" onClick={() => handlePageChange(totalPages)}>末页</button>
+            )}
+          </div>
+        )}
         {items.length > 0 ? (
           <div>
             {/* 交易记录列表 */}
@@ -104,11 +126,11 @@ export function GMTradeHistory({ userId, characterId, onUserClick, onCharacterCl
             </div>
 
             {/* 分页 */}
-            {totalPages > 1 && (
+            {pages > 1 && (
               <div className="mt-4">
                 <Pagination
                   current={currentPage}
-                  total={totalPages}
+                  total={pages}
                   onChange={(page) => handlePageChange(page)}
                 />
               </div>
@@ -121,10 +143,35 @@ export function GMTradeHistory({ userId, characterId, onUserClick, onCharacterCl
     );
   });
 
+  // 统计只更新当前视图；翻页或关闭后丢弃旧响应。
+  let snapshotId = 0;
+  let generation = 0;
+  let timer;
+  const pollCount = (data, request, attempt = 0) => {
+    if (!data.countPending || data.countReady || !data.snapshotId) return;
+    timer = setTimeout(async () => {
+      const active = () => request === generation && container.isConnected;
+      if (!active()) return;
+      try {
+        const count = await getUserTradeCount(userId, data.snapshotId, data.itemsPerPage);
+        if (!active()) return;
+        if (count.countPending && attempt < 65) {
+          pollCount(data, request, attempt + 1);
+          return;
+        }
+        setState({ tradeHistoryData: { ...data, ...count, countPending: false } });
+      } catch {
+        if (active()) setState({ tradeHistoryData: { ...data, countPending: false } });
+      }
+    }, Math.min(1000 * (attempt + 1), 4000));
+  };
+
   // 加载交易记录分页
   const loadTradeHistoryPage = (page) => {
+    clearTimeout(timer);
+    const request = ++generation;
     const apiCall = isUserMode
-      ? getUserTradeHistory(userId, page, 48)
+      ? getUserTradeHistory(userId, page, 48, snapshotId)
       : getCharacterTradeHistory(characterId, page, 48);
 
     requestManager.execute(
@@ -132,6 +179,10 @@ export function GMTradeHistory({ userId, characterId, onUserClick, onCharacterCl
       (result) => {
         if (result.success) {
           setState({ tradeHistoryData: result.data });
+          if (isUserMode) {
+            snapshotId = result.data.snapshotId;
+            pollCount(result.data, request);
+          }
           scrollToTop(container);
         } else {
           setState({ tradeHistoryData: { error: true } });

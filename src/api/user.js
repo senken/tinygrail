@@ -255,10 +255,10 @@ export async function unbanUser(username) {
  * @param {number} [pageSize=48] - 每页数量
  * @returns {Promise<Object>} 交易记录
  */
-export async function getUserTradeHistory(userId, page = 1, pageSize = 48) {
+export async function getUserTradeHistory(userId, page = 1, pageSize = 48, snapshotId = 0) {
   try {
     const url = `chara/user/history/${userId}/${page}/${pageSize}`;
-    const data = await get(url);
+    const data = await get(url, snapshotId ? { snapshotId } : {});
 
     if (!data || data.State !== 0 || !data.Value) {
       return {
@@ -275,6 +275,11 @@ export async function getUserTradeHistory(userId, page = 1, pageSize = 48) {
         totalPages: data.Value.TotalPages,
         totalItems: data.Value.TotalItems,
         itemsPerPage: data.Value.ItemsPerPage,
+        snapshotId: data.Value.SnapshotId,
+        hasNextPage: data.Value.HasNextPage,
+        countPending: data.Value.CountPending,
+        countReady: data.Value.CountReady,
+        countCached: data.Value.CountCached,
       },
     };
   } catch (error) {
@@ -284,4 +289,16 @@ export async function getUserTradeHistory(userId, page = 1, pageSize = 48) {
       message: "获取用户交易记录失败",
     };
   }
+}
+
+export async function getUserTradeCount(userId, snapshotId, size) {
+  const data = await get(`chara/user/history-count/${userId}/${snapshotId}/${size}`);
+  if (data?.State !== 0 || !data.Value) throw new Error("交易总数暂不可用");
+  return {
+    totalItems: data.Value.TotalItems,
+    totalPages: data.Value.TotalPages,
+    countPending: data.Value.CountPending,
+    countReady: data.Value.CountReady,
+    countCached: data.Value.TotalItems != null,
+  };
 }
