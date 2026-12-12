@@ -10,6 +10,7 @@
  * @param {string} props.padding - 内容区域的padding类名
  * @param {string} props.navBgClass - 导航栏背景颜色类名，默认'tg-bg-content'
  * @param {string} props.contentBgClass - 内容区域背景颜色类名，默认'tg-bg-content'
+ * @param {HTMLElement} props.actions - 固定在可滚动标签右侧的操作区
  * @param {JSX.Element} props.icon - 导航右侧的图标
  * @param {Function} props.onIconClick - 图标点击回调
  */
@@ -23,6 +24,7 @@ export function Tabs({
   padding = "px-1 py-3",
   navBgClass = "tg-bg",
   contentBgClass = "tg-bg",
+  actions = null,
   icon = null,
   onIconClick = null,
 }) {
@@ -68,6 +70,7 @@ export function Tabs({
               </button>
             ))}
           </div>
+          {actions}
           {icon && (
             <div className="flex flex-shrink-0 items-center">
               <button

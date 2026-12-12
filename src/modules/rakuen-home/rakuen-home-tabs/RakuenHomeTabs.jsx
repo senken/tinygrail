@@ -1,6 +1,7 @@
 import { Tabs } from "@src/components/Tabs.jsx";
 import { createMyAssetsTab } from "@src/modules/user-tinygrail/UserTinygrail.jsx";
 import { getStoreState, subscribeStore } from "@src/utils/store.js";
+import { ReleaseNotesButton } from "../release-notes/ReleaseNotes.jsx";
 import { USER_CARD_STORE_KEY } from "../user-card/constants.js";
 import { HomeTab } from "./components/HomeTab.jsx";
 import { HotTab } from "./components/HotTab.jsx";
@@ -14,6 +15,7 @@ import { STTab } from "./components/STTab.jsx";
  */
 export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
   const container = <div id="tg-rakuen-home-tabs" />;
+  const releaseNotes = <ReleaseNotesButton />;
 
   let activeKey = "home";
   let username;
@@ -116,6 +118,7 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
         }}
         sticky={true}
         size={size}
+        actions={releaseNotes}
         icon={searchIcon}
         onIconClick={onSearchClick}
       />
