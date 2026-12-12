@@ -6,6 +6,7 @@ import { GMTradeHistory } from "@src/modules/gm-trade-history/GMTradeHistory.jsx
 import { openTempleModal } from "@src/modules/temple-detail/TempleDetail.jsx";
 import { getUserAssetsWithSync } from "@src/services/userAssetsSync.js";
 import { createMountedComponentWithStore } from "@src/utils/createMountedComponentWithStore.js";
+import { formatCurrency } from "@src/utils/format.js";
 import { openConfirmModal, openModal } from "@src/utils/modalManager.js";
 import { createRequestManager } from "@src/utils/requestManager.js";
 import { scrollToTop } from "@src/utils/scroll.js";
@@ -27,9 +28,16 @@ import { getUserTinygrailStoreKey } from "./constants.js";
  * @param {string} options.stickyTop - 粘性定位的top值
  * @param {string} options.modalId - 弹窗ID
  * @param {string} options.bgClassName - 背景色类名
- * @returns {Object} { title: HTMLElement, content: HTMLElement }
+ * @param {Object} [options.homeAssets] - 首页已确认的当前用户资产
+ * @returns {Object} { title: HTMLElement, content: HTMLElement, destroy: Function }
  */
-function createUserTinygrailModal({ username, stickyTop = null, modalId = null, bgClassName = "" }) {
+function createUserTinygrailModal({
+  username,
+  stickyTop = null,
+  modalId = null,
+  bgClassName = "",
+  homeAssets = null,
+}) {
   // 创建标题容器
   const titleContainer = <div />;
 
@@ -42,7 +50,7 @@ function createUserTinygrailModal({ username, stickyTop = null, modalId = null, 
     initialState: {
       activeTab: 0,
     },
-    destroyStoreOnDestroy: modalId != null,
+    destroyStoreOnDestroy: modalId != null || homeAssets != null,
   };
 
   // 创建请求管理器
@@ -118,6 +126,21 @@ function createUserTinygrailModal({ username, stickyTop = null, modalId = null, 
         state || {};
 
       if (state?.assetsError) return <div />;
+
+      // 首页顶部已有头像、昵称和余额，这里只补充总资产和红包入口。
+      if (homeAssets) {
+        return (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-semibold">总资产 {formatCurrency(assets)}</div>
+            <button
+              className="btn-bgm btn btn-outline btn-xs rounded-full"
+              onClick={() => openRedPacketLogModal({ username, nickname })}
+            >
+              红包记录
+            </button>
+          </div>
+        );
+      }
 
       if (!nickname) {
         return <div />;
@@ -341,8 +364,12 @@ function createUserTinygrailModal({ username, stickyTop = null, modalId = null, 
     );
   };
 
-  // 加载数据
-  reloadData();
+  if (homeAssets) {
+    setTitleState({ ...homeAssets, assetsError: null });
+    loadCharaData();
+  } else {
+    reloadData();
+  }
 
   return {
     title: titleContainer,
@@ -353,6 +380,24 @@ function createUserTinygrailModal({ username, stickyTop = null, modalId = null, 
       destroyContent();
     },
   };
+}
+
+/** 首页资产标签复用个人页的明细和分页，离开时释放订阅。 */
+export function createMyAssetsTab({ name, nickname, assets }) {
+  const { title, content, destroy } = createUserTinygrailModal({
+    username: name,
+    homeAssets: { name, nickname, assets },
+  });
+  const element = (
+    <div
+      id="tg-rakuen-home-assets-tab"
+      className="tg-bg-content tg-border-card my-2 rounded-xl p-3 shadow-sm"
+    >
+      {title}
+      {content}
+    </div>
+  );
+  return { element, destroy };
 }
 
 /**

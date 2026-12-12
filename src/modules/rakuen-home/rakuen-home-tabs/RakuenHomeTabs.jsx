@@ -1,4 +1,7 @@
 import { Tabs } from "@src/components/Tabs.jsx";
+import { createMyAssetsTab } from "@src/modules/user-tinygrail/UserTinygrail.jsx";
+import { getStoreState, subscribeStore } from "@src/utils/store.js";
+import { USER_CARD_STORE_KEY } from "../user-card/constants.js";
 import { HomeTab } from "./components/HomeTab.jsx";
 import { HotTab } from "./components/HotTab.jsx";
 import { TradeTab } from "./components/TradeTab.jsx";
@@ -12,7 +15,9 @@ import { STTab } from "./components/STTab.jsx";
 export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
   const container = <div id="tg-rakuen-home-tabs" />;
 
-  let activeTab = 0;
+  let activeKey = "home";
+  let username;
+  let assetsTab = null;
   let size = "large";
 
   // 缓存tab内容，避免重复创建
@@ -27,6 +32,16 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
           tabContents.home = <HomeTab />;
         }
         return tabContents.home;
+      },
+    },
+    {
+      key: "assets",
+      label: "我的资产",
+      component: () => {
+        if (!assetsTab) {
+          assetsTab = createMyAssetsTab(getStoreState(USER_CARD_STORE_KEY));
+        }
+        return assetsTab.element;
       },
     },
     {
@@ -83,13 +98,19 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
 
   // 渲染Tabs组件
   const render = () => {
+    // 登录状态异步返回，按 key 保留当前页，避免插入标签后切错页面。
+    const items = tabItems.filter((item) => item.key !== "assets" || username);
+    if (activeKey !== "assets" && assetsTab) {
+      assetsTab.destroy();
+      assetsTab = null;
+    }
     container.innerHTML = "";
     const tabs = (
       <Tabs
-        items={tabItems}
-        activeTab={activeTab}
+        items={items}
+        activeTab={items.findIndex((item) => item.key === activeKey)}
         onTabChange={(index) => {
-          activeTab = index;
+          activeKey = items[index].key;
           render();
           window.scrollTo({ top: 0, behavior: "smooth" });
         }}
@@ -111,8 +132,17 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
     }
   };
 
-  // 初始化
-  render();
+  subscribeStore(
+    USER_CARD_STORE_KEY,
+    ({ authorized, name }) => {
+      const nextUsername = authorized && name ? name : null;
+      if (username === nextUsername) return;
+      username = nextUsername;
+      if (activeKey === "assets") activeKey = "home";
+      render();
+    },
+    { immediate: true }
+  );
 
   const initialWidth = container.offsetWidth || window.innerWidth;
   updateSize(initialWidth);
