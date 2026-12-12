@@ -1,6 +1,8 @@
 import { fetchRefinement, refineCharacter } from "@src/api/magic.js";
+import { getStorageItem, setStorageItem } from "@src/utils/storage.js";
 import { XIcon } from "@src/icons";
 import { openModal } from "@src/utils/modalManager.js";
+import { startReveal } from "./RefinementReveal.jsx";
 import "./refinement.css";
 
 const results = ["奇迹", "成功", "停滞", "受损", "崩坏"];
@@ -77,6 +79,11 @@ function History({ panel, rows, more, busy }) {
 
 export function openRefinement({ characterId, name, imageUrl, onUpdate }) {
   const root = <div className="rf-panel" />;
+  let animate =
+    getStorageItem(
+      "refine-motion",
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "off" : "on"
+    ) === "on";
   let panel,
     rows,
     error,
@@ -97,7 +104,11 @@ export function openRefinement({ characterId, name, imageUrl, onUpdate }) {
     busy = true;
     error = "";
     render();
+    let reveal;
     try {
+      if (action === "submit") {
+        reveal = startReveal(root, modes[mode] + "精炼", panel.Refine, animate);
+      }
       if (action === "more") {
         rows = rows.concat(await fetchRefinement(characterId, rows.at(-1).Id));
       } else {
@@ -109,13 +120,23 @@ export function openRefinement({ characterId, name, imageUrl, onUpdate }) {
         settled = action === "submit";
         if (settled && rows[0].Outcome === 4) mode = 0;
         onUpdate(panel);
+        if (reveal) {
+          await reveal.ready;
+          const row = rows[0];
+          await reveal.show(row, results[row.Outcome], states[row.Outcome], fee(row.Cost));
+        }
       }
     } catch (e) {
       error = e?.message || "网络异常，请刷新核对记录后再操作。";
     } finally {
+      reveal?.dispose();
       confirming = false;
       busy = false;
       render();
+      if (reveal)
+        root
+          .querySelector(".rf-modes [aria-pressed=true], .rf-error button")
+          ?.focus({ preventScroll: true });
     }
   }
 
@@ -183,6 +204,18 @@ export function openRefinement({ characterId, name, imageUrl, onUpdate }) {
                 </button>
               ))}
             </div>
+            <button
+              className="rf-motion"
+              aria-pressed={String(animate)}
+              disabled={busy || null}
+              onClick={() => {
+                animate = !animate;
+                setStorageItem("refine-motion", animate ? "on" : "off");
+                render();
+              }}
+            >
+              动画 {animate ? "开" : "关"}
+            </button>
             <button aria-label="关闭精炼" onClick={modal.close}>
               <XIcon className="h-5 w-5" />
             </button>

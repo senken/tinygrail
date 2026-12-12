@@ -1,0 +1,361 @@
+.tinygrail .rf-panel .rf-reveal {
+  --light: #bce5ff;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  width: min(360px, 92vw);
+  max-height: 94dvh;
+  border: 1px solid #ffffff30;
+  border-radius: 22px;
+  background: #101d2d;
+  color: #f5f9ff;
+  box-shadow: 0 22px 85px #020c1b66;
+  text-align: center;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  &::backdrop {
+    background: #061527a6;
+    backdrop-filter: blur(5px);
+  }
+  & [data-outcome="0"] {
+    --light: #d9b4ff;
+  }
+  & [data-outcome="1"] {
+    --light: #7cedd6;
+  }
+  & [data-outcome="2"] {
+    --light: #c4daee;
+  }
+  & [data-outcome="3"] {
+    --light: #ffc070;
+  }
+  & [data-outcome="4"] {
+    --light: #ff95a5;
+  }
+  & .rf-charge,
+  & .rf-outcome {
+    overflow: hidden;
+    padding: 26px 24px 24px;
+    background: radial-gradient(
+      ellipse at 50% 30%,
+      color-mix(in srgb, var(--light) 18%, transparent),
+      transparent 72%
+    );
+  }
+  & .rf-caption {
+    letter-spacing: 0.22em;
+    font-size: 13px;
+    color: #d1deef;
+  }
+  & .rf-emblem {
+    position: relative;
+    display: grid;
+    place-items: center;
+    height: 138px;
+    margin: 6px auto;
+    color: var(--light);
+  }
+  & .rf-emblem > * {
+    position: absolute;
+    grid-area: 1/1;
+  }
+  & .rf-emblem svg {
+    width: 62px;
+    height: 62px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 0 10px currentColor);
+  }
+  & .rf-ring,
+  & .rf-halo {
+    width: 116px;
+    height: 116px;
+    border: 1px solid color-mix(in srgb, currentColor 36%, transparent);
+    border-radius: 50%;
+  }
+  & .rf-halo {
+    width: 94px;
+    height: 94px;
+    opacity: 0.45;
+    box-shadow:
+      0 0 38px -14px currentColor,
+      inset 0 0 24px -14px currentColor;
+  }
+  & .rf-ring::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: -3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 9px currentColor;
+  }
+  & .rf-inner {
+    width: 162px;
+    height: 66px;
+    transform: rotate(-32deg);
+  }
+  & .rf-emblem i {
+    width: 2px;
+    height: 2px;
+  }
+  & .rf-emblem i b {
+    display: block;
+    height: 10px;
+    background: linear-gradient(currentColor, transparent);
+    opacity: 0;
+  }
+  & .rf-wait,
+  & .rf-verdict {
+    font-weight: 650;
+    letter-spacing: 0.12em;
+    color: var(--light);
+    font-size: 28px;
+  }
+  & .rf-charge {
+    min-height: 452px;
+  }
+  & .rf-charge .rf-emblem {
+    height: 242px;
+  }
+  & .rf-caption,
+  & .rf-wait,
+  & .rf-verdict {
+    position: relative;
+    z-index: 1;
+  }
+  & .rf-charge .rf-wait {
+    font-size: 20px;
+  }
+  & .rf-transition {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    justify-content: center;
+    font:
+      28px/1.2 Georgia,
+      serif;
+    color: #c0cfdf;
+    margin: 4px 0 12px;
+  }
+  & .rf-transition b {
+    font-size: 52px;
+    font-weight: 400;
+    color: white;
+  }
+  & .rf-effect {
+    color: var(--light);
+    font-weight: 600;
+  }
+  & .rf-paid {
+    color: #c1ccdc;
+    font-size: 13px;
+    margin-top: 5px;
+  }
+  & button {
+    position: relative;
+    margin-top: 22px;
+    color: #102130;
+    background: var(--light);
+    font-weight: 650;
+    border-radius: 12px;
+    padding: 12px;
+    width: 100%;
+  }
+  & button:hover {
+    filter: brightness(1.07);
+  }
+  & .rf-charge button {
+    margin-top: 28px;
+    color: #d2ddec;
+    background: transparent;
+    width: auto;
+    font-size: 13px;
+    font-weight: 400;
+  }
+  & [data-outcome="4"] .rf-ring {
+    border-style: dashed;
+    opacity: 0.6;
+  }
+}
+
+.tinygrail .rf-panel .rf-head .rf-motion {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 20px;
+  background: var(--wash);
+}
+.tinygrail .rf-panel .rf-head .rf-motion[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.tinygrail .rf-panel .rf-reveal button:focus-visible {
+  outline-color: var(--light);
+}
+.tinygrail .rf-reveal[data-motion="true"] {
+  & .rf-charge .rf-ring {
+    animation:
+      rf-wind 1.42s cubic-bezier(0.55, 0.02, 0.75, 0.55) both,
+      rf-orbit 1s linear 1.42s infinite;
+  }
+  & .rf-charge .rf-inner {
+    animation-direction: reverse;
+    animation-name: rf-orbit;
+    animation-duration: 0.75s;
+    animation-iteration-count: infinite;
+  }
+  & .rf-charge svg {
+    animation: rf-pulse 1.46s ease-in-out both;
+  }
+  & .rf-charge i b {
+    animation: rf-gather 0.64s ease-in 2;
+  }
+  & .rf-outcome .rf-halo {
+    animation: rf-wave 0.75s ease-out both;
+  }
+  & .rf-outcome i b {
+    animation: rf-rays 0.68s ease-out both;
+  }
+  & .rf-outcome svg {
+    animation: rf-rise 0.48s cubic-bezier(0.22, 1.6, 0.4, 1) both;
+  }
+  & .rf-verdict,
+  & .rf-transition b {
+    animation: rf-pop 0.36s 0.06s ease-out both;
+  }
+  & [data-outcome="0"] .rf-ring {
+    animation: rf-orbit 5s linear infinite;
+  }
+  & [data-outcome="0"] .rf-inner {
+    animation-direction: reverse;
+  }
+  & [data-outcome="2"] .rf-emblem {
+    animation: rf-still 0.8s ease-in-out;
+  }
+  & [data-outcome="3"] svg {
+    animation-name: rf-drop;
+  }
+  & [data-outcome="4"] .rf-emblem {
+    animation: rf-break 0.42s ease-out;
+  }
+  & [data-outcome="4"] i b {
+    animation-name: rf-shards;
+  }
+}
+@keyframes rf-wind {
+  from {
+    transform: scale(1.5) rotate(0deg);
+  }
+  85% {
+    transform: scale(0.7) rotate(530deg);
+  }
+  to {
+    transform: scale(1) rotate(720deg);
+  }
+}
+@keyframes rf-orbit {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes rf-pulse {
+  0% {
+    transform: scale(0.45);
+  }
+  38% {
+    transform: scale(1.12);
+  }
+  65% {
+    transform: scale(0.78);
+  }
+  86% {
+    transform: scale(1.24);
+  }
+  100% {
+    transform: scale(0.65);
+  }
+}
+@keyframes rf-gather {
+  from {
+    transform: translateY(-170px);
+    opacity: 0;
+  }
+  55% {
+    opacity: 0.85;
+  }
+  to {
+    transform: translateY(-18px);
+    opacity: 0;
+  }
+}
+@keyframes rf-rays {
+  from {
+    transform: translateY(-32px) scaleY(2);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-145px) scaleY(0.2);
+    opacity: 0;
+  }
+}
+@keyframes rf-shards {
+  from {
+    transform: translateY(-24px) rotate(0deg);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-110px) rotate(175deg);
+    opacity: 0;
+  }
+}
+@keyframes rf-wave {
+  from {
+    transform: scale(0.45);
+    opacity: 1;
+  }
+  to {
+    transform: scale(3.4);
+    opacity: 0;
+  }
+}
+@keyframes rf-rise {
+  from {
+    transform: translateY(15px) scale(0.46);
+    opacity: 0;
+  }
+}
+@keyframes rf-drop {
+  from {
+    transform: translateY(-26px);
+    opacity: 0;
+  }
+}
+@keyframes rf-still {
+  50% {
+    opacity: 0.48;
+  }
+}
+@keyframes rf-pop {
+  from {
+    transform: scale(0.78);
+    opacity: 0;
+  }
+}
+@keyframes rf-break {
+  20%,
+  60% {
+    transform: translateX(-6px) rotate(-4deg);
+  }
+  40%,
+  80% {
+    transform: translateX(5px) rotate(3deg);
+  }
+}

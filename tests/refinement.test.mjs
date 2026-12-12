@@ -36,6 +36,7 @@ test("精炼预览、历史和确认请求只使用新版接口，过期报价�
     ["GET", "GET", "POST"]
   );
   assert.ok(calls.every((c) => c.url.endsWith("/magic/refine/v2/42")));
+  assert.equal(calls[2].timeout, 20000);
   assert.deepEqual(JSON.parse(calls[2].data), { Mode: 2, Quote: "legacy", AcceptLegacyRisk: true });
   await bundle.close();
 });

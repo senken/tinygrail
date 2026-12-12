@@ -7,11 +7,15 @@ export async function fetchRefinement(characterId, before = 0) {
 }
 
 export async function refineCharacter(characterId, mode, quote, acceptLegacyRisk) {
-  const data = await post(`magic/refine/v2/${characterId}`, {
-    Mode: mode,
-    Quote: quote,
-    AcceptLegacyRisk: acceptLegacyRisk,
-  });
+  const data = await post(
+    `magic/refine/v2/${characterId}`,
+    {
+      Mode: mode,
+      Quote: quote,
+      AcceptLegacyRisk: acceptLegacyRisk,
+    },
+    { timeout: 20000 }
+  );
   if (data?.State !== 0 || !data.Value) throw new Error(data?.Message || "请刷新后核对精炼记录");
   return data.Value;
 }
