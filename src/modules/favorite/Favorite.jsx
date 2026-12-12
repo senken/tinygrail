@@ -3,6 +3,7 @@ import { openCharacterBoxModal } from "@src/modules/character-box";
 import { createMountedComponent } from "@src/utils/createMountedComponent.js";
 import { openConfirmModal } from "@src/utils/modalManager.js";
 import { getCachedUserAssets } from "@src/utils/session.js";
+import { mirrorBangumiImage } from "@src/utils/oos.js";
 import { showSuccess } from "@src/utils/toastManager.jsx";
 import { openFavoriteDetail } from "./FavoriteDetail.jsx";
 import { openEditFavorite } from "./FavoriteEdit.jsx";
@@ -185,7 +186,7 @@ export function Favorite() {
                     {hasImages ? (
                       <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-0.5 bg-gray-200 dark:bg-gray-700">
                         {[0, 1, 2, 3].map((index) => {
-                          const imageUrl = coverImages[index];
+                          const imageUrl = mirrorBangumiImage(coverImages[index]);
                           return (
                             <div
                               className="relative overflow-hidden bg-gray-100 dark:bg-gray-600"

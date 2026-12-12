@@ -1,3 +1,5 @@
+import { normalizeAvatar } from "@src/utils/oos.js";
+
 /**
  * 头像组件
  * @param {Object} props
@@ -42,7 +44,7 @@ export function Avatar({
       <div
         className={`${baseClasses} ${sizeClasses[size]}`}
         style={{
-          backgroundImage: `url(${src})`,
+          backgroundImage: `url(${normalizeAvatar(src)})`,
           backgroundSize: "cover",
           backgroundPosition: "center",
         }}

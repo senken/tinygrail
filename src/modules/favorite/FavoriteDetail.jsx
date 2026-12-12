@@ -422,7 +422,9 @@ function FavoriteDetail({ favoriteId, onCharacterClick, onDataChange }) {
 
         if (item.isUnlisted) {
           // 未上市角色
-          avatarUrl = `https://api.bgm.tv/v0/characters/${item.CharacterId}/image?type=small`;
+          avatarUrl = normalizeAvatar(
+            `https://api.bgm.tv/v0/characters/${item.CharacterId}/image?type=small`
+          );
           badgeType = "unlisted";
         } else if (item.Current !== undefined) {
           // 已上市角色

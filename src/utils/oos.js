@@ -3,6 +3,20 @@ const CDN = "https://tinygrail.mange.cn/";
 // OOS地址
 const OSS_URL = "https://tinygrail.oss-cn-hangzhou.aliyuncs.com/";
 
+// 只在展示时转换公开图片，OSS 按路径镜像，不透传查询参数。
+export function mirrorBangumiImage(src) {
+  if (typeof src !== "string") return src;
+  const character = src.match(
+    /^https:\/\/api\.bgm\.tv\/v0\/characters\/([1-9]\d{0,8})\/image\?type=small$/
+  );
+  if (character) return `${CDN}bgm/character/${character[1]}/small.jpg`;
+
+  const picture = src.match(
+    /^(?:https?:)?\/\/lain\.bgm\.tv\/((?:r\/[1-9]\d{1,3}\/)?pic\/(?:crt|user|cover)\/(?:[\w-]{1,32}\/){1,6}[\w-]{1,160}\.(?:jpe?g|png|gif|webp))(?:[?#].*)?$/
+  );
+  return picture ? `${CDN}bgm/${picture[1]}` : src;
+}
+
 /**
  * 判断封面是否为GIF，兼容旧缩略图后缀和查询参数
  * @param {string} cover 封面地址
@@ -27,6 +41,7 @@ export function getCover(cover, size = "large") {
   }
   const width = size === "small" ? "150" : "480";
   const suffix = useOriginalGif ? "" : `!w${width}`;
+  cover = mirrorBangumiImage(cover);
 
   if (cover.includes("/crt/")) {
     if (size === "large" && cover.includes("/crt/m/")) {
@@ -80,7 +95,7 @@ export function getSmallCover(cover) {
  * @returns {string} 处理后的头像URL
  */
 export function normalizeAvatar(avatar) {
-  if (!avatar) return "//lain.bgm.tv/pic/user/l/icon.jpg";
+  avatar = mirrorBangumiImage(avatar || "//lain.bgm.tv/pic/user/l/icon.jpg");
 
   // 转换OSS的URL
   if (avatar.startsWith(OSS_URL)) {
