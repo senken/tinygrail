@@ -1,0 +1,688 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "小圣杯圣殿精炼",
+    "version": "2.0.0",
+    "description": "先 GET 面板，用户手动确认后 POST 一次。生产接口会扣费，禁止自动重试。可使用 x-access-token，已登录的网页也可省略该头并携带小圣杯会话 Cookie。"
+  },
+  "servers": [
+    {
+      "url": "https://tinygrail.com/api"
+    }
+  ],
+  "security": [
+    {
+      "TinyGrailToken": []
+    },
+    {
+      "TinyGrailSession": []
+    }
+  ],
+  "paths": {
+    "/magic/refine/v2/{characterId}": {
+      "parameters": [
+        {
+          "name": "characterId",
+          "in": "path",
+          "required": true,
+          "description": "当前账号拥有圣殿的角色 ID",
+          "schema": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        {
+          "name": "X-Requested-With",
+          "in": "header",
+          "description": "使用 Cookie 会话时建议携带，便于识别登录失效。",
+          "schema": {
+            "type": "string",
+            "default": "XMLHttpRequest"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getRefinement",
+        "summary": "预览精炼或向前翻页",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "省略或 0 返回面板。正数返回 Id 小于该值的记录数组。",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "检查 State。0 为成功，1 为业务错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PanelResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HistoryResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                },
+                "examples": {
+                  "preview": {
+                    "value": {
+                      "State": 0,
+                      "Value": {
+                        "Refine": 8,
+                        "Assets": 4000,
+                        "Sacrifices": 2500,
+                        "Balance": 1000000,
+                        "Quote": "2.0/3/2/8/0",
+                        "Legacy": true,
+                        "Previous": null,
+                        "Peak": 8,
+                        "TotalCost": "0",
+                        "Attempts": 0,
+                        "Options": [
+                          {
+                            "Mode": 0,
+                            "Cost": 81573,
+                            "BaseOdds": [
+                              7,
+                              57,
+                              14,
+                              8,
+                              14
+                            ],
+                            "Odds": [
+                              7,
+                              57,
+                              14,
+                              8,
+                              14
+                            ]
+                          },
+                          {
+                            "Mode": 1,
+                            "Cost": 146832,
+                            "BaseOdds": [
+                              2,
+                              57,
+                              22,
+                              13,
+                              6
+                            ],
+                            "Odds": [
+                              2,
+                              57,
+                              22,
+                              13,
+                              6
+                            ]
+                          },
+                          {
+                            "Mode": 2,
+                            "Cost": 122360,
+                            "BaseOdds": [
+                              29,
+                              35,
+                              9,
+                              3,
+                              24
+                            ],
+                            "Odds": [
+                              29,
+                              35,
+                              9,
+                              3,
+                              24
+                            ]
+                          }
+                        ],
+                        "History": []
+                      }
+                    }
+                  },
+                  "history": {
+                    "value": {
+                      "State": 0,
+                      "Value": [
+                        {
+                          "Id": 1,
+                          "TempleId": 3,
+                          "UserId": 2,
+                          "CharacterId": 1,
+                          "PreviousLevel": 8,
+                          "FinalLevel": 9,
+                          "Peak": 9,
+                          "Mode": 0,
+                          "Outcome": 1,
+                          "Cost": 81573,
+                          "TotalCost": 81573,
+                          "Attempts": 1,
+                          "Odds": "7,57,14,8,14",
+                          "Roll": 10,
+                          "LogTime": "2026-12-12T19:17:17.9217872+08:00"
+                        }
+                      ]
+                    }
+                  },
+                  "end": {
+                    "value": {
+                      "State": 0,
+                      "Value": []
+                    }
+                  },
+                  "error": {
+                    "value": {
+                      "State": 1,
+                      "Message": "圣殿不存在或受损"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式或参数非法"
+          },
+          "401": {
+            "description": "未登录或令牌失效"
+          }
+        }
+      },
+      "post": {
+        "operationId": "refineTemple",
+        "summary": "消耗费用及 1 股固定资产，结算一次精炼",
+        "description": "仅在玩家已确认后提交。结算结果见 History[0]，新报价和 Options 用于下一次。超时后先 GET 核对，勿重发。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Request"
+              },
+              "examples": {
+                "afterExplicitConsent": {
+                  "summary": "仅用于玩家已明确确认继承风险的情况",
+                  "value": {
+                    "Mode": 0,
+                    "Quote": "2.0/3/2/8/0",
+                    "AcceptLegacyRisk": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "检查 State。0 为成功，1 为业务错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PanelResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                },
+                "examples": {
+                  "settled": {
+                    "value": {
+                      "State": 0,
+                      "Value": {
+                        "Refine": 9,
+                        "Assets": 3999,
+                        "Sacrifices": 2500,
+                        "Balance": 918427,
+                        "Quote": "2.0/3/2/9/1",
+                        "Legacy": false,
+                        "Previous": 1,
+                        "Peak": 9,
+                        "TotalCost": "81573",
+                        "Attempts": 1,
+                        "Options": [
+                          {
+                            "Mode": 0,
+                            "Cost": 106045,
+                            "BaseOdds": [
+                              7,
+                              57,
+                              14,
+                              8,
+                              14
+                            ],
+                            "Odds": [
+                              7,
+                              62,
+                              14,
+                              8,
+                              9
+                            ]
+                          },
+                          {
+                            "Mode": 1,
+                            "Cost": 190881,
+                            "BaseOdds": [
+                              2,
+                              57,
+                              22,
+                              13,
+                              6
+                            ],
+                            "Odds": [
+                              2,
+                              62,
+                              22,
+                              13,
+                              1
+                            ]
+                          },
+                          {
+                            "Mode": 2,
+                            "Cost": 159067,
+                            "BaseOdds": [
+                              29,
+                              35,
+                              9,
+                              3,
+                              24
+                            ],
+                            "Odds": [
+                              29,
+                              40,
+                              9,
+                              3,
+                              19
+                            ]
+                          }
+                        ],
+                        "History": [
+                          {
+                            "Id": 1,
+                            "TempleId": 3,
+                            "UserId": 2,
+                            "CharacterId": 1,
+                            "PreviousLevel": 8,
+                            "FinalLevel": 9,
+                            "Peak": 9,
+                            "Mode": 0,
+                            "Outcome": 1,
+                            "Cost": 81573,
+                            "TotalCost": 81573,
+                            "Attempts": 1,
+                            "Odds": "7,57,14,8,14",
+                            "Roll": 10,
+                            "LogTime": "2026-12-12T19:17:17.9217872+08:00"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "needsConsent": {
+                    "value": {
+                      "State": 1,
+                      "Message": "请先确认继承等级和新版精炼风险。"
+                    }
+                  },
+                  "staleQuote": {
+                    "value": {
+                      "State": 1,
+                      "Message": "精炼状态已变化，请刷新后重新确认。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式或参数非法"
+          },
+          "401": {
+            "description": "未登录或令牌失效"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "TinyGrailToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-access-token",
+        "description": "仅填写原始令牌值，无 Bearer 前缀。"
+      },
+      "TinyGrailSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": ".AspNetCore.Identity.Application",
+        "description": "已有小圣杯网页登录会话，使用浏览器自动携带的 Cookie。"
+      }
+    },
+    "schemas": {
+      "Request": {
+        "type": "object",
+        "required": [
+          "Mode",
+          "Quote"
+        ],
+        "properties": {
+          "Mode": {
+            "$ref": "#/components/schemas/Mode"
+          },
+          "Quote": {
+            "type": "string",
+            "minLength": 1,
+            "description": "原样回传最新面板中的 Quote。"
+          },
+          "AcceptLegacyRisk": {
+            "type": "boolean",
+            "default": false,
+            "description": "Legacy 为 true 时，仅在用户明确确认风险后传 true。"
+          }
+        }
+      },
+      "Mode": {
+        "type": "integer",
+        "format": "int32",
+        "enum": [
+          0,
+          1,
+          2
+        ],
+        "description": "0 普通，1 稳固，2 极限。"
+      },
+      "Outcome": {
+        "type": "integer",
+        "format": "int32",
+        "enum": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "description": "0 奇迹，1 成功，2 停滞，3 受损，4 崩坏。"
+      },
+      "Odds": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "maxItems": 5,
+        "minItems": 5,
+        "description": "按结果编号排列的百分比数组，总和为 100。"
+      },
+      "Option": {
+        "type": "object",
+        "required": [
+          "Mode",
+          "Cost",
+          "BaseOdds",
+          "Odds"
+        ],
+        "properties": {
+          "Mode": {
+            "$ref": "#/components/schemas/Mode"
+          },
+          "Cost": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "费用单位为 cc，0 表示超出范围，不可提交。"
+          },
+          "BaseOdds": {
+            "$ref": "#/components/schemas/Odds"
+          },
+          "Odds": {
+            "$ref": "#/components/schemas/Odds"
+          }
+        }
+      },
+      "Record": {
+        "type": "object",
+        "required": [
+          "Id",
+          "TempleId",
+          "UserId",
+          "CharacterId",
+          "PreviousLevel",
+          "FinalLevel",
+          "Peak",
+          "Mode",
+          "Outcome",
+          "Cost",
+          "TotalCost",
+          "Attempts",
+          "Odds",
+          "Roll",
+          "LogTime"
+        ],
+        "properties": {
+          "Id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "TempleId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "UserId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "CharacterId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "PreviousLevel": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "FinalLevel": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "Peak": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "Mode": {
+            "$ref": "#/components/schemas/Mode"
+          },
+          "Outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          },
+          "Cost": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "TotalCost": {
+            "type": "number",
+            "description": "十进制累计费用，注意精度。"
+          },
+          "Attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "Odds": {
+            "type": "string",
+            "pattern": "^[0-9]+(,[0-9]+){4}$",
+            "description": "本次实际概率，用逗号分隔。"
+          },
+          "Roll": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 99
+          },
+          "LogTime": {
+            "type": "string",
+            "description": "ISO 日期时间，历史数据可能不含时区偏移。"
+          }
+        }
+      },
+      "Panel": {
+        "type": "object",
+        "required": [
+          "Refine",
+          "Assets",
+          "Sacrifices",
+          "Balance",
+          "Quote",
+          "Legacy",
+          "Previous",
+          "Peak",
+          "TotalCost",
+          "Attempts",
+          "Options",
+          "History"
+        ],
+        "properties": {
+          "Refine": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "Assets": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "Sacrifices": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "Balance": {
+            "type": "number",
+            "format": "double",
+            "description": "服务器返回的最新余额，已包含本次扣费。"
+          },
+          "Quote": {
+            "type": "string"
+          },
+          "Legacy": {
+            "type": "boolean"
+          },
+          "Previous": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "enum": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              null
+            ],
+            "description": "上次有效的结果编号，无状态时为 null。"
+          },
+          "Peak": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "TotalCost": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "累计花费，以十进制整数字符串传输。"
+          },
+          "Attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "Options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            },
+            "maxItems": 3,
+            "minItems": 3
+          },
+          "History": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            },
+            "maxItems": 10
+          }
+        }
+      },
+      "PanelResponse": {
+        "type": "object",
+        "required": [
+          "State",
+          "Value"
+        ],
+        "properties": {
+          "State": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+              0
+            ]
+          },
+          "Value": {
+            "$ref": "#/components/schemas/Panel"
+          }
+        }
+      },
+      "HistoryResponse": {
+        "type": "object",
+        "required": [
+          "State",
+          "Value"
+        ],
+        "properties": {
+          "State": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+              0
+            ]
+          },
+          "Value": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            },
+            "maxItems": 10
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "State",
+          "Message"
+        ],
+        "properties": {
+          "State": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+              1
+            ]
+          },
+          "Message": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
