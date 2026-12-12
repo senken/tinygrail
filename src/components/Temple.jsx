@@ -1,4 +1,4 @@
-import { getTempleTheme } from "@src/utils/templeTheme.js";
+import { getTempleGrade, getTempleTheme } from "@src/utils/templeTheme.js";
 import { getCover, normalizeAvatar } from "@src/utils/oos.js";
 import { ProgressBar } from "@src/components/ProgressBar.jsx";
 import { formatNumber } from "@src/utils/format.js";
@@ -21,17 +21,8 @@ export function Temple({ temple, bottomText, onClick, showProgress = true }) {
   const avatarUrl = normalizeAvatar(temple.Avatar);
   const hasLine = !!temple.Line;
 
-  // 获取圣殿等级名称
-  const getTempleGrade = (level, refine) => {
-    if (refine > 0) return "无限圣殿";
-    if (level === 1) return "光辉圣殿";
-    if (level === 2) return "闪耀圣殿";
-    if (level === 3) return "奇迹圣殿";
-    return "";
-  };
-
   const templeTheme = getTempleTheme(temple);
-  const templeGrade = getTempleGrade(temple.Level, temple.Refine);
+  const templeGrade = getTempleGrade(temple);
 
   // 圣殿等级文本
   const levelText = temple.Refine > 0 ? `+${temple.Refine}` : `${temple.Level}`;

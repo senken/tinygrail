@@ -9,3 +9,12 @@ export function getTempleTheme({ Level, Refine }) {
   }
   return theme;
 }
+
+export function getTempleGrade({ Level, Refine }) {
+  if (Refine > 0) return "无限圣殿";
+  return ["", "光辉圣殿", "闪耀圣殿", "奇迹圣殿"][Level] || "圣殿";
+}
+
+export function canRefineTemple(temple, user, imageOnly = false) {
+  return !imageOnly && user?.id != null && temple.UserId === user.id;
+}

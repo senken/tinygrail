@@ -20,11 +20,11 @@ import {
 } from "@src/utils/modalManager.js";
 import { getLargeCover, normalizeAvatar } from "@src/utils/oos.js";
 import { getCachedUserAssets } from "@src/utils/session.js";
+import { canRefineTemple } from "@src/utils/templeTheme.js";
 import { showError, showSuccess, showWarning } from "@src/utils/toastManager.jsx";
 import { openRefinement } from "./Refinement.jsx";
 import { TempleActions } from "./components/TempleActions.jsx";
-import { TempleImage } from "./components/TempleImage.jsx";
-import { TempleInfo } from "./components/TempleInfo.jsx";
+import { TempleCard } from "./components/TempleCard.jsx";
 import { openTempleLineEditorModal } from "./components/TempleLineEditor.jsx";
 
 /**
@@ -41,7 +41,6 @@ export function TempleDetail({ temple, characterName, imageOnly = false }) {
       data-character-id={temple.CharacterId}
       data-user-id={temple.UserId}
       data-name={temple.Name}
-      style={{ width: "fit-content", minWidth: "320px", maxWidth: "600px" }}
     />
   );
 
@@ -298,6 +297,7 @@ export function TempleDetail({ temple, characterName, imageOnly = false }) {
             templeData: {
               ...templeData,
               Assets: Math.max(0, templeData.Assets - amount),
+              StarForces: (templeData.StarForces ?? 0) + Number(amount),
             },
           });
         },
@@ -411,30 +411,26 @@ export function TempleDetail({ temple, characterName, imageOnly = false }) {
       return userAssets?.name || "";
     };
 
+    const user = getCachedUserAssets();
+    const own = canRefineTemple(templeData, user, imageOnly);
     return (
-      <div className="flex flex-col">
-        <TempleImage
-          imageUrl={imageUrl}
-          characterName={characterName}
-          line={currentLine}
-          onImageLoad={(width) => {
-            // 设置父容器宽度为图片宽度
-            if (width > 0) {
-              container.style.width = `${width}px`;
-              container.style.maxWidth = "100%";
-            }
-          }}
-        />
-        {!imageOnly && (
-          <div className="tg-bg-content" style={{ maxWidth: "100%", overflow: "hidden" }}>
-            <TempleInfo templeData={templeData} />
+      <TempleCard
+        temple={templeData}
+        characterName={characterName || templeData.CharacterName}
+        imageUrl={imageUrl}
+        line={currentLine}
+        imageOnly={imageOnly}
+        onRefine={own ? handleRefine : null}
+        actions={
+          !imageOnly && (
             <TempleActions
               temple={templeData}
+              isOwnTemple={own}
+              isGameMaster={user?.type >= 999 || user?.id === 702}
               onChangeCover={handleChangeCover}
               onResetCover={handleResetCover}
               onChangeLine={handleChangeLine}
               onLink={handleLink}
-              onRefine={handleRefine}
               onPost={openPostSearchModal}
               onFisheye={openFisheyeSearchModal}
               onStardust={openStardustSearchModal}
@@ -443,9 +439,9 @@ export function TempleDetail({ temple, characterName, imageOnly = false }) {
               onChaosCube={handleChaosCubeClick}
               onDestroy={handleDestroy}
             />
-          </div>
-        )}
-      </div>
+          )
+        }
+      />
     );
   });
 

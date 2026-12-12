@@ -7,7 +7,8 @@
  * @param {Function} props.onResetCover - 重置封面回调
  * @param {Function} props.onChangeLine - 修改台词回调
  * @param {Function} props.onLink - LINK回调
- * @param {Function} props.onRefine - 精炼回调
+ * @param {boolean} props.isOwnTemple - 当前用户拥有此圣殿
+ * @param {boolean} props.isGameMaster - 管理员
  * @param {Function} props.onPost - 虚空道标回调
  * @param {Function} props.onFisheye - 鲤鱼之眼回调
  * @param {Function} props.onStardust - 星光碎片回调
@@ -22,7 +23,8 @@ export function TempleActions({
   onResetCover,
   onChangeLine,
   onLink,
-  onRefine,
+  isOwnTemple,
+  isGameMaster,
   onPost,
   onFisheye,
   onStardust,
@@ -31,36 +33,15 @@ export function TempleActions({
   onChaosCube,
   onDestroy,
 }) {
-  // 从缓存中获取当前用户资产
-  let isOwnTemple = false;
-  let isGameMaster = false;
-
-  try {
-    const cachedUserAssets = localStorage.getItem("tinygrail:user-assets");
-    if (cachedUserAssets) {
-      const userAssets = JSON.parse(cachedUserAssets);
-      const currentUserId = userAssets.id;
-      const userType = userAssets.type;
-
-      // 判断是否是自己的圣殿
-      isOwnTemple = temple.UserId === currentUserId;
-
-      // 判断是否是管理员（type >= 999 或 id == 702）
-      isGameMaster = userType >= 999 || currentUserId === 702;
-    }
-  } catch (e) {
-    console.warn("读取用户资产缓存失败:", e);
-  }
-
   // 定义按钮配置
   const buttons = [
     {
-      label: "修改",
+      label: "更换封面",
       show: isOwnTemple,
       onClick: onChangeCover,
     },
     {
-      label: "重置",
+      label: "重置封面",
       show: isOwnTemple || isGameMaster,
       onClick: onResetCover,
     },
@@ -73,11 +54,6 @@ export function TempleActions({
       label: "台词",
       show: isOwnTemple,
       onClick: onChangeLine,
-    },
-    {
-      label: "精炼",
-      show: isOwnTemple,
-      onClick: onRefine,
     },
     {
       label: "混沌魔方",
@@ -121,11 +97,11 @@ export function TempleActions({
 
   // 如果没有可显示的按钮，不渲染
   if (visibleButtons.length === 0) {
-    return <div id="tg-temple-actions" className="flex flex-wrap gap-2" />;
+    return null;
   }
 
   return (
-    <div id="tg-temple-actions" className="flex flex-wrap gap-2 p-4 pt-2">
+    <div id="tg-temple-actions" className="flex flex-wrap gap-2">
       {visibleButtons.map((btn, index) => (
         <button
           className={`btn btn-xs ${btn.label === "拆除" ? "btn-error text-white" : "btn-bgm btn-outline"}`}
