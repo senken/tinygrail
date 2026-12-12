@@ -3,7 +3,7 @@ import { banUser, unbanUser } from "@src/api/user.js";
 import { UserAssetsFeedback } from "@src/components/UserAssetsFeedback.jsx";
 import { openCharacterBoxModal } from "@src/modules/character-box/utils/modalOpeners.jsx";
 import { GMTradeHistory } from "@src/modules/gm-trade-history/GMTradeHistory.jsx";
-import { TempleDetail } from "@src/modules/temple-detail/TempleDetail.jsx";
+import { openTempleModal } from "@src/modules/temple-detail/TempleDetail.jsx";
 import { getUserAssetsWithSync } from "@src/services/userAssetsSync.js";
 import { createMountedComponentWithStore } from "@src/utils/createMountedComponentWithStore.js";
 import { openConfirmModal, openModal } from "@src/utils/modalManager.js";
@@ -166,15 +166,7 @@ function createUserTinygrailModal({ username, stickyTop = null, modalId = null, 
 
         // 打开圣殿详情弹窗
         const handleTempleClick = (temple) => {
-          openModal(`temple-${temple.Id}`, {
-            content: <TempleDetail temple={temple} characterName={temple.Name} />,
-            borderless: true,
-            showCloseButton: true,
-            position: "middle",
-            onClose: () => {
-              loadCharaData();
-            },
-          });
+          openTempleModal({ temple, characterName: temple.Name, onClose: loadCharaData });
         };
 
         // 构建tabs配置

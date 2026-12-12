@@ -10,14 +10,9 @@
 .tinygrail .modal-box:has(#tg-temple-detail .tc-art[data-layout="wide"]) {
   width: min(94vw, 640px);
 }
-.tinygrail .modal-box:has(#tg-temple-detail) > form .btn {
-  top: 10px;
-  right: 10px;
-  color: #f3f6ff;
-  background: #182337;
-  border: 1px solid #ffffff22;
-}
 .tinygrail .tc-card {
+  /* 初始焦点落在卡面，保留各操作按钮的键盘焦点样式。 */
+  outline: none;
   --tc-paper: #162235;
   --tc-muted: #b1c1d6;
   --tc-ink: #f6f9ff;
@@ -51,7 +46,7 @@
 }
 .tinygrail .tc-head {
   min-height: 45px;
-  padding: 5px 42px 5px 4px;
+  padding: 5px 4px;
   color: var(--tc-muted);
   font-size: 12px;
 }

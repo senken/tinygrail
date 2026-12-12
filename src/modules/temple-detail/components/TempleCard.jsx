@@ -41,7 +41,7 @@ export function TempleCard({
     if (!more.hidden) more.scrollIntoView({ block: "nearest" });
   };
   return (
-    <article className={`tc-card ${theme.border}`} aria-label={name + "的圣殿"}>
+    <article className={`tc-card ${theme.border}`} aria-label={name + "的圣殿"} tabIndex="-1">
       <header className="tc-head">
         <span className={`tc-grade ${theme.label}`}>{getTempleGrade(temple)}</span>
         {temple.Level > 0 && <span>Lv.{temple.Level}</span>}
