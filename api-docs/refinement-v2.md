@@ -40,12 +40,12 @@ x-access-token: <token>
   "State": 0,
   "Value": {
     "Refine": 8, "Assets": 4000, "Sacrifices": 2500, "Balance": 1000000,
-    "Quote": "2.0/3/2/8/0", "Legacy": true, "Previous": null,
+    "Quote": "2.1/3/2/8/0", "Legacy": true, "Previous": null,
     "Peak": 8, "TotalCost": "0", "Attempts": 0,
     "Options": [
-      {"Mode":0,"Cost":81573,"BaseOdds":[7,57,14,8,14],"Odds":[7,57,14,8,14]},
-      {"Mode":1,"Cost":146832,"BaseOdds":[2,57,22,13,6],"Odds":[2,57,22,13,6]},
-      {"Mode":2,"Cost":122360,"BaseOdds":[29,35,9,3,24],"Odds":[29,35,9,3,24]}
+      {"Mode":0,"Cost":67675,"BaseOdds":[7,57,14,8,14],"Odds":[7,57,14,8,14]},
+      {"Mode":1,"Cost":121815,"BaseOdds":[2,57,22,13,6],"Odds":[2,57,22,13,6]},
+      {"Mode":2,"Cost":101513,"BaseOdds":[29,35,9,3,24],"Odds":[29,35,9,3,24]}
     ],
     "History": []
   }
@@ -88,7 +88,7 @@ Content-Type: application/json
 X-Requested-With: XMLHttpRequest
 x-access-token: <token>
 
-{"Mode":0,"Quote":"2.0/3/2/8/0","AcceptLegacyRisk":true}
+{"Mode":0,"Quote":"2.1/3/2/8/0","AcceptLegacyRisk":true}
 ```
 
 - `Mode` 和非空的 `Quote` 必填。服务器决定费用、概率和结果。不要提交本地余额、等级或随机数。
@@ -101,28 +101,28 @@ x-access-token: <token>
 {
   "State": 0,
   "Value": {
-    "Refine": 9, "Assets": 3999, "Sacrifices": 2500, "Balance": 918427,
-    "Quote": "2.0/3/2/9/1", "Legacy": false, "Previous": 1,
-    "Peak": 9, "TotalCost": "81573", "Attempts": 1,
+    "Refine": 9, "Assets": 3999, "Sacrifices": 2500, "Balance": 932325,
+    "Quote": "2.1/3/2/9/1", "Legacy": false, "Previous": 1,
+    "Peak": 9, "TotalCost": "67675", "Attempts": 1,
     "Options": [
-      {"Mode":0,"Cost":106045,"BaseOdds":[7,57,14,8,14],"Odds":[7,62,14,8,9]},
-      {"Mode":1,"Cost":190881,"BaseOdds":[2,57,22,13,6],"Odds":[2,62,22,13,1]},
-      {"Mode":2,"Cost":159067,"BaseOdds":[29,35,9,3,24],"Odds":[29,40,9,3,19]}
+      {"Mode":0,"Cost":85948,"BaseOdds":[7,57,14,8,14],"Odds":[7,62,14,8,9]},
+      {"Mode":1,"Cost":154706,"BaseOdds":[2,57,22,13,6],"Odds":[2,62,22,13,1]},
+      {"Mode":2,"Cost":128921,"BaseOdds":[29,35,9,3,24],"Odds":[29,40,9,3,19]}
     ],
     "History": [
       {
         "Id": 1, "TempleId": 3, "UserId": 2, "CharacterId": 1,
         "PreviousLevel": 8, "FinalLevel": 9, "Peak": 9,
-        "Mode": 0, "Outcome": 1, "Cost": 81573, "TotalCost": 81573,
-        "Attempts": 1, "Odds": "7,57,14,8,14", "Roll": 10,
-        "LogTime": "2026-12-12T19:17:17.9217872+08:00"
+        "Mode": 0, "Outcome": 1, "Cost": 67675, "TotalCost": 67675,
+        "Attempts": 1, "Odds": "7,57,14,8,14", "Roll": 41,
+        "LogTime": "2026-12-12T19:46:02.9550462+08:00"
       }
     ]
   }
 }
 ```
 
-本次花费从 `History[0].Cost` 读取，为 81,573 cc。面板中普通模式的 106,045 cc 是**下一次**费用。使用 `History[0].Outcome` 判定本次结果，不能仅根据等级差推断。返回的 `Balance` 已扣费，不要再减一次。
+本次花费从 `History[0].Cost` 读取，为 67,675 cc。面板中普通模式的 85,948 cc 是**下一次**费用。使用 `History[0].Outcome` 判定本次结果，不能仅根据等级差推断。返回的 `Balance` 已扣费，不要再减一次。
 
 ## 3. 获取更早的历史记录
 

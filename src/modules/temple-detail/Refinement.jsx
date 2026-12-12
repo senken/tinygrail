@@ -242,7 +242,7 @@ export function openRefinement({ characterId, name, imageUrl, onUpdate }) {
               <p>当前精炼等级达到 +{PLATINUM_REFINE_LEVEL} 或以上，圣殿会显示彩色白金边框。</p>
               <strong>每次消耗 1 股固定资产</strong>
               <p>
-                全年同价，普通费用为 10,000 × 1.3ⁿ，n 为当前精炼等级。稳固按 1.8
+                全年同价，普通费用为 10,000 × 1.27ⁿ，n 为当前精炼等级。稳固按 1.8
                 倍收费，减少奇迹和崩坏，低等级减少停滞。极限按 1.5 倍收费，增加奇迹和崩坏。
               </p>
               <strong>上次结果只影响下一次</strong>
