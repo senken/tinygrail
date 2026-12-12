@@ -1,3 +1,4 @@
+import { getTempleTheme } from "@src/utils/templeTheme.js";
 import { getCover, normalizeAvatar } from "@src/utils/oos.js";
 import { ProgressBar } from "@src/components/ProgressBar.jsx";
 import { formatNumber } from "@src/utils/format.js";
@@ -20,13 +21,6 @@ export function Temple({ temple, bottomText, onClick, showProgress = true }) {
   const avatarUrl = normalizeAvatar(temple.Avatar);
   const hasLine = !!temple.Line;
 
-  // 根据Level确定圣殿主题色
-  const getTempleThemeColor = (level) => {
-    if (level === 2) return { border: "border-yellow-500", bg: "bg-yellow-500", color: "#eab308" };
-    if (level === 3) return { border: "border-purple-500", bg: "bg-purple-500", color: "#a855f7" };
-    return { border: "border-gray-400", bg: "bg-gray-400", color: "#9ca3af" };
-  };
-
   // 获取圣殿等级名称
   const getTempleGrade = (level, refine) => {
     if (refine > 0) return "无限圣殿";
@@ -36,7 +30,7 @@ export function Temple({ temple, bottomText, onClick, showProgress = true }) {
     return "";
   };
 
-  const templeTheme = getTempleThemeColor(temple.Level);
+  const templeTheme = getTempleTheme(temple);
   const templeGrade = getTempleGrade(temple.Level, temple.Refine);
 
   // 圣殿等级文本
@@ -87,7 +81,7 @@ export function Temple({ temple, bottomText, onClick, showProgress = true }) {
         {/* 圣殿等级 */}
         <div
           id="tg-temple-level"
-          className={`absolute left-1 top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full ${templeTheme.bg} px-1.5 text-xs font-semibold text-white`}
+          className={`absolute left-1 top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full ${templeTheme.label} px-1.5 text-xs font-semibold`}
           title={templeGrade}
         >
           {levelText}
@@ -109,7 +103,7 @@ export function Temple({ temple, bottomText, onClick, showProgress = true }) {
         {bottomText && (
           <div
             id="tg-temple-bottom-text"
-            className={`absolute bottom-5 right-0 rounded-l-md ${templeTheme.bg} px-2 py-0.5 text-xs font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100`}
+            className={`absolute bottom-5 right-0 rounded-l-md ${templeTheme.label} px-2 py-0.5 text-xs font-semibold opacity-0 transition-opacity group-hover:opacity-100`}
           >
             {bottomText}
           </div>

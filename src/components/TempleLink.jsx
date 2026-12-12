@@ -1,3 +1,4 @@
+import { getTempleTheme } from "@src/utils/templeTheme.js";
 import { getCover } from "@src/utils/oos.js";
 import { StarIcon } from "@src/icons";
 import { formatNumber } from "@src/utils/format.js";
@@ -77,15 +78,8 @@ export function TempleLink({
   const leftCover = getCover(left.Cover, coverSize);
   const rightCover = getCover(right.Cover, coverSize);
 
-  // 根据Level确定边框颜色
-  const getLevelColor = (level) => {
-    if (level === 2) return "border-yellow-500";
-    if (level === 3) return "border-purple-500";
-    return "border-gray-400";
-  };
-
-  const leftColor = getLevelColor(left.Level);
-  const rightColor = getLevelColor(right.Level);
+  const leftColor = getTempleTheme(left).border;
+  const rightColor = getTempleTheme(right).border;
 
   // 根据尺寸设置样式
   const sizeStyles = {
