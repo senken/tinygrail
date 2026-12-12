@@ -3,6 +3,7 @@ import { getStorageItem, setStorageItem } from "@src/utils/storage.js";
 import { XIcon } from "@src/icons";
 import { formatNumber } from "@src/utils/format.js";
 import { openModal } from "@src/utils/modalManager.js";
+import { PLATINUM_REFINE_LEVEL } from "@src/utils/templeTheme.js";
 import { startReveal } from "./RefinementReveal.jsx";
 import "./refinement.css";
 
@@ -238,6 +239,7 @@ export function openRefinement({ characterId, name, imageUrl, onUpdate }) {
               <p>
                 原等级继续参与排行、分红和资产恢复。最高等级从继承时算起，仅供纪念，不是保底。崩坏会清零，包括继承的等级。
               </p>
+              <p>当前精炼等级达到 +{PLATINUM_REFINE_LEVEL} 或以上，圣殿会显示彩色白金边框。</p>
               <strong>每次消耗 1 股固定资产</strong>
               <p>
                 全年同价，普通费用为 10,000 × 1.3ⁿ，n 为当前精炼等级。稳固按 1.8

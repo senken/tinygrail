@@ -1,7 +1,7 @@
 {
   "name": "TinyGrail Exchange Plugin",
   "namespace": "TinyGrail Exchange Plugin",
-  "version": "2.1.14",
+  "version": "2.1.15",
   "author": "senken, mtcode",
   "match": [
     "*://*.bgm.tv/*",
