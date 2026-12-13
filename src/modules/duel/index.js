@@ -10,7 +10,9 @@ async function api(path, body) {
   return data.Value;
 }
 
-export const duelStatus = () => api("status").catch(() => ({enabled:false, paid:false}));
+export const duelStatus = () => get("duel/status", {}, {timeout:5000})
+  .then(data => data?.State === 0 && data.Value ? data.Value : {enabled:false, paid:false})
+  .catch(() => ({enabled:false, paid:false}));
 
 function createView(options) {
   const element = document.createElement("div");
