@@ -181,9 +181,26 @@ function roundEntry({title, sides, lanes}) {
 }
 
 export function mountDuel(root, snapshot, options = {}) {
-  const {Cards, Heroes, AsOf, Player, Opponents = []} = snapshot;
-  if (Cards.length < drawCount + holdLimit) throw new Error("当前卡池不足，请稍后重试。");
-  if (!AsOf || Cards.some(card => !(card.Price > 0 && card.Supply > 0) || !Array.isArray(card.Bids))) {
+  const {Cards = [], Heroes, AsOf, Player, Opponents = []} = snapshot;
+  const online = !!snapshot.online;
+  let seat = snapshot.state, remaining = snapshot.remaining, pageIndex = 0;
+  const api = options.api;
+  async function send(operation, input = {}) {
+    const revision = seat.revision;
+    const requestId = crypto.randomUUID().replaceAll("-", "");
+    const data = await api(operation, {...input, revision, requestId, owner: Player.Id});
+    if (data.state) seat = data.state;
+    if (data.repeated) throw new Error("该操作已完成，请查看最新进度");
+    return data;
+  }
+  function fail(error) {
+    cancel();
+    root.inert = false;
+    root.replaceChildren(banner, row("duel-lobby", row("duel-sub", error?.message || "连接中断，请恢复对局"),
+      button("恢复最新进度", () => refresh())));
+  }
+  if (!online && Cards.length < drawCount + holdLimit) throw new Error("当前卡池不足，请稍后重试。");
+  if (!online && (!AsOf || Cards.some(card => !(card.Price > 0 && card.Supply > 0) || !Array.isArray(card.Bids)))) {
     throw new Error("缺少行情快照，请刷新后重试。");
   }
   const asOf = new Date(AsOf).toLocaleString("zh-CN", {hour12:false, timeZone:"Asia/Shanghai"});
@@ -208,6 +225,22 @@ export function mountDuel(root, snapshot, options = {}) {
   async function refresh(message = "") {
     cancel();
     const session = generation;
+    if (online) {
+      try {
+        const data = await api("lobby");
+        if (session !== generation) return;
+        if (data.Player.Id !== Player.Id) throw new Error("账号已切换，请重新打开对战");
+        seat = data.state;
+        remaining = data.remaining;
+        Object.assign(snapshot, data);
+        const previous = hero.Id;
+        heroes.splice(0, heroes.length, ...(data.Heroes.length ? data.Heroes : [rookie]).map(h => ({...h, Player})));
+        hero = heroes.find(h => h.Id === previous) || heroes[0];
+        challenge = null;
+        return lobby(message);
+      } catch (e) { if (session === generation) fail(e); }
+      return;
+    }
     const id = matchId;
     matchId = null;
     try {
@@ -249,14 +282,16 @@ export function mountDuel(root, snapshot, options = {}) {
   }
 
   const rules = element("details", "duel-rules", element("summary", "", "玩法"),
-    row("", "模拟刮刮乐每天 3 份，按北京时间零点重置。同一浏览器、同一站点下按玩家账号分别保存模拟进度。胜 1 局或打完 3 局可领，平局计场次，连败每次降低 1 级圣殿和 5 级精炼，最多两档。退出或 15 分钟未结算回合会释放本局锁定，可用原票重试。待领奖保留到当天结束。自定义、自由练习及批量模拟不计任务。"),
-    row("", "只计达标局我方按从左到右打出的前 " + rewardCards + " 张，留牌打出才计数。出牌股数为权重，受票档和角色库存限制。退出重开沿用同一发牌序列。库存不足每缺 1 股退模拟票价 ₵5。保留按角色选择，其余依出牌处理。卖不掉、无法融资及充能余股均保留。模拟账户初始空仓，新增股成本按 ₵10，融资受成本及清仓规则限制。充能按整组折算，整批成功才消耗 1 枚模拟星光碎片。"),
+    row("", online ? "每日最多 3 份，胜 1 局或打完 3 局可领，连败最多降两档。关闭后可继续原局，15 分钟无出牌由电脑接管。待领奖 24 小时后全部保留，待重试 24 小时后退款。主动挑战只记战报。"
+      : "模拟刮刮乐每天 3 份，按北京时间零点重置。胜 1 局或打完 3 局可领，退出或 15 分钟未结算释放锁定。"),
+    row("", "达标局前 4 轮的 16 个发牌位置可计奖，留牌沿用原位置，重抽只替换原位置。按出牌股数分配，库存不足每缺 1 股退 ₵5。未成交、无法融资及充能余股保留。整批成功充能消耗 1 枚星光碎片。"),
     row("", "精炼每级常驻攻击 +0.1%，最高 +2.5%，按整局累计攻击四舍五入。每 3 级获得 1 点初始共鸣，最多 3 点，每轮最多消耗 2 点。+3 可改专长。+15 / +20 / +25 每局可重抽 1 / 2 / 3 次，每轮最多一次，只能替换本轮新牌。托管会优先换掉较弱的未分配牌。"),
-    row("", "每回合双方各抽 " + drawCount + " 张新牌，留牌额外追加。按刮刮乐抽样库存，每张随机 10–60 股，库存低于 10 股时取全部。整局含留牌使用同一快照，每张牌独立估价，不扣除真实库存。"),
+    row("", "每回合双方各抽 " + drawCount + " 张新牌，留牌额外追加。每张随机 10–60 股，库存低于 10 股时取全部。整局按同一行情快照估价。" +
+      (online ? "有奖对战从独立奖池预留股份，最终数量和成交价以领奖确认页为准。切换托管后由电脑决定本轮全部操作。" : "模拟对局不扣除真实库存。")),
     row("", "出售按公开买盘前十档从高到低估价，扣 0.5% 印花税，未成交部分不计。融资取最近约 2,000 股均价与现价较低者，无成交用现价；发行价托底、最高 ₵400，再乘股数和 80%。基价按原精度计算，回款四舍五入到分。不考虑个人成本、持仓及资格，非交易报价。"),
     row("", "每张攻击 = 10 × log₂(1 + 预计回款 / " + cashScale + ")。充能牌比主将低一级以内不折损，此后每低一级效率减半，最低 1/32，折合股数向上取整。回复 = 5 × log₂(1 + 折合股数 / 5)。基础点数四舍五入，专长另加 3–6 点，按钮已含专长。"),
     "左起同列交锋。出售遇融资攻击 +10；充能遇出售抵挡 12、反击 10；融资穿盾。先回后扣。保留的牌本轮空过，下轮追加在右侧，不参与克制，可继续保留。最多留两张，末轮必须打出。所有效果按本轮新抽张数折算。首击与共鸣额外加到总攻击，全充能时共鸣加回复。改专长只作用于一张不匹配的出牌，每局一次。第 6–8 轮双方额外扣 5、10、15。能量归零或满 8 轮时剩余能量高者胜。");
-  const banner = row("duel-top", element("b", "", "圣殿对战"), element("span", "", "无收益 · 行情快照 " + asOf), motionButton, rules);
+  const banner = row("duel-top", element("b", "", "圣殿对战"), element("span", "", online ? "服务端存档 · 战斗估价仅供参考" : "无收益 · 行情快照 " + asOf), motionButton, rules);
   if (root.parentElement === document.body) {
     const page = document.documentElement;
     const theme = button("切换明暗", () => {
@@ -282,6 +317,36 @@ export function mountDuel(root, snapshot, options = {}) {
     ? Cards.map(card => ({...rookie, Name: card.Name, Icon: card.Icon, ...custom.rival, Player: {Nickname: "自定义陪练"}}))
     : matchTemples(Opponents, hero, daily().losses);
 
+  function onlineLobby(page, message) {
+    const again = seat.phase === "retry";
+    const active = seat.phase === "playing";
+    const pending = seat.phase === "pending";
+    units = again ? seat.units : 0;
+    if (message) page.append(row("duel-sub", message));
+    const quota = snapshot.selling ? "今日可用 " + remaining + " 份" : snapshot.paid ? "暂时停止购票" : "免费练习";
+    page.append(row("duel-mission", quota, seat.units ? "原票已完成 " + seat.attempts + "/3 局" :
+      snapshot.selling ? "胜 1 局或完成 3 局" : "练习不发放奖励"));
+    if (active || pending) {
+      const [a,b] = seat.game.players;
+      page.append(row("duel-title", a.hero.Name + " 对 " + b.hero.Name),
+        row("duel-sub", "第 " + seat.game.round + " 回合 · " + seat.game.locked + " 股预留"),
+        button(pending ? "继续领奖" : "继续原局", () => pending ? rewardsView() : resume(), "duel-primary"));
+    } else if (snapshot.accepting) {
+      const select = element("select", "");
+      select.setAttribute("aria-label","对战票档");
+      if (again) select.add(new Option("原票再战 · 不重复扣款", units));
+      else {
+        select.add(new Option("免费练习 · 无收益", 0));
+        for (let n = 1; n <= remaining; n++)
+          select.add(new Option(n + " 份 · " + money(n * ticketPrice) + " · 最多 " + n * sharesPerTicket + " 股", n));
+      }
+      select.onchange = () => { units = +select.value; };
+      page.append(select, row("duel-sub", "15 分钟无出牌将自动接管 · 前四轮最多 16 个计奖位置 · 领奖前可选择全部保留"),
+        row("duel-line",button("手动开局",()=>start(false),"duel-primary"),button("全自动代打",()=>start(true))));
+    } else page.append(row("duel-sub","暂时停止新开对局"));
+    if (seat.receipt) page.append(button("查看上次结算",()=>rewardsView(seat.receipt)));
+  }
+
   function lobby(message = "") {
     cancel();
     phase = "lobby";
@@ -293,6 +358,15 @@ export function mountDuel(root, snapshot, options = {}) {
     picker.selectedIndex = heroes.indexOf(hero);
     picker.onchange = () => { hero = heroes[picker.selectedIndex]; custom = null; lobby(); };
     const preview = row("duel-preview", panel(fighter(currentHero()), "我方"));
+    if (online) {
+      const page = row("duel-lobby", row("duel-record-links", button("对局记录", () => showRecords(1)),
+        button("胜率排行", () => showRecords(0))));
+      if (seat.phase === "idle" || seat.phase === "retry")
+        page.append(row("duel-title", snapshot.Heroes.length ? "选择出战圣殿 · " + heroes.length + " 座" : "见习主将"), picker, preview);
+      onlineLobby(page,message);
+      root.replaceChildren(banner,page);
+      return;
+    }
     const mode = element("span", "duel-mode");
     const options = element("details", "duel-lab", element("summary", "", "对战设置与批量模拟", mode));
     options.open = !!custom;
@@ -347,7 +421,7 @@ export function mountDuel(root, snapshot, options = {}) {
       shard.onchange = () => { mockShard = shard.checked; };
       settings.append(element("label", "", gap, "主将模拟缺口 100 股（默认用圣殿快照）"),
         element("label", "", shard, "星光碎片 × 1（首局后按余额）"));
-      rewards.append(select, settings, row("duel-sub", "仅计达标局前 " + rewardCards + " 张出牌 · 重试免费 · 不扣真实资产"));
+      rewards.append(select, settings, row("duel-sub", "前四轮最多 " + rewardCards + " 个计奖位置 · 重试免费 · 不扣真实资产"));
     }
     const hint = row("duel-sub", candidates.length
       ? "优先同级圣殿、精炼相差 " + matchRange + " 级以内。连败时降低匹配目标，候选不足时放宽范围。批量模拟按当前档位独立测试，不计任务。"
@@ -432,7 +506,7 @@ export function mountDuel(root, snapshot, options = {}) {
     cancel();
     phase = "challenge";
     custom = null;
-    challenge = roster.get(templeKey(target));
+    challenge = online ? target : roster.get(templeKey(target));
     const choices = heroes.filter(item => canChallenge(item, challenge))
       .sort((a, b) => Math.abs(a.Refine - challenge.Refine) - Math.abs(b.Refine - challenge.Refine));
     const back = button("返回排行", returnToRanks);
@@ -453,7 +527,7 @@ export function mountDuel(root, snapshot, options = {}) {
       mine.replaceChildren(panel(fighter(hero), "我方"));
     };
     page.append(row("duel-preview", panel(fighter(challenge), "对手")),
-      row("duel-sub", "仅列出精炼相差 " + challengeRange + " 级以内的己方圣殿 · 计战绩，不扣票、不领奖"),
+      row("duel-sub", "仅列出精炼相差 " + challengeRange + " 级以内的己方圣殿 · 只记战报，不计排名、不扣票、不领奖"),
       picker, mine, row("duel-line", button("手动挑战", () => start(false), "duel-primary"),
         button("托管挑战", () => start(true))), back);
   }
@@ -469,7 +543,7 @@ export function mountDuel(root, snapshot, options = {}) {
     const header = row("duel-archive-head", owner(hero), back);
     const times = element("select", "");
     times.setAttribute("aria-label", "时间范围");
-    for (const [label, value] of [["最近7天", 7], ["今日", 1], ["最近 " + recordLimit + " 局", 0]]) {
+    for (const [label, value] of [["最近7天", 7], ["今日", 1], online ? ["最近30天",30] : ["最近 " + recordLimit + " 局", 0]]) {
       times.add(new Option(label, value));
     }
     times.value = rankDays;
@@ -483,26 +557,45 @@ export function mountDuel(root, snapshot, options = {}) {
     page.append(row("duel-line duel-archive-tabs", ...tabs), filters, content);
     if (options.rankingsOnly) root.replaceChildren(page);
     else root.replaceChildren(banner, page);
-    let records = [], error = "", run = 0;
-    page.inert = true;
-    try {
-      records = await transact((state, archive) => archive.matches, true);
-    } catch {
-      error = "无法读取本机战绩，请检查浏览器存储权限。";
-    }
-    if (session !== generation) return;
-    page.inert = false;
+    let records, run = 0;
     times.onchange = modes.onchange = render;
     render();
 
-    function render() {
+    async function render() {
       const token = ++run;
       tabs.forEach((button, i) => toggle(button, i === tab));
       rankTab = tab;
       rankDays = times.value;
       rankMode = modes.value;
       content.replaceChildren();
-      if (error) return content.append(row("duel-sub", error));
+      if (online && (tab === 0 || tab === 2)) {
+        if (render.filter !== [tab,rankDays,rankMode].join("/")) pageIndex = 0;
+        render.filter = [tab,rankDays,rankMode].join("/");
+        const query = new URLSearchParams({days:rankDays, players:tab===2, page:pageIndex,
+          mode:modes.selectedIndex ? modes.value : ""});
+        content.append(row("duel-sub","全服 · 满 5 场上榜 · 保底匹配及电脑防守计榜 · 每日最多计 3 场免费随机练习 · 主动挑战不计榜"));
+        try {
+          const data = await api("ranking?" + query);
+          if (session !== generation || token !== run) return;
+          content.append(data.rows.length ? ranking(data.rows) : row("duel-empty","当前筛选下暂无满 5 场的记录"));
+          const pager = row("duel-line");
+          if (pageIndex) pager.append(button("上一页",()=>{pageIndex--;render();}));
+          if (data.more) pager.append(button("下一页",()=>{pageIndex++;render();}));
+          if (pager.childElementCount) content.append(pager);
+        } catch { if (token === run) content.append(button("重新加载排行榜",render)); }
+        return;
+      }
+      if (!records) {
+        content.append(row("duel-sub", "读取对局记录…"));
+        try {
+          records = online ? await api("history") : await transact((state, archive) => archive.matches, true);
+        } catch {
+          if (token === run) content.replaceChildren(button("重新读取战报", render));
+          return;
+        }
+        if (session !== generation || token !== run) return;
+        content.replaceChildren();
+      }
       const period = recent(records, +times.value);
       const mode = modes.selectedIndex ? modes.value : "";
       const matches = period.filter(m => !mode || m.mode === mode);
@@ -526,7 +619,7 @@ export function mountDuel(root, snapshot, options = {}) {
           element("span", "", "双方各计一场 · 对方按托管统计")),
           row("duel-sub", "按每位玩家的操作方式筛选，含自由练习。仅统计本账号最近 " + recordLimit + " 局，不代表全服战绩。"));
       } else {
-        content.append(summary, row("duel-sub", "本机最近 " + recordLimit + " 局 · 计入匹配、主动挑战和自由练习，排除退出、自定义和批量模拟"));
+        content.append(summary, row("duel-sub", (online ? "账号" : "本机") + "最近 " + recordLimit + " 局 · 含主动挑战和练习"));
       }
       if (!(tab === 2 ? people.length : matches.length)) {
         content.append(row("duel-empty", records.length ? "当前筛选下没有对局" : "完成首局匹配后，这里会显示你的战绩。",
@@ -555,15 +648,16 @@ export function mountDuel(root, snapshot, options = {}) {
         row("duel-opponent", owner(rival), heroLabel(rival)));
       const label = match.challenge ? "主动挑战" : match.attempt ? "匹配第 " + match.attempt + " 局" : "自由练习";
       const meta = row("duel-record-meta", date + " · " + label + (match.drops ? " · 降 " + match.drops + " 档" : "") +
-        " · 我方" + match.mode + " · " + match.rounds.length + " 回合", element("span", "", "战报"));
+        " · 我方" + match.mode + " · " + match.rounds.length + " 回合" + (online ? (match.ranked ? " · 计榜" : " · 不计榜") : ""),
+        element("span", "", "战报"));
       const detail = element("details", "duel-record", element("summary", "", duel, meta));
       detail.ontoggle = () => {
         if (!detail.open || detail.children.length > 1) return;
         if (match.locked != null) {
           const reward = match.reward;
-          const note = reward ? "已模拟领取 · 保留 " + reward.held + " 股 · 净额 " + money(reward.net) +
+          const note = reward ? "已领取 · 保留 " + reward.held + " 股 · 净额 " + money(reward.net) +
             " · 充能 +" + reward.gain + " · 星光碎片 × " + reward.shards
-            : dayNumber(match.time) === dayNumber(Date.now()) ? "待模拟领取 · 返回大厅领取" : "未领取 · 已过期";
+            : online ? "待领取 · 返回大厅领取" : dayNumber(match.time) === dayNumber(Date.now()) ? "待模拟领取 · 返回大厅领取" : "未领取 · 已过期";
           detail.append(row("duel-mission", match.locked + " 股 · " + note));
         }
         detail.append(row("duel-sub", "我方人物 Lv." + mine.Level + " · 对方人物 Lv." + rival.Level + " · 对方由电脑代打"),
@@ -582,7 +676,7 @@ export function mountDuel(root, snapshot, options = {}) {
         const {hero: item, player, wins, draws, losses, rate, qualified} = entry;
         const fill = row("duel-fill");
         fill.style.width = percent(rate);
-        const result = row("duel-rank", element("b", "duel-rank-num", qualified ? String(i + 1) : "—"));
+        const result = row("duel-rank", element("b", "duel-rank-num", qualified ? String(i + 1 + (online && tab!==3 ? pageIndex*30 : 0)) : "—"));
         const stats = wins + " 胜 · " + draws + " 平 · " + losses + " 负";
         const rateBox = row("duel-rate", element("b", "", percent(rate)), qualified ? "" : "待上榜");
         if (player) {
@@ -593,11 +687,11 @@ export function mountDuel(root, snapshot, options = {}) {
             element("span", "", stats + "　托管 " + entry.automatic + " · 被匹配 " + entry.defending)), rateBox);
         } else {
           const own = item.Player.Id === Player?.Id;
-          const target = roster.get(templeKey(item));
-          const eligible = heroes.some(h => canChallenge(h, target));
+          const target = online ? item : roster.get(templeKey(item));
+          const eligible = (!online || snapshot.challenges) && heroes.some(h => canChallenge(h, target));
           const select = button(own ? "我的圣殿" : "挑战", () => {
             if (!eligible) return;
-            if (options.onChallenge) options.onChallenge(target, snapshot);
+            if (options.onChallenge) options.onChallenge(target);
             else challengePicker(target);
           }, "duel-challenge");
           select.disabled = own || !eligible;
@@ -678,9 +772,44 @@ export function mountDuel(root, snapshot, options = {}) {
   const bottom = row("duel-bottom", button("退出", () => challenge ? returnToRanks() : refresh()), assist, tools);
   arena.append(upper, enemy, mid, lower, mine, bottom, summary);
 
+  function resume() {
+    cancel();
+    const game = seat.game;
+    players = game.players;
+    hero = players[0].hero;
+    challenge = game.challenge ? players[1].hero : null;
+    history = game.history.slice();
+    total = game.total;
+    automatic = seat.auto;
+    assist.textContent = automatic ? "接管" : "托管";
+    matchPool = {length: game.poolSize};
+    log.open = false;
+    log.hidden = !history.length;
+    log.replaceChildren(element("summary", "", "战报 · " + history.length + " 回合"), ...history.slice().reverse().map(roundEntry));
+    summary.textContent = "";
+    root.replaceChildren(banner, arena, log);
+    next();
+  }
+
   async function start(mode) {
     if (phase === "starting") return;
     if (challenge && !canChallenge(hero, challenge)) return returnToRanks();
+    if (online) {
+      const paid = !challenge && units > 0 && !seat.ticket;
+      if (paid && !window.confirm("购买 " + units + " 份对战票，立即扣除 " + money(units * ticketPrice) +
+        "。胜一局或完成三局可领，15 分钟无操作自动接管，24 小时未领奖默认全部保留。确认购买？")) return;
+      phase = "starting";
+      const session = generation;
+      root.inert = true;
+      try {
+        await send(challenge ? "challenge" : "start",{hero:hero.Id || 0, auto:mode, units:challenge ? 0 : units,
+          rival:challenge?.Player.Id, temple:challenge?.Id});
+        if (paid) options.sync();
+        if (session === generation) resume();
+      } catch(e) { if (session === generation) fail(e); }
+      finally { root.inert = false; }
+      return;
+    }
     cancel();
     phase = "starting";
     const session = generation;
@@ -730,10 +859,16 @@ export function mountDuel(root, snapshot, options = {}) {
     const session = generation;
     phase = "dealing";
     round = history.length + 1;
-    random = drawRandom(matchId && wallet().ticket, round);
-    hands = deal(matchPool, random, saved, players);
-    opponent = autoPlay(players[1], hands[1], matchPool);
-    hands[1] = opponent.actions.map(action => action.card);
+    if (online) {
+      hands = [seat.game.hand.slice(),Array.from({length:drawCount},()=>({}))];
+      saved = hands[0].filter(c=>c.retained);
+      rewardStatus = seat.units ? "预留 " + seat.game.locked + " 股" : "无收益";
+    } else {
+      random = drawRandom(matchId && wallet().ticket, round);
+      hands = deal(matchPool, random, saved, players);
+      opponent = autoPlay(players[1], hands[1], matchPool);
+      hands[1] = opponent.actions.map(action => action.card);
+    }
     choices = hands[0].map(() => null);
     boost = change = false;
     arena.classList.remove("duel-show");
@@ -775,8 +910,21 @@ export function mountDuel(root, snapshot, options = {}) {
       choice.setAttribute("aria-label", card.Name + " " + name);
       buttons.append(choice);
     });
-    const swap = button("重抽", () => {
+    const swap = button("重抽", async () => {
       if (phase !== "planning" || automatic) return;
+      if (online) {
+        const session = generation;
+        root.inert = true;
+        try {
+          await send("redraw",{index});
+          if (session !== generation) return;
+          choices[index] = null;
+          applyRedraw(seat.game.hand[index],index);
+          update();
+        } catch(e) { if (session === generation) fail(e); }
+        finally { root.inert = false; }
+        return;
+      }
       const next = redraw(players[0], hands[0], matchPool, index, random);
       choices[index] = null;
       applyRedraw(next[index], index);
@@ -784,6 +932,7 @@ export function mountDuel(root, snapshot, options = {}) {
     }, "duel-redraw");
     swap.setAttribute("aria-label", "重抽 " + card.Name);
     const image = face(card);
+    if (online && seat.units && card.slot > rewardCards) image.append(row("duel-kept","仅战斗"));
     if (card.replaced) image.append(row("duel-kept", "已重抽"));
     image.append(swap);
     tile.replaceChildren(image, cardName(card), marketInfo(card), row("duel-skill"), buttons);
@@ -798,6 +947,11 @@ export function mountDuel(root, snapshot, options = {}) {
   }
 
   function automate() {
+    if (online) {
+      update();
+      timer = setTimeout(settle, 1100);
+      return;
+    }
     if (choices.some(move => move != null)) controlsUsed.add("手动");
     controlsUsed.add("托管");
     const suggested = autoPlay(players[0], hands[0], matchPool, random, choices);
@@ -851,11 +1005,29 @@ export function mountDuel(root, snapshot, options = {}) {
   }
 
   async function settle() {
-    if (phase !== "planning" || choices.includes(null)) return;
+    if (phase !== "planning" || (!(online && automatic) && choices.includes(null))) return;
     if (!automatic) controlsUsed.add("手动");
     const session = generation;
     phase = "reveal";
-    const plans = [plan(players[0], hands[0], choices, boost, change), opponent];
+    let plans, result;
+    if (online) {
+      try {
+        end.disabled = true;
+        const data = await send("action",{moves:automatic ? undefined : choices,auto:automatic,boost,change});
+        if (session !== generation) return;
+        result = data.turn;
+        plans = result.plans;
+        opponent = plans[1];
+        choices = plans[0].actions.map(a => a.move);
+        plans[0].actions.forEach(({card},i) => {
+          if (hands[0][i].Id !== card.Id) applyRedraw(card,i);
+        });
+        boost = !!plans[0].cost;
+        change = plans[0].changed >= 0;
+        rewardStatus = seat.units && seat.game ? "预留 " + seat.game.locked + " 股" : "";
+        update();
+      } catch(e) { if (session === generation) fail(e); return; }
+    } else plans = [plan(players[0], hands[0], choices, boost, change), opponent];
     if (matchId) {
       try {
         const id = matchId;
@@ -872,7 +1044,7 @@ export function mountDuel(root, snapshot, options = {}) {
         return;
       }
     }
-    const result = resolve(players, plans, round);
+    result ??= resolve(players, plans, round);
     saved = plans[0].saved;
     tools.hidden = true;
     end.disabled = true;
@@ -961,6 +1133,15 @@ export function mountDuel(root, snapshot, options = {}) {
     phase = "finished";
     const session = generation;
     const diff = players[0].hp - players[1].hp;
+    if (online) {
+      const title = row("duel-title", diff > 0 ? "胜利" : diff < 0 ? "惜败" : "平局");
+      const score = row("duel-versus",owner(players[0].hero),element("b","",players[0].hp+" : "+players[1].hp),owner(players[1].hero));
+      if (seat.phase === "pending") return rewardsView(null,row("",title,score));
+      const back = challenge ? button("返回排行", returnToRanks) : button("返回大厅",()=>refresh());
+      root.replaceChildren(banner,row("duel-finish", title, score, row("duel-sub",challenge ? "主动挑战 · 不计排名" :
+        seat.units ? "原票可再战 · 已完成 " + seat.attempts + " / 3" : "免费练习"), back),log);
+      return;
+    }
     const id = matchId;
     let warning = "";
     if (!custom) {
@@ -1001,13 +1182,15 @@ export function mountDuel(root, snapshot, options = {}) {
 
   function rewardsView(receipt, battle) {
     const session = generation;
-    const id = receipt?.id || wallet().ticket.id;
+    const id = receipt?.id || (online ? seat.ticket : wallet().ticket.id);
+    let quote, hash, quoteVersion = 0;
     const keep = new Set();
     const page = row("duel-rewards");
     if (battle) page.append(battle);
-    const title = row("duel-title", receipt ? "已模拟领取" : "选择要保留的股份");
-    const note = row("duel-sub", receipt ? "本机模拟回执 · 未交易、未入账"
-      : "点击角色保留全部股份，其余按前 " + rewardCards + " 张出牌处理。无法处理的部分自动保留。");
+    const title = row("duel-title", receipt ? (online ? "结算回执" : "已模拟领取") : "选择要保留的股份");
+    const note = row("duel-sub", receipt ? (online ? "票号 " + id : "本机模拟回执 · 未交易、未入账")
+      : "点击角色保留全部股份，其余按前四轮计奖牌的操作处理。无法处理的部分自动保留。" +
+        (online ? "确认后将实际出售、融资和充能。24 小时未领取默认全部保留。" : ""));
     const tabs = row("duel-tabs"), grid = row("duel-picks"), totals = row("duel-totals");
     totals.setAttribute("aria-live", "polite");
     let filter = -1;
@@ -1015,16 +1198,22 @@ export function mountDuel(root, snapshot, options = {}) {
       button(label, () => { filter = index - 1; grid.scrollTop = 0; render(); }));
     tabs.append(...filters);
     const all = button("全部保留", () => {
-      for (const row of wallet().ticket.rows) keep.add(row.card.Id);
-      render();
+      for (const row of (online ? quote.rows : wallet().ticket.rows)) keep.add(row.card.Id);
+      reprice();
     });
-    const reset = button("恢复出牌", () => { keep.clear(); render(); });
+    const reset = button("恢复出牌", () => { keep.clear(); reprice(); });
     if (!receipt) tabs.append(all, reset);
     const back = button(receipt ? "返回大厅" : "稍后领取", () => refresh());
-    const confirm = button("确认模拟领取", async () => {
+    const confirm = button(online ? "确认处理并领取" : "确认模拟领取", async () => {
       confirm.disabled = true;
       page.inert = true;
       try {
+        if (online) {
+          await send("claim",{keep:[...keep], quote:hash});
+          options.sync();
+          if (session === generation) rewardsView(seat.receipt,battle);
+          return;
+        }
         const state = await transact((state, archive) => {
           const {net, held, gain, shards} = claim(state, ownerId, id, keep);
           archive.matches = archive.matches.map(match => match.id === id
@@ -1035,7 +1224,7 @@ export function mountDuel(root, snapshot, options = {}) {
         book = state;
         rewardsView(wallet().receipt, battle);
       } catch (error) {
-        if (session === generation) refresh(error.message);
+        if (session === generation) online ? fail(error) : refresh(error.message);
       }
     }, "duel-primary");
     const controls = row("duel-line", back);
@@ -1045,8 +1234,25 @@ export function mountDuel(root, snapshot, options = {}) {
     root.replaceChildren(banner, page);
     if (battle) root.append(log);
 
+    async function reprice() {
+      if (!online || receipt) return render();
+      const version = ++quoteVersion;
+      confirm.disabled = all.disabled = reset.disabled = true;
+      grid.inert = true;
+      totals.textContent = "正在核对库存和报价…";
+      try {
+        const data = await send("preview",{keep:[...keep]});
+        if (session !== generation || version !== quoteVersion) return;
+        quote = data.quote;
+        hash = data.hash;
+        confirm.disabled = all.disabled = grid.inert = false;
+        render();
+      } catch(e) { if (session === generation) fail(e); }
+    }
+
     function render() {
-      const result = receipt || payout(book, ownerId, id, keep);
+      if (online && !receipt && !quote) return;
+      const result = receipt || quote || payout(book, ownerId, id, keep);
       const {hero, rows, locked, fee, refund, held, filled, sale, funded, financing, consumed, gain, capacity, shards, net} = result;
       filters.forEach((control, i) => toggle(control, i === filter + 1));
       reset.disabled = !keep.size;
@@ -1060,7 +1266,7 @@ export function mountDuel(root, snapshot, options = {}) {
         const pick = button(artBox, () => {
           if (keep.has(card.Id)) keep.delete(card.Id);
           else keep.add(card.Id);
-          render();
+          reprice();
           grid.querySelector('[data-card="' + card.Id + '"]')?.focus({preventScroll:true});
         }, "duel-pick");
         pick.dataset.card = card.Id;
@@ -1092,17 +1298,20 @@ export function mountDuel(root, snapshot, options = {}) {
           element("b", "", "现金净额 " + money(net))),
         row("", "售出 " + filled + " 股 " + money(sale) + "　融资 " + funded + " 股 " + money(financing) +
           "　票价 " + money(fee) + (refund ? "　库存不足退 " + money(refund) : "")),
-        row("", hero.Name + " · 消耗 " + consumed + " 股　充能 +" + gain + " / 缺口 " + capacity +
+        row("", (hero?.Name || "超时退款") + " · 消耗 " + consumed + " 股　充能 +" + gain + " / 缺口 " + capacity +
           "　星光碎片消耗 " + shards + " 枚"));
     }
-    render();
+    reprice();
   }
 
   const syncRankings = () => showRecords(rankTab);
   if (options.rankingsOnly) {
     window.addEventListener("tg-duel-closed", syncRankings);
     syncRankings();
-  } else if (options.target) challengePicker(options.target);
+  } else if (online && seat.phase === "playing") resume();
+  else if (online && seat.phase !== "idle") lobby();
+  else if (options.target) challengePicker(options.target);
+  else if (online) lobby();
   else refresh();
   return () => {
     cancel();

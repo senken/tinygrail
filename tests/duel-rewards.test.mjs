@@ -51,6 +51,22 @@ test("three stakes stay capped through round eight, including repeats, high weig
   }
 });
 
+test("a held slot survives four rounds without admitting any new fifth-round reward", () => {
+  const book = rewardBook();
+  const ticket = begin(book, "a", 1, hero);
+  const first = hand(1);
+  first[0].move = hold;
+  reserve(book, "a", ticket.id, 1, first);
+  for (let round = 2; round <= 5; round++) {
+    const actions = hand(0, 4 * round - 3);
+    actions.push({move: round === 5 ? 2 : hold, card: {...makeCard(1), retained: true}});
+    reserve(book, "a", ticket.id, round, actions);
+  }
+  assert.equal(ticket.playedCards, 16);
+  assert.deepEqual(ticket.rows.map(r => r.card.Id).sort((a,b) => a-b), Array.from({length:16}, (_,i) => i+1));
+  assert.equal(ticket.rows.find(r => r.card.Id === 1).plays[0].round, 5);
+});
+
 test("delaying with fresh expensive cards cannot change reward roles, actions or amounts after 16 plays", () => {
   const book = rewardBook();
   const ticket = begin(book, "a", 3, hero);

@@ -22,6 +22,7 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
   let username;
   let assetsTab = null;
   let duelTab = null;
+  let duelEnabled = false;
   let size = "large";
 
   // 缓存tab内容，避免重复创建
@@ -111,7 +112,7 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
   // 渲染Tabs组件
   const render = () => {
     // 登录状态异步返回，按 key 保留当前页，避免插入标签后切错页面。
-    const items = tabItems.filter((item) => !["duel", "assets"].includes(item.key) || username);
+    const items = tabItems.filter(item => item.key === "duel" ? duelEnabled : item.key !== "assets" || username);
     if (activeKey !== "duel" && duelTab) {
       duelTab.destroy();
       duelTab = null;
@@ -151,11 +152,13 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
 
   subscribeStore(
     USER_CARD_STORE_KEY,
-    ({ authorized, name }) => {
+    ({ authorized, name, duel }) => {
       const nextUsername = authorized && name ? name : null;
-      if (username === nextUsername) return;
+      const nextEnabled = !!(nextUsername && duel?.enabled);
+      if (username === nextUsername && duelEnabled === nextEnabled) return;
+      if ((username !== nextUsername && activeKey === "assets") || activeKey === "duel") activeKey = "home";
       username = nextUsername;
-      if (activeKey === "assets" || activeKey === "duel") activeKey = "home";
+      duelEnabled = nextEnabled;
       render();
     },
     { immediate: true }

@@ -120,12 +120,13 @@ export function reserve(book, owner, id, round, actions, now = Date.now()) {
         !!card.retained !== !!saved || (saved && (Id !== saved.Id || weight !== saved.weight))) {
       throw new Error("手牌记录异常。");
     }
+    const slot = saved?.slot ?? (round - 1) * drawCount + index + 1;
     if (move === hold) {
       if (round === lastRound || held.length >= holdLimit) throw new Error("超出留牌限制。");
-      held.push({Id, weight});
+      held.push({Id, weight, slot});
       continue;
     }
-    if (playedCards >= rewardCards) continue;
+    if (slot > rewardCards || playedCards >= rewardCards) continue;
     playedCards++;
     let row = rows.find(r => r.card.Id === Id);
     if (!row) {

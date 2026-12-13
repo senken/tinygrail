@@ -1,9 +1,18 @@
-import { get } from "@src/utils/http.js";
+import { get, post } from "@src/utils/http.js";
+import { getUserAssetsWithSync } from "@src/services/userAssetsSync.js";
 import { openModal } from "@src/utils/modalManager.js";
 import { mountDuel } from "./board.js";
 import "./duel.css";
 
-function createView(options, snapshot) {
+async function api(path, body) {
+  const data = body ? await post("duel/" + path, body) : await get("duel/" + path);
+  if (data?.State !== 0 || data.Value == null) throw new Error(data?.Message || "读取对局失败");
+  return data.Value;
+}
+
+export const duelStatus = () => api("status").catch(() => ({enabled:false, paid:false}));
+
+function createView(options) {
   const element = document.createElement("div");
   element.className = "tg-duel";
   let closed = false;
@@ -12,10 +21,10 @@ function createView(options, snapshot) {
   async function load() {
     element.textContent = "正在加载圣殿与行情…";
     try {
-      const data = snapshot ? {State: 0, Value: snapshot} : await get("event/scratch/practice");
+      const data = await api("lobby");
       if (closed) return;
-      if (data?.State !== 0 || !data.Value?.Cards?.length) throw new Error(data?.Message);
-      dispose = mountDuel(element, data.Value, options);
+      if (!data.online || !data.state) throw new Error("对战服务暂不可用");
+      dispose = mountDuel(element, data, {...options, api, sync: () => getUserAssetsWithSync()});
     } catch (error) {
       if (closed) return;
       const retry = document.createElement("button");
@@ -37,8 +46,8 @@ export function createDuelTab() {
   return createView({rankingsOnly: true, onChallenge: openDuel});
 }
 
-export function openDuel(target, snapshot) {
-  const view = createView({target, close: () => modal.close()}, snapshot);
+export function openDuel(target) {
+  const view = createView({target, close: () => modal.close()});
   const modal = openModal("temple-duel", {
     size: "xl",
     closeOnBackdropClick: false,

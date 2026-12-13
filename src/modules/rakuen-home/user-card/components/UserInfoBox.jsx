@@ -30,6 +30,8 @@ export function UserInfoBox(userData) {
     onHolidayBonus,
     onLogout,
     onShareBonusTest,
+    duel,
+    onScratch,
     onAvatarClick,
     onToggleAbbreviate,
     onBalanceLog,
@@ -40,11 +42,18 @@ export function UserInfoBox(userData) {
   // 按钮组
   const actionButtons = [
     {
-      id: "scratch-button",
+      id: "temple-duel",
       label: "开始对战",
       icon: DicesIcon,
-      show: true,
+      show: !!duel?.enabled,
       onClick: () => openDuel(),
+    },
+    {
+      id: "scratch-button",
+      label: "刮刮乐",
+      icon: DicesIcon,
+      show: !!duel && !duel.paid,
+      onClick: onScratch,
     },
     {
       id: "share-bonus-button",

@@ -3,6 +3,7 @@ import {
   claimDailyBonus,
   claimHolidayBonus,
   claimWeeklyBonus,
+  getDailyEventCount,
 } from "@src/api/event.js";
 import { logout } from "@src/api/user.js";
 import { Avatar } from "@src/components/Avatar.jsx";
@@ -18,6 +19,8 @@ import { UserAssetsFeedback } from "@src/components/UserAssetsFeedback.jsx";
 import { openShareBonusModal } from "./components/ShareBonusModal.jsx";
 import { openTarotModal } from "./components/TarotModal.jsx";
 import { UserInfoBox } from "./components/UserInfoBox.jsx";
+import { openScratchConfirmModal } from "./components/ScratchConfirm.jsx";
+import { duelStatus } from "@src/modules/duel/index.js";
 
 /**
  * 显示当前用户资产或手动授权和重试入口
@@ -79,6 +82,11 @@ export function UserCard() {
       return (
         <div>
           <UserInfoBox
+            duel={state.duel}
+            onScratch={async () => {
+              const result = await getDailyEventCount();
+              openScratchConfirmModal({isLotus:false, lotusCount:result.success ? result.data : 0, onSuccess:loadUserAssets});
+            }}
             name={name}
             nickname={nickname}
             avatar={avatar}
@@ -137,6 +145,7 @@ export function UserCard() {
     }
 
     // 加载完用户资产后检查节日
+    setState({duel: await duelStatus()});
     checkHoliday();
   };
 
