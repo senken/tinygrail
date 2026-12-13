@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  deal, fighter, plan, auto, resolve, rookie, quote, power, canRedraw, redraw, autoPlay, simulate, matchup
+  deal, fighter, plan, auto, resolve, rookie, quote, power, canRedraw, redraw, autoPlay, simulate, matchup, matchTemples, dailyProgress, recordMatch
 } from "../src/modules/duel/engine.mjs";
 
 const pool = Array.from({length: 8}, (_, Id) => ({
@@ -172,7 +172,7 @@ test("redraw limits, replacement uniqueness and retained cards", () => {
 
 test("both sides use custom stats and automated redraws respect assigned moves", () => {
   const hero = {...rookie, Level: 6, Tier: 3, Refine: 25};
-  const players = matchup(pool, hero, {Level: 5, Tier: 2, Refine: 20}, () => 0);
+  const players = matchup(hero, [{...rookie, Level: 5, Tier: 2, Refine: 20}], () => 0);
   assert.deepEqual(players.map(p => [p.hero.Level, p.max, p.redraws]), [[6,115,3],[5,110,2]]);
   const [cards] = deal(pool, () => 0);
   for (const player of players) {
@@ -184,27 +184,45 @@ test("both sides use custom stats and automated redraws respect assigned moves",
   }
 });
 
-test("automatic opponents have equal temple tier, close refinement and nearby character levels", () => {
-  for (const rank of [0, 1, 15, 24, 25]) {
-    const hero = {...rookie, ...pool[4], Tier: 3, Refine: rank};
-    for (const offset of [-2, 0, 2]) {
-      const rolls = [offset > 0 ? 0.99 : 0, offset < 0 ? 0.99 : 0, 0.5];
-      const rival = matchup(pool, hero, undefined, () => rolls.shift())[1].hero;
-      assert.equal(rival.Tier, 3);
-      assert.equal(rival.Refine, Math.max(0, Math.min(25, rank + offset)));
-      assert.equal(Math.abs(rival.Level - hero.Level), 1);
-    }
-  }
+test("matchmaking preserves actual temple, portrait, owner and energy", () => {
+  const hero = {...rookie, Id: 1, Level: 6, Tier: 3, Refine: 15};
+  const real = {...hero, Id: 2, Player: {Nickname: "玩家", Avatar: "/avatar/a"}, Icon: "/cover/b",
+    Assets: 6250, Sacrifices: 12500, Refine: 16};
+  const list = matchTemples([hero, real, {...real, Tier: 2}, {...real, Refine: 19}, {...real, Level: 10}], hero);
+  assert.deepEqual(list, [real]);
+  const rival = matchup(hero, list)[1];
+  assert.equal(rival.hero, real);
+  assert.equal(rival.hp, 110);
+  assert.equal(rival.hero.Player.Avatar, "/avatar/a");
+  assert.equal(rival.hero.Icon, "/cover/b");
+  assert.deepEqual(matchTemples([real], {...hero, Refine: 35}), [real]);
+  assert.throws(() => matchup(hero, []), /暂无/);
 });
 
-test("sparse pools fall back to nearest other character, custom +0 remains selectable", () => {
-  const cards = pool.map(card => ({...card, Name: String(card.Id)}));
-  const hero = {...rookie, ...cards[7], Tier: 3, Refine: 25};
-  const sparse = [...cards.slice(0, 4), cards[7]];
-  const rival = matchup(sparse, hero, null, () => 0)[1].hero;
-  assert.equal(rival.Name, cards[3].Name);
-  const custom = matchup(sparse, hero, {Tier: 1, Level: 2, Refine: 0}, () => 0.99)[1].hero;
-  assert.deepEqual([custom.Tier, custom.Level, custom.Refine], [1, 2, 0]);
+test("losing steps down through actual temples without modifying the player or the pool", () => {
+  const hero = {...rookie, Level: 5, Tier: 3, Refine: 15};
+  const opponents = [hero, {...hero, Tier: 2, Refine: 10}, {...hero, Tier: 1, Refine: 5}];
+  for (let losses = 0; losses < 3; losses++) {
+    const matches = matchTemples(opponents, hero, losses);
+    assert.deepEqual(matches, [opponents[losses]]);
+  }
+  assert.equal(hero.Refine, 15);
+  assert.equal(matchTemples([rookie], rookie, 2)[0], rookie);
+});
+
+test("daily practice completes on first win or third finish, draws break loss streaks", () => {
+  const fresh = dailyProgress();
+  const lost = recordMatch(fresh, -3);
+  assert.deepEqual(lost, {played: 1, losses: 1, done: false});
+  assert.deepEqual(recordMatch(lost, 0), {played: 2, losses: 0, done: false});
+  assert.deepEqual(recordMatch(fresh, 1), {played: 1, losses: 0, done: true});
+  const twice = recordMatch(lost, -1);
+  assert.equal(twice.losses, 2);
+  for (const result of [-1, 0, 1]) {
+    const complete = recordMatch(twice, result);
+    assert.deepEqual(complete, {played: 3, losses: 0, done: true});
+    assert.equal(recordMatch(complete, -1), complete);
+  }
 });
 
 test("batched simulation agrees with uninterrupted play and reports both sides", () => {
@@ -214,9 +232,9 @@ test("batched simulation agrees with uninterrupted play and reports both sides",
     return () => (seed = seed * 16807 % 2147483647) / 2147483647;
   };
   const random = rng();
-  const stats = simulate(pool, hero, hero, 40, random);
-  simulate(pool, hero, hero, 60, random, stats);
-  assert.deepEqual(stats, simulate(pool, hero, hero, 100, rng()));
+  const stats = simulate(pool, hero, [hero], 40, random);
+  simulate(pool, hero, [hero], 60, random, stats);
+  assert.deepEqual(stats, simulate(pool, hero, [hero], 100, rng()));
   assert.equal(stats.wins + stats.draws + stats.losses, 100);
   assert.equal(stats.moves.reduce((a, b) => a + b), 4 * stats.rounds);
   assert.ok(stats.redraws.every(n => n > 0 && n <= 300));

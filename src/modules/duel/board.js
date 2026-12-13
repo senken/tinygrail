@@ -1,8 +1,9 @@
 import {
   fighter, deal, auto, autoPlay, plan, power, resolve, moves, rookie, hold, holdLimit, drawCount,
-  lastRound, cashScale, canRedraw, redraw, resonanceLimit, matchup, matchRange, simulate
+  lastRound, cashScale, canRedraw, redraw, resonanceLimit, matchup, matchRange, matchTemples, simulate,
+  dailyProgress, recordMatch
 } from "./engine.mjs";
-import { getLargeCover } from "../../utils/oos.js";
+import { getLargeCover, normalizeAvatar } from "../../utils/oos.js";
 import { getLevelColor } from "../../utils/levelColor.js";
 import { getTempleGrade, getTempleTheme, PLATINUM_REFINE_LEVEL } from "../../utils/templeTheme.js";
 
@@ -47,6 +48,20 @@ function levelBadge(level) {
   return badge;
 }
 
+function owner(hero) {
+  const name = hero.Player.Nickname;
+  const portrait = row("duel-avatar", Array.from(name)[0] || "杯");
+  const image = element("img", "");
+  image.alt = "";
+  image.referrerPolicy = "no-referrer";
+  image.onerror = () => image.remove();
+  image.src = normalizeAvatar(hero.Player.Avatar).replace(/^\/\//, "https://");
+  portrait.append(image);
+  const label = element("b", "duel-nickname", name);
+  label.title = name;
+  return row("duel-owner", portrait, label);
+}
+
 function panel(player, side) {
   const hero = player.hero;
   const temple = { Level: hero.Tier, Refine: hero.Refine };
@@ -56,7 +71,8 @@ function panel(player, side) {
   const bonus = Math.max(0, Math.min(4, hero.Level - 1));
   const grade = element("span", "tc-grade " + theme.label, getTempleGrade(temple));
   const card = row("duel-panel tc-card " + theme.border, art(hero), row("duel-stats",
-    row("duel-grade", grade, side + "主将"),
+    owner(hero),
+    row("duel-grade", grade, side === "对手" ? "对手 · 电脑代打" : "我方主将"),
     row("duel-identity", row("duel-name", hero.Name), element("b", "duel-refine", "+" + hero.Refine)),
     row("duel-meta", levelBadge(hero.Level), "　圣殿 Lv." + hero.Tier + "　首击 " + (player.first ? "+" + bonus : "已用")),
     row("duel-meta", "常驻攻击 +" + player.attackPermille / 10 + "%　", element("span", "duel-stock", "重抽 " + player.redraws + " 次")),
@@ -144,13 +160,14 @@ function toggle(control, active) {
   control.setAttribute("aria-pressed", String(active));
 }
 
-export function mountDuel(root, {Cards, Heroes, AsOf}) {
+export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
   if (Cards.length < drawCount + holdLimit) throw new Error("当前卡池不足，请稍后重试。");
   if (!AsOf || Cards.some(card => !(card.Price > 0 && card.Supply > 0) || !Array.isArray(card.Bids))) {
     throw new Error("缺少行情快照，请刷新后重试。");
   }
   const asOf = new Date(AsOf).toLocaleString("zh-CN", {hour12:false, timeZone:"Asia/Shanghai"});
-  let hero = Heroes[0] || rookie;
+  const heroes = [rookie, ...Heroes].map(item => ({...item, Player: Player || {Nickname: "试玩者"}}));
+  let hero = heroes[1] || heroes[0];
   let players, round, hands, choices, opponent, boost, change, automatic;
   let history, seen, total, phase, timer, myCards, enemyCards, saved;
   let generation = 0;
@@ -181,6 +198,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
   }
 
   const rules = element("details", "duel-rules", element("summary", "", "玩法"),
+    row("", "每日目标试玩：匹配胜利 1 局或打完 3 局，平局计入场次。完成前每连败一局，下次匹配优先降低 1 级圣殿和 5 级精炼，最多两档，最低为圣殿 Lv.1、精炼 +0。平局或任务完成后恢复普通匹配。对手使用其他玩家的公开圣殿，由电脑代打。退出、自定义陪练及批量模拟不计进度。进度仅在本次试玩中有效，不发奖励。"),
     row("", "精炼每级常驻攻击 +0.1%，最高 +2.5%，按整局累计攻击四舍五入。每 3 级获得 1 点初始共鸣，最多 3 点，每轮最多消耗 2 点。+3 可改专长。+15 / +20 / +25 每局可重抽 1 / 2 / 3 次，每轮最多一次，只能替换本轮新牌。托管会优先换掉较弱的未分配牌。"),
     row("", "每回合双方各抽 " + drawCount + " 张新牌，留牌额外追加。按刮刮乐抽样库存，每张随机 10–60 股，库存低于 10 股时取全部。整局含留牌使用同一快照，每张牌独立估价，不扣除真实库存。"),
     row("", "出售按公开买盘前十档从高到低估价，扣 0.5% 印花税，未成交部分不计。融资取最近约 2,000 股均价与现价较低者，无成交用现价；发行价托底、最高 ₵400，再乘股数和 80%。基价按原精度计算，回款四舍五入到分。不考虑个人成本、持仓及资格，非交易报价。"),
@@ -197,7 +215,13 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
   }
 
   let custom = null;
+  let daily = dailyProgress();
+  const mission = () => row("duel-mission", element("b", "", daily.done ? "每日试玩 · 已完成" : "每日试玩 · " + daily.played + "/3"),
+    element("span", "", daily.done ? "已恢复普通匹配" : daily.losses ? "下局降 " + daily.losses + " 档 · 再打 " + (3 - daily.played) + " 局必完成" : "胜 1 局或打完 3 局"));
   const currentHero = () => custom ? {...hero, ...custom.mine, Assets: 1, Sacrifices: 1} : hero;
+  const rivals = () => custom
+    ? Cards.map(card => ({...rookie, Name: card.Name, Icon: card.Icon, ...custom.rival, Player: {Nickname: "自定义陪练"}}))
+    : matchTemples(Opponents, hero, daily.losses);
 
   function lobby() {
     cancel();
@@ -205,7 +229,6 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     rules.open = false;
     const picker = element("select", "");
     picker.setAttribute("aria-label", "出战圣殿");
-    const heroes = [rookie, ...Heroes];
     heroes.forEach((choice, index) => picker.add(new Option(choice.Name + "　+" + choice.Refine, index)));
     picker.selectedIndex = heroes.indexOf(hero);
     picker.onchange = () => { hero = heroes[picker.selectedIndex]; custom = null; lobby(); };
@@ -233,7 +256,11 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
       }
       fields.push(side);
     }
-    const hint = row("duel-sub", "电脑对手与主将圣殿同级，精炼相差最多 " + matchRange + " 级。优先选择人物等级相近的角色，每局重新匹配。");
+    const task = mission();
+    const candidates = matchTemples(Opponents, hero, daily.losses);
+    const hint = row("duel-sub", candidates.length
+      ? "优先同级圣殿、精炼相差 " + matchRange + " 级以内。连败时降低匹配目标，候选不足时放宽范围。批量模拟按当前档位独立测试，不计任务。"
+      : "暂无可匹配的玩家圣殿，请稍后重试或使用自定义陪练。");
     const count = element("select", "");
     count.setAttribute("aria-label", "模拟局数");
     for (const n of [100, 1000, 10000]) count.add(new Option(n.toLocaleString("zh-CN") + " 局", n));
@@ -241,10 +268,15 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     const output = row("duel-results");
     output.setAttribute("aria-live", "polite");
     const run = button("开始模拟", runBatch);
+    const manual = button("手动开局", () => start(false), "duel-primary");
+    const autoplay = button("全自动代打", () => start(true));
     function showMode() {
       grid.hidden = !custom;
+      task.hidden = !!custom;
       hint.hidden = !!custom;
-      mode.textContent = custom ? "自定义对手 +" + custom.rival.Refine : "自动匹配 · 精炼 ±" + matchRange;
+      run.disabled = manual.disabled = autoplay.disabled = !custom && !candidates.length;
+      if (run.disabled) options.open = true;
+      mode.textContent = custom ? "自定义陪练 · 不计任务" : "玩家圣殿 · 电脑代打";
     }
     function configure() {
       const read = side => ({Level: +side.Level.value, Tier: +side.Tier.value, Refine: +side.Refine.value});
@@ -259,14 +291,14 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     function runBatch() {
       const session = generation;
       const limit = +count.value;
-      const mine = currentHero(), rival = custom?.rival;
+      const mine = currentHero(), opponents = rivals();
       const controls = [picker, ...options.querySelectorAll("input,select,button")];
       controls.forEach(control => { control.disabled = true; });
       let stats, done = 0;
       function batch() {
         if (session !== generation) return;
         const size = Math.min(200, limit - done);
-        stats = simulate(Cards, mine, rival, size, Math.random, stats);
+        stats = simulate(Cards, mine, opponents, size, Math.random, stats);
         done += size;
         if (done < limit) {
           output.textContent = "模拟中 " + done + " / " + limit;
@@ -289,8 +321,8 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     root.replaceChildren(banner, row("duel-lobby",
       row("duel-title", "选择出战圣殿"), picker, preview,
       row("duel-sub", Cards.length + " 名候选角色 · 每轮各抽 " + drawCount + " 张 · 最多保留 " + holdLimit + " 张"),
-      options,
-      row("duel-line", button("手动开局", () => start(false), "duel-primary"), button("全自动代打", () => start(true)))));
+      task, options,
+      row("duel-line", manual, autoplay)));
   }
 
   const arena = row("duel-arena");
@@ -327,7 +359,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
   function start(mode) {
     cancel();
     rules.open = false;
-    players = matchup(Cards, currentHero(), custom?.rival);
+    players = matchup(currentHero(), rivals());
     automatic = mode;
     assist.textContent = automatic ? "接管" : "托管";
     history = [];
@@ -558,9 +590,12 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     clearTimeout(timer);
     phase = "finished";
     const diff = players[0].hp - players[1].hp;
+    if (!custom) daily = recordMatch(daily, diff);
     const result = row("duel-finish", row("duel-title", diff > 0 ? "胜利 · 模拟 ₵" + Math.min(400, total * 2) : diff < 0 ? "惜败" : "平局"),
-      row("duel-sub", round + " 回合　我方 " + players[0].hp + " : " + players[1].hp + " 对手　战资 " + total),
+      row("duel-versus", owner(players[0].hero), element("b", "", players[0].hp + " : " + players[1].hp), owner(players[1].hero)),
+      row("duel-sub", round + " 回合　对手由电脑代打　战资 " + total),
       row("duel-line", button("再来一局", () => start(automatic), "duel-primary"), button("更换主将", lobby)));
+    if (!custom) result.insertBefore(mission(), result.lastChild);
     if (diff > 0) {
       const picks = new Set();
       const label = row("duel-sub", "模拟选奖 · 最多两名，不入账");

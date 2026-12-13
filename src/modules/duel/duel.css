@@ -88,6 +88,9 @@ html[data-theme="dark"] body:has(>main.tg-duel)>p small {color:#aeb2be}
 .duel-lab {border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--base);font-size:13px}
 .duel-lab summary {cursor:pointer;font-weight:600}
 .duel-mode {float:right;color:var(--muted);font-size:12px;font-weight:500}
+.duel-mission {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;
+  background:var(--soft);border-radius:10px;padding:10px 12px;font-size:13px}
+.duel-mission span {color:var(--muted);font-size:12px}
 .duel-lab[open] summary {margin-bottom:12px}
 .duel-custom {display:flex;align-items:center;gap:6px;cursor:pointer}
 .duel-custom input {accent-color:var(--pink);margin:0;width:16px;height:16px}
@@ -142,6 +145,14 @@ html[data-theme="dark"] body:has(>main.tg-duel)>p small {color:#aeb2be}
   .tg-duel .duel-panel[data-finish="platinum"] {animation:none;background-size:100% 100%}
 }
 .duel-grade,.duel-identity {display:flex;align-items:center;justify-content:space-between;gap:4px}
+.duel-owner {min-width:0;display:flex;gap:7px;align-items:center;margin-bottom:6px}
+.duel-avatar {position:relative;flex:none;display:grid;place-items:center;width:28px;height:28px;
+  border-radius:50%;background:var(--soft);color:var(--ink);overflow:hidden;font-size:13px}
+.duel-avatar img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.duel-nickname {font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.duel-versus {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:12px;align-items:center}
+.duel-versus .duel-owner {margin:0}
+.duel-versus .duel-owner:last-child {flex-direction:row-reverse}
 .duel-grade {color:var(--muted);font-size:11px}
 .duel-grade .tc-grade {padding:2px 6px;border-radius:5px;font-weight:700}
 .tg-duel .duel-grade .tc-grade:not(.tg-platinum-label) {
@@ -265,6 +276,9 @@ html[data-theme="dark"] body:has(>main.tg-duel)>p small {color:#aeb2be}
   .tg-duel .duel-panel.tc-card {flex-direction:row;align-items:center;padding:4px;gap:7px}
   .duel-arena .duel-panel .duel-art {flex:none;width:77px;height:94px;min-height:0}
   .duel-stats {flex:1;padding:2px;font-size:11px}
+  .duel-owner {margin-bottom:2px;gap:5px}
+  .duel-avatar {width:22px;height:22px}
+  .duel-nickname {font-size:12px}
   .duel-name {font-size:14px;margin-bottom:0}
   .duel-meta {display:inline-block;margin-right:9px}
   .duel-refine {font-size:20px}

@@ -193,27 +193,51 @@ export function resolve(players, plans, round) {
   return { players: next, lanes, fatigue, over: round >= lastRound || next.some(player => player.hp <= 0) };
 }
 
-export function matchup(pool, hero, opponent, random = Math.random) {
-  let candidates = pool;
-  if (!opponent) {
-    const others = pool.filter(card => card.Id !== hero.Id);
-    if (others.length) {
-      const gap = Math.max(1, Math.min(...others.map(card => Math.abs(card.Level - hero.Level))));
-      candidates = others.filter(card => Math.abs(card.Level - hero.Level) <= gap);
-    }
-    // The difference of two rolls favors equal and adjacent refinement levels.
-    const roll = () => Math.floor(random() * (matchRange + 1));
-    opponent = {Tier: hero.Tier, Refine: clampRefine(clampRefine(hero.Refine) + roll() - roll())};
-  }
-  const rival = candidates[Math.floor(random() * candidates.length)];
-  return [fighter(hero), fighter({...rookie, Name: rival.Name, Level: rival.Level, Icon: rival.Icon, ...opponent})];
+export function dailyProgress() {
+  return {played: 0, losses: 0, done: false};
 }
 
-export function simulate(pool, hero, opponent, count, random = Math.random, stats = {
+export function recordMatch(progress, outcome) {
+  if (progress.done) return progress;
+  const played = progress.played + 1;
+  const done = outcome > 0 || played >= 3;
+  return {played, done, losses: !done && outcome < 0 ? progress.losses + 1 : 0};
+}
+
+export function matchTemples(temples, hero, losses = 0) {
+  if (!temples.length) return [];
+  const tierTarget = Math.max(1, hero.Tier - losses);
+  const refineTarget = losses ? Math.max(0, clampRefine(hero.Refine) - losses * 5) : hero.Refine;
+  // Relax the search only when there are no real temples at or below the reduced limits.
+  if (losses) {
+    const lower = temples.filter(t => t.Tier <= tierTarget && t.Refine <= refineTarget);
+    const close = lower.filter(t => Math.abs(t.Level - hero.Level) <= 1);
+    if (lower.length) temples = close.length ? close : lower;
+  }
+  const distance = t => Math.abs(t.Refine - refineTarget);
+  const gaps = temples.map(distance).sort((a, b) => a - b);
+  const range = Math.max(matchRange, gaps[losses ? Math.min(2, gaps.length - 1) : 0]);
+  const nearby = temples.filter(t => distance(t) <= range);
+  const tierGap = t => Math.abs(t.Tier - tierTarget);
+  const tier = Math.min(...nearby.map(tierGap));
+  const peers = nearby.filter(t => tierGap(t) === tier);
+  const others = peers.filter(t => t.Id !== hero.Id);
+  const candidates = others.length ? others : peers;
+  const levelGap = t => Math.abs(t.Level - hero.Level);
+  const gap = Math.max(1, Math.min(...candidates.map(levelGap)));
+  return candidates.filter(t => levelGap(t) <= gap);
+}
+
+export function matchup(hero, rivals, random = Math.random) {
+  if (!rivals.length) throw new Error("暂无可匹配的圣殿");
+  return [fighter(hero), fighter(rivals[Math.floor(random() * rivals.length)])];
+}
+
+export function simulate(pool, hero, rivals, count, random = Math.random, stats = {
   wins: 0, draws: 0, losses: 0, rounds: 0, moves: [0, 0, 0], redraws: [0, 0]
 }) {
   for (let game = 0; game < count; game++) {
-    let players = matchup(pool, hero, opponent, random);
+    let players = matchup(hero, rivals, random);
     for (let round = 1; round <= lastRound; round++) {
       const hands = deal(pool, random, [], players);
       const rival = autoPlay(players[1], hands[1], pool, random);
