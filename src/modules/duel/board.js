@@ -1,4 +1,4 @@
-import { fighter, deal, auto, plan, power, resolve, moves, rookie, hold, holdLimit, lastRound } from "./engine.mjs";
+import { fighter, deal, auto, plan, power, resolve, moves, rookie, hold, holdLimit, lastRound, cashScale } from "./engine.mjs";
 import { getLargeCover } from "../../utils/oos.js";
 import { getLevelColor } from "../../utils/levelColor.js";
 import { getTempleGrade, getTempleTheme, PLATINUM_REFINE_LEVEL } from "../../utils/templeTheme.js";
@@ -84,6 +84,36 @@ function cardName(card) {
   return name;
 }
 
+const currency = new Intl.NumberFormat("zh-CN", {maximumFractionDigits: 2});
+const money = value => "₵" + currency.format(value);
+const cash = (card, move) => move === 0 ? card.market.sale : move === 1 ? card.market.finance : 0;
+const proceeds = side => side.actions.reduce((sum, action) => sum + (action ? cash(action.card, action.move) : 0), 0);
+
+function marketInfo(card) {
+  const quote = card.market;
+  const change = (card.Fluctuation * 100).toFixed(2);
+  const prices = row("duel-market",
+    element("b", "", quote.shares + " 股 × " + money(card.Price)),
+    row("", "市值 " + money(quote.value)));
+  const depth = card.Bids.map(bid => money(bid.Price) + " × " + bid.Amount).join("、");
+  const summary = element("summary", "", "行情明细");
+  const info = element("details", "duel-depth", summary,
+    row("", "涨跌 " + change + "%　近期均价 " + (card.AveragePrice ? money(card.AveragePrice) : "无成交") +
+      "　发行价 " + money(card.ListedPrice)),
+    row("", "公开买盘：" + (depth || "无买单")),
+    row("", "售出 " + quote.filled + "/" + quote.shares + " 股，税后 " + money(quote.sale)),
+    row("", "融资基价 " + money(quote.financePrice) + " × " + quote.shares + " 股 × 80% ≈ " + money(quote.finance)),
+    row("", "充能 " + quote.ratio + " : 1，折合 " + quote.charge + " 股"));
+  prices.append(info);
+  return prices;
+}
+
+function actionValue(card, move) {
+  if (move === 0 && !card.market.filled) return "无买单";
+  if (move === 2) return "折合 " + card.market.charge + " 股";
+  return money(cash(card, move));
+}
+
 function arrange(hand, tiles) {
   hand.replaceChildren(...tiles);
   for (const [index, tile] of tiles.entries()) {
@@ -110,7 +140,11 @@ function toggle(control, active) {
   control.setAttribute("aria-pressed", String(active));
 }
 
-export function mountDuel(root, {Cards, Heroes}) {
+export function mountDuel(root, {Cards, Heroes, AsOf}) {
+  if (!AsOf || Cards.some(card => !(card.Price > 0 && card.Supply > 0) || !Array.isArray(card.Bids))) {
+    throw new Error("缺少行情快照，请刷新后重试。");
+  }
+  const asOf = new Date(AsOf).toLocaleString("zh-CN", {hour12:false, timeZone:"Asia/Shanghai"});
   let hero = Heroes[0] || rookie;
   let players, round, hands, choices, opponent, boost, change, automatic;
   let history, seen, total, phase, timer, myCards, enemyCards, saved;
@@ -142,9 +176,11 @@ export function mountDuel(root, {Cards, Heroes}) {
   }
 
   const rules = element("details", "duel-rules", element("summary", "", "玩法"),
-    row("", "数值是战斗点数，不是市场价。出售 18、融资 23、充能 10。每张牌随机获得一种专长，人物 1 / 2 / 3 / 4 级及以上分别加 3 / 4 / 5 / 6 点，只加在对应操作上。按钮已包含加成。"),
+    row("", "按刮刮乐抽样库存，每张随机 10–60 股，库存低于 10 股时取全部。整局含留牌使用同一快照，每张牌独立估价，不扣除真实库存。"),
+    row("", "出售按公开买盘前十档从高到低估价，扣 0.5% 印花税，未成交部分不计。融资取最近约 2,000 股均价与现价较低者，无成交用现价；发行价托底、最高 ₵400，再乘股数和 80%。基价按原精度计算，回款四舍五入到分。不考虑个人成本、持仓及资格，非交易报价。"),
+    row("", "每张攻击 = 10 × log₂(1 + 预计回款 / " + cashScale + ")。充能牌比主将低一级以内不折损，此后每低一级效率减半，最低 1/32，折合股数向上取整。回复 = 5 × log₂(1 + 折合股数 / 5)。基础点数四舍五入，专长另加 3–6 点，按钮已含专长。"),
     "左起同列交锋。出售遇融资攻击 +10；充能遇出售抵挡 12、反击 10；融资穿盾。先回后扣。保留的牌本轮空过，下轮追加在右侧，不参与克制，可继续保留。最多留两张，末轮必须打出。所有效果按本轮新抽张数折算。首击与共鸣额外加到总攻击，全充能时共鸣加回复。改专长只作用于一张不匹配的出牌，每局一次。第 6–8 轮双方额外扣 5、10、15。能量归零或满 8 轮时剩余能量高者胜。");
-  const banner = row("duel-top", element("b", "", "圣殿对决"), element("span", "", "单人试玩 · 无收益"), motionButton, rules);
+  const banner = row("duel-top", element("b", "", "圣殿对决"), element("span", "", "无收益 · 行情快照 " + asOf), motionButton, rules);
   if (root.parentElement === document.body) {
     const page = document.documentElement;
     const theme = button("切换明暗", () => {
@@ -190,7 +226,8 @@ export function mountDuel(root, {Cards, Heroes}) {
   const resonance = button("", () => { boost = !boost; update(); });
   const convert = button("改专长", () => { change = !change; update(); });
   const shortcut = button("一键分配", () => {
-    choices = hands[0].map((card, index) => choices[index] === hold ? hold : card.specialty);
+    const suggested = auto(players[0], hands[0], () => 0.5);
+    choices = suggested.map((move, index) => choices[index] === hold ? hold : move);
     update();
   });
   const tools = row("duel-tools", resonance, convert, shortcut);
@@ -223,7 +260,7 @@ export function mountDuel(root, {Cards, Heroes}) {
     const session = generation;
     phase = "dealing";
     round = history.length + 1;
-    hands = deal(Cards, Math.random, saved);
+    hands = deal(Cards, Math.random, saved, players);
     opponent = plan(players[1], hands[1], auto(players[1], hands[1]));
     choices = hands[0].map(() => null);
     boost = change = false;
@@ -233,7 +270,7 @@ export function mountDuel(root, {Cards, Heroes}) {
     lower.replaceChildren(panel(players[0], "我方"));
     enemyCards = hands[1].map(() => row("duel-slot", back()));
     myCards = hands[0].map((card, index) => {
-      const tile = row("duel-slot", face(card), cardName(card), row("duel-skill"));
+      const tile = row("duel-slot", face(card), cardName(card), marketInfo(card), row("duel-skill"));
       const buttons = row("duel-choices");
       moves.forEach((name, move) => {
         const choice = button("", () => {
@@ -295,9 +332,11 @@ export function mountDuel(root, {Cards, Heroes}) {
         const selected = move === choices[index];
         toggle(control, selected);
         const keep = move === hold;
-        control.disabled = locked || (keep && (round === lastRound || (!selected && side.saved.length >= holdLimit)));
+        const noBid = move === 0 && !card.market.filled;
+        control.disabled = locked || noBid || (keep && (round === lastRound || (!selected && side.saved.length >= holdLimit)));
         if (keep) control.textContent = selected ? "已保留" : "保留";
-        else control.replaceChildren(moves[move], element("b", "", power(card, move, altered && selected)));
+        else control.replaceChildren(row("", moves[move] + (noBid ? "" : " " + power(card, move, altered && selected))),
+          element("small", "", actionValue(card, move)));
       });
     });
     resonance.hidden = !player.reserve;
@@ -309,6 +348,7 @@ export function mountDuel(root, {Cards, Heroes}) {
     end.disabled = locked || assigned !== choices.length;
     end.textContent = phase === "dealing" ? "发牌中" : automatic ? "托管中" : "结束回合";
     status.replaceChildren(element("b", "", "已分配 " + assigned + " / " + choices.length),
+      row("", "预计回款 " + money(proceeds(side))),
       row("", round === lastRound ? "末轮不能留牌" : "保留 " + side.saved.length + " / 2 · 下轮追加"));
   }
 
@@ -327,9 +367,9 @@ export function mountDuel(root, {Cards, Heroes}) {
     myCards.forEach(tile => tile.querySelectorAll("button").forEach(control => { control.disabled = true; }));
     const flips = opponent.actions.map(async ({card, move, power}, index) => {
       const tile = enemyCards[index];
-      const front = row("duel-front", face(card), cardName(card),
+      const front = row("duel-front", face(card), cardName(card), marketInfo(card),
         row("duel-skill duel-type" + card.specialty, moves[card.specialty] + " +" + card.bonus),
-        row("duel-action duel-type" + move, moves[move] + " " + power));
+        row("duel-action duel-type" + move, moves[move] + " " + power + " · " + actionValue(card, move)));
       await animate(tile, [{transform:"perspective(600px) rotateY(0)"}, {transform:"perspective(600px) rotateY(90deg)"}], 330, index * 170);
       if (session !== generation) return;
       tile.replaceChildren(front);
@@ -376,8 +416,11 @@ export function mountDuel(root, {Cards, Heroes}) {
       info.append(change);
       effects.push(animate(change, [{opacity:0, transform:"translateY(14px)"}, {opacity:1, offset:.18},
         {opacity:1, offset:.85}, {opacity:0, transform:"translateY(-24px)"}], 1200).then(() => change.remove()));
-      const cards = plans[index].actions.map(action => action.card.Name + "·" + moves[action.move] + (action.power || ""));
-      return row("", element("b", "", (index ? "对手" : "我方") + "  攻 " + player.funds +
+      const cards = plans[index].actions.map(({card, move, power}) =>
+        card.Name + " " + card.market.shares + "股 · " + moves[move] +
+        (move === hold ? "" : " " + actionValue(card, move) + " → " + power + "点"));
+      return row("", element("b", "", (index ? "对手" : "我方") + "  回款 " + money(proceeds(plans[index])) +
+        "  攻 " + player.funds +
         "  回 " + player.heal + "  盾 " + player.shield + "  反 " + player.counter + "  受伤 " + player.damage +
         " → " + player.hp), row("", cards.join(" / ")));
     });

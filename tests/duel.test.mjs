@@ -1,9 +1,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deal, fighter, plan, auto, resolve, rookie } from "../src/modules/duel/engine.mjs";
+import { deal, fighter, plan, auto, resolve, rookie, quote, power } from "../src/modules/duel/engine.mjs";
 
-const pool = Array.from({length: 8}, (_, Id) => ({Id, Level: Id + 1}));
-const hand = [0, 1, 2].map(specialty => ({specialty, bonus: 6}));
+const pool = Array.from({length: 8}, (_, Id) => ({
+  Id, Level: Id + 1, Price: 100, Supply: 200, AveragePrice: 80, ListedPrice: 10,
+  Bids: [{Price: 98, Amount: 8}, {Price: 90, Amount: 12}]
+}));
+const hand = [0, 1, 2].map(specialty => ({specialty, bonus: 6, market: {filled: 1, base: [18, 23, 10]}}));
+
+test("visible depth fills high bids first and taxes only matched shares", () => {
+  const partial = quote(pool[0], 30, 1);
+  assert.equal(partial.filled, 20);
+  assert.equal(partial.sale, 1854.68);
+  assert.equal(partial.value, 3000);
+  assert.equal(quote(pool[0], 10, 1).sale, 959.18);
+  assert.equal(partial.base[0], Math.round(10 * Math.log2(1 + 1854.68 / 1500)));
+});
+
+test("financing uses average, current fallback, listing floor and cap; charge uses level gap", () => {
+  assert.equal(quote(pool[0], 25, 1).finance, 1600);
+  assert.equal(quote({...pool[0], AveragePrice: 0}, 25, 1).finance, 2000);
+  assert.equal(quote({...pool[0], AveragePrice: 300}, 25, 1).finance, 2000);
+  assert.equal(quote({...pool[0], ListedPrice: 150}, 25, 1).finance, 3000);
+  assert.equal(quote({...pool[0], ListedPrice: 800}, 25, 1).finance, 8000);
+  assert.equal(quote(pool[0], 25, 4).charge, 7);
+  assert.equal(quote(pool[0], 33, 16).charge, 2);
+});
+
+test("illiquid cards cannot sell, including automatic play and conversion", () => {
+  const empty = pool.map(card => ({...card, Bids: [], Supply: 4}));
+  const [cards] = deal(empty, () => 0);
+  assert.equal(cards[0].market.shares, 4);
+  assert.equal(power(cards[0], 0, true), 0);
+  assert.ok(!auto(fighter(), cards).includes(0));
+  assert.throws(() => plan(fighter(), cards, [0, 1, 2]), /无公开买单/);
+  const [next] = deal(pool, () => 0.5, [cards[0]]);
+  assert.deepEqual(next.at(-1).market, cards[0].market);
+});
 
 test("deal equal, independent hands of 3–5 distinct cards", () => {
   for (const roll of [0, 0.5, 0.99]) {

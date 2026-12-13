@@ -15,13 +15,41 @@ export function fighter(hero = rookie) {
   };
 }
 
-export function deal(pool, random = Math.random, saved = []) {
+const cents = value => Math.round(value * 100) / 100;
+export const cashScale = 1500;
+const attackPoints = cash => Math.round(10 * Math.log2(1 + cash / cashScale));
+
+export function quote(card, shares, heroLevel) {
+  let filled = 0;
+  let gross = 0;
+  for (const bid of card.Bids) {
+    const amount = Math.min(shares - filled, bid.Amount);
+    gross += bid.Price * amount;
+    filled += amount;
+    if (filled === shares) break;
+  }
+  const sale = cents(gross * 0.995);
+  const reference = Math.min(card.Price, card.AveragePrice || card.Price);
+  const financePrice = Math.min(400, Math.max(reference, card.ListedPrice));
+  const finance = cents(financePrice * shares * 0.8);
+  const ratio = 2 ** Math.min(5, Math.max(0, heroLevel - card.Level - 1));
+  const charge = Math.ceil(shares / ratio);
+  const base = [attackPoints(sale), attackPoints(finance), Math.round(5 * Math.log2(1 + charge / 5))];
+  return {shares, value: cents(shares * card.Price), filled, sale, finance, financePrice, charge, ratio, base};
+}
+
+export function deal(pool, random = Math.random, saved = [], players = [fighter(), fighter()]) {
   const count = Math.min(pool.length - saved.length, 3 + Math.floor(random() * 3));
   return Array.from({length: 2}, (_, side) => {
     const deck = side ? pool.slice() : pool.filter(card => !saved.some(held => card.Id === held.Id));
     const fresh = Array.from({length: count}, () => {
       const [card] = deck.splice(Math.floor(random() * deck.length), 1);
-      return {...card, specialty: Math.floor(random() * 3), bonus: 3 + Math.min(3, Math.max(0, card.Level - 1))};
+      const limit = Math.min(60, card.Supply);
+      const minimum = Math.min(10, limit);
+      const shares = minimum + Math.floor(random() * (limit - minimum + 1));
+      const market = quote(card, shares, players[side].hero.Level);
+      const specialty = market.filled ? Math.floor(random() * 3) : 1 + Math.floor(random() * 2);
+      return {...card, market, specialty, bonus: 3 + Math.min(3, Math.max(0, card.Level - 1))};
     });
     return side ? fresh : fresh.concat(saved.map(card => ({...card, retained: true})));
   });
@@ -29,15 +57,19 @@ export function deal(pool, random = Math.random, saved = []) {
 
 export function auto(player, hand, random = Math.random) {
   return hand.map(card => {
-    const roll = random();
-    if (roll < 0.45 && (player.hp < player.max || card.specialty !== 2)) return card.specialty;
-    return roll < 0.65 ? 0 : roll < 0.9 || player.hp === player.max ? 1 : 2;
+    const scores = [
+      card.market.filled ? power(card, 0) + 4 + random() * 6 : -1,
+      power(card, 1) + random() * 6,
+      Math.min(player.max - player.hp, power(card, 2)) * (0.75 + random() * 0.65)
+    ];
+    return scores.indexOf(Math.max(...scores));
   });
 }
 
 export function power(card, move, change = false) {
   if (move === hold) return 0;
-  return [18, 23, 10][move] + (change || card.specialty === move ? card.bonus : 0);
+  if (move === 0 && !card.market.filled) return 0;
+  return card.market.base[move] + (change || card.specialty === move ? card.bonus : 0);
 }
 
 export function plan(player, hand, choices, boost = false, convert = false) {
@@ -52,6 +84,7 @@ export function plan(player, hand, choices, boost = false, convert = false) {
     const move = choices[index];
     if (move == null) return null;
     if (!Number.isInteger(move) || !moves[move]) throw new Error("无效操作");
+    if (move === 0 && !card.market.filled) throw new Error("无公开买单，不能出售");
     return {card, move, power: power(card, move, index === changed)};
   });
   const attacks = actions.some(action => action && action.move < 2);
