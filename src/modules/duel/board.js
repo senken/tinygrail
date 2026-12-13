@@ -7,6 +7,7 @@ import {
   account, begin, claim, complete, dailyLimit, drawRandom, leave, preview as payout, reserve,
   rewardBook, rewardCards, sharesPerTicket, ticketPrice, practiceOwner, transact as savePractice
 } from "./rewards.mjs";
+import {addRecord, dayNumber, matchRecord, minGames, playerStandings, rank, recent, recordLimit, standings, summary as summarize} from "./records.mjs";
 import { getLargeCover, normalizeAvatar } from "../../utils/oos.js";
 import { getLevelColor } from "../../utils/levelColor.js";
 import { getTempleGrade, getTempleTheme, PLATINUM_REFINE_LEVEL } from "../../utils/templeTheme.js";
@@ -164,6 +165,11 @@ function toggle(control, active) {
   control.setAttribute("aria-pressed", String(active));
 }
 
+function roundEntry({title, sides, lanes}) {
+  return row("duel-entry", title, ...sides.map(([stats, effects, cards]) =>
+    row("", element("b", "", stats), row("", effects), row("", cards))), row("", lanes));
+}
+
 export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
   if (Cards.length < drawCount + holdLimit) throw new Error("当前卡池不足，请稍后重试。");
   if (!AsOf || Cards.some(card => !(card.Price > 0 && card.Supply > 0) || !Array.isArray(card.Bids))) {
@@ -175,9 +181,11 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
   let players, round, hands, choices, opponent, boost, change, automatic;
   let history, total, phase, timer, myCards, enemyCards, saved;
   const ownerId = practiceOwner(Player);
-  const transact = update => savePractice(ownerId, update);
+  const transact = (update, withRecords) => savePractice(ownerId, update, withRecords);
   let book = rewardBook(), storageError = "", matchId = null;
-  let matchPool, random, rewardStatus;
+  let matchPool, random, rewardStatus, drops;
+  const controlsUsed = new Set();
+  let forecast = null;
   let units = dailyLimit, mockGap = false, mockShard = true;
   const wallet = () => account(book, ownerId);
   const daily = () => wallet().ticket?.progress || dailyProgress();
@@ -389,11 +397,175 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
       batch();
     }
     options.append(toggleCustom, grid, hint, row("duel-line", count, run), output);
+    const links = row("duel-record-links", button("对局记录", () => showRecords(0)),
+      button("胜率排行", () => showRecords(1)));
     root.replaceChildren(banner, row("duel-lobby",
+      links,
       row("duel-title", Heroes.length ? "选择出战圣殿 · " + Heroes.length + " 座" : "暂无可出战圣殿 · 使用见习主将"), picker, preview,
       row("duel-sub", Cards.length + " 名候选角色 · 每轮各抽 " + drawCount + " 张 · 最多保留 " + holdLimit + " 张"),
       rewards, options,
       row("duel-line", manual, autoplay)));
+  }
+
+  async function showRecords(tab) {
+    cancel();
+    const session = generation;
+    const page = row("duel-archive");
+    const back = button("返回大厅", () => refresh());
+    const tabs = ["对局记录", "玩家胜率", "主将胜率", "托管模拟榜"].map((name, i) =>
+      button(name, () => { tab = i; render(); }));
+    const header = row("duel-archive-head", owner(hero), back);
+    const times = element("select", "");
+    times.setAttribute("aria-label", "统计时段");
+    for (const [label, value] of [["最近 " + recordLimit + " 局", 0], ["今日", 1], ["近 7 天", 7]]) {
+      times.add(new Option(label, value));
+    }
+    const modes = element("select", "");
+    modes.setAttribute("aria-label", "操作方式");
+    for (const name of ["全部操作", "手动", "托管", "混合"]) modes.add(new Option(name, name));
+    const filters = row("duel-record-links", times, modes);
+    const content = row("duel-archive-body", "读取对局记录…");
+    page.append(header, row("duel-line duel-archive-tabs", ...tabs), filters, content);
+    root.replaceChildren(banner, page);
+    let records = [], error = "", run = 0;
+    page.inert = true;
+    try {
+      records = await transact((state, archive) => archive.matches, true);
+    } catch {
+      error = "无法读取本机战绩，请检查浏览器存储权限。";
+    }
+    if (session !== generation) return;
+    page.inert = false;
+    times.onchange = modes.onchange = render;
+    render();
+
+    function render() {
+      const token = ++run;
+      tabs.forEach((button, i) => toggle(button, i === tab));
+      filters.hidden = tab === 3;
+      content.replaceChildren();
+      if (tab === 3) return simulateHeroes(token);
+      if (error) return content.append(row("duel-sub", error));
+      const period = recent(records, +times.value);
+      const mode = modes.selectedIndex ? modes.value : "";
+      const matches = period.filter(m => !mode || m.mode === mode);
+      const people = tab === 1 ? playerStandings(period, mode) : [];
+      const stats = summarize(matches);
+      const summary = row("duel-score-strip");
+      for (const [title, value] of [["胜率", stats.games ? percent(stats.rate) : "—"],
+        ["胜", stats.wins], ["平", stats.draws], ["负", stats.losses]]) {
+        summary.append(row("", element("b", "", value), title));
+      }
+      if (tab === 1) {
+        content.append(row("duel-mission", "本机交手玩家 · " + people.length + " 人",
+          element("span", "", "双方各计一场 · 对方按托管统计")),
+          row("duel-sub", "按每位玩家的操作方式筛选，含自由练习。仅统计本账号最近 " + recordLimit + " 局，不代表全服战绩。"));
+      } else {
+        content.append(summary, row("duel-sub", "本机最近 " + recordLimit + " 局 · 计入匹配和自由练习，排除退出、自定义和批量模拟"));
+      }
+      if (!(tab === 1 ? people.length : matches.length)) {
+        content.append(row("duel-empty", records.length ? "当前筛选下没有对局" : "完成首局匹配后，这里会显示你的战绩。",
+          button("查看托管模拟榜", () => { tab = 3; render(); })));
+      } else if (tab === 0) {
+        content.append(row("duel-record-list", ...matches.map(recordRow)));
+      } else {
+        content.append(row("duel-sub", "胜率为胜场 ÷ 总场次 · 满 " + minGames + " 场上榜，同胜率优先场次多者"),
+          ranking(tab === 1 ? people : standings(matches)));
+      }
+    }
+
+    function percent(rate) {
+      return (rate * 100).toFixed(1) + "%";
+    }
+
+    function recordRow(match) {
+      const [mine, rival] = match.sides;
+      const date = new Date(match.time).toLocaleString("zh-CN", {
+        timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false
+      });
+      const result = match.outcome > 0 ? "胜利" : match.outcome < 0 ? "惜败" : "平局";
+      const badge = element("b", match.outcome > 0 ? "duel-type2" : match.outcome < 0 ? "duel-loss" : "", result);
+      const duel = row("duel-versus", row("duel-opponent", owner(mine), heroLabel(mine)),
+        row("duel-final-score", badge, element("b", "", mine.hp + " : " + rival.hp)),
+        row("duel-opponent", owner(rival), heroLabel(rival)));
+      const label = match.attempt ? "挑战第 " + match.attempt + " 局" : "自由练习";
+      const meta = row("duel-record-meta", date + " · " + label + (match.drops ? " · 降 " + match.drops + " 档" : "") +
+        " · 我方" + match.mode + " · " + match.rounds.length + " 回合", element("span", "", "战报"));
+      const detail = element("details", "duel-record", element("summary", "", duel, meta));
+      detail.ontoggle = () => {
+        if (!detail.open || detail.children.length > 1) return;
+        if (match.locked != null) {
+          const reward = match.reward;
+          const note = reward ? "已模拟领取 · 保留 " + reward.held + " 股 · 净额 " + money(reward.net) +
+            " · 充能 +" + reward.gain + " · 星光碎片 × " + reward.shards
+            : dayNumber(match.time) === dayNumber(Date.now()) ? "待模拟领取 · 返回大厅领取" : "未领取 · 已过期";
+          detail.append(row("duel-mission", match.locked + " 股 · " + note));
+        }
+        detail.append(row("duel-sub", "我方人物 Lv." + mine.Level + " · 对方人物 Lv." + rival.Level + " · 对方由电脑代打"),
+          ...match.rounds.map(roundEntry));
+      };
+      return detail;
+    }
+
+    function heroLabel(item) {
+      return row("duel-hero-label", item.Name + " +" + item.Refine + " · 圣殿 Lv." + item.Tier);
+    }
+
+    function ranking(rows) {
+      const list = row("duel-record-list");
+      for (const [i, entry] of rows.entries()) {
+        const {hero: item, player, wins, draws, losses, rate, qualified} = entry;
+        const fill = row("duel-fill");
+        fill.style.width = percent(rate);
+        const result = row("duel-rank", element("b", "duel-rank-num", qualified ? String(i + 1) : "—"));
+        const stats = wins + " 胜 · " + draws + " 平 · " + losses + " 负";
+        const rateBox = row("duel-rate", element("b", "", percent(rate)), qualified ? "" : "待上榜");
+        if (player) {
+          const identity = owner({Player: player});
+          if (player.Id === Player?.Id) identity.append(element("span", "duel-me", "我"));
+          result.classList.add("duel-player-rank");
+          result.append(row("duel-rank-info", identity, row("duel-track", fill),
+            element("span", "", stats + "　托管 " + entry.automatic + " · 被匹配 " + entry.defending)), rateBox);
+        } else {
+          const current = heroes.find(h => h.Id === item.Id);
+          const select = button("出战", () => {
+            hero = current;
+            custom = null;
+            refresh();
+          });
+          select.disabled = !current;
+          select.title = current ? "选择这座圣殿并返回大厅" : "当前无法使用这座圣殿";
+          result.append(art(item), row("duel-rank-info", heroLabel(item), row("duel-track", fill),
+            element("span", "", stats)), rateBox, select);
+        }
+        list.append(result);
+      }
+      return list;
+    }
+
+    function simulateHeroes(token) {
+      if (!Opponents.length) return content.append(row("duel-empty", "当前没有可匹配的对手。"));
+      const trials = 100;
+      const progress = row("duel-sub");
+      progress.setAttribute("aria-live", "polite");
+      content.append(row("duel-mission", "每座圣殿托管 " + trials + " 局 · 常规匹配，不降档"),
+        row("duel-sub", "基于当前行情和公开圣殿快照估算，仅供选将参考。不扣票，不计实战胜率。"), progress);
+      const results = [];
+      function step() {
+        if (session !== generation || run !== token) return;
+        if (forecast) {
+          progress.replaceWith(ranking(forecast));
+          return;
+        }
+        const item = heroes[results.length];
+        const {wins, draws, losses} = simulate(Cards, item, matchTemples(Opponents, item), trials);
+        results.push({hero: item, wins, draws, losses});
+        progress.textContent = "模拟中 " + results.length + " / " + heroes.length;
+        if (results.length === heroes.length) forecast = rank(results);
+        timer = setTimeout(step, 0);
+      }
+      step();
+    }
   }
 
   const arena = row("duel-arena");
@@ -458,8 +630,10 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     rules.open = false;
     matchPool = matchId ? wallet().ticket.pool : Cards;
     rewardStatus = matchId ? "计奖 0 / " + rewardCards : "";
+    drops = daily().losses;
     players = matchup(currentHero(), rivals());
     automatic = mode;
+    controlsUsed.clear();
     assist.textContent = automatic ? "接管" : "托管";
     history = [];
     saved = [];
@@ -544,6 +718,8 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
   }
 
   function automate() {
+    if (choices.some(move => move != null)) controlsUsed.add("手动");
+    controlsUsed.add("托管");
     const suggested = autoPlay(players[0], hands[0], matchPool, random, choices);
     choices = suggested.actions.map(({card, move}, index) => {
       if (card !== hands[0][index]) applyRedraw(card, index);
@@ -596,6 +772,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
 
   async function settle() {
     if (phase !== "planning" || choices.includes(null)) return;
+    if (!automatic) controlsUsed.add("手动");
     const session = generation;
     phase = "reveal";
     const plans = [plan(players[0], hands[0], choices, boost, change), opponent];
@@ -677,22 +854,22 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
       const cards = plans[index].actions.map(({card, move, power}) =>
         (card.replaced ? card.replaced.Name + " 重抽为 " : "") + card.Name + " " + card.market.shares + "股 · " + moves[move] +
         (move === hold ? "" : " " + actionValue(card, move) + " → " + power + "点"));
-      return row("", element("b", "", (index ? "对手" : "我方") + "  回款 " + money(proceeds(plans[index])) +
+      return [(index ? "对手" : "我方") + "  估价 " + money(proceeds(plans[index])) +
         "  攻 " + player.funds +
         "  回 " + player.heal + "  盾 " + player.shield + "  反 " + player.counter + "  受伤 " + player.damage +
-        " → " + player.hp), row("", "精炼加攻 +" + player.bonus + "　共鸣 +" + plans[index].cost +
-          (plans[index].changed >= 0 ? "　改专长 · " + plans[index].actions[plans[index].changed].card.Name : "")),
-        row("", cards.join(" / ")));
+        " → " + player.hp, "精炼加攻 +" + player.bonus + "　共鸣 +" + plans[index].cost +
+          (plans[index].changed >= 0 ? "　改专长 · " + plans[index].actions[plans[index].changed].card.Name : ""),
+        cards.join(" / ")];
     });
     const report = players.map((player, index) =>
       (index ? "对手" : "我方") + " +" + player.heal + "  −" + player.damage);
     status.replaceChildren(...report.map(line => row("", line)));
     summary.textContent = "第 " + round + " 回合　" + report.join("　·　");
     turn.lastChild.textContent = rewardStatus || "战资 " + total;
-    history.unshift(row("duel-entry", "第 " + round + " 回合" + (result.fatigue ? " · 疲劳 −" + result.fatigue : ""),
-      ...entries, row("", result.lanes.join(" / "))));
+    history.push({title: "第 " + round + " 回合" + (result.fatigue ? " · 疲劳 −" + result.fatigue : ""),
+      sides: entries, lanes: result.lanes.join(" / ")});
     log.hidden = false;
-    log.replaceChildren(element("summary", "", "战报 · " + round + " 回合"), ...history);
+    log.replaceChildren(element("summary", "", "战报 · " + round + " 回合"), ...history.slice().reverse().map(roundEntry));
     await Promise.all(effects);
     if (session !== generation) return;
     end.textContent = result.over ? "对局结束" : "准备发牌";
@@ -705,18 +882,27 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     const session = generation;
     const diff = players[0].hp - players[1].hp;
     const id = matchId;
-    if (id) {
+    let warning = "";
+    if (!custom) {
       try {
-        const state = await transact(state => {
-          complete(state, ownerId, id, diff);
+        const mode = controlsUsed.size > 1 ? "混合" : controlsUsed.has("托管") ? "托管" : "手动";
+        const match = matchRecord(id, players, history, mode, drops);
+        const state = await transact((state, archive) => {
+          if (id) {
+            const ticket = complete(state, ownerId, id, diff);
+            match.attempt = ticket.progress.played;
+            if (ticket.progress.done) match.locked = ticket.locked;
+          } else match.id = "free-" + state.day + "-" + ++state.sequence;
+          archive.matches = addRecord(archive.matches, match);
           return state;
-        });
+        }, true);
         if (generation !== session) return;
-        book = state;
+        if (id) book = state;
         matchId = null;
       } catch (error) {
-        if (generation === session) refresh(error.message);
-        return;
+        if (generation !== session) return;
+        if (id) return refresh(error.message);
+        warning = " · 本局记录未保存";
       }
     }
     const title = diff > 0 ? "胜利" : diff < 0 ? "惜败" : "平局";
@@ -725,7 +911,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     if (id && daily().done) return rewardsView(null, row("", row("duel-title", title), versus));
     const result = row("duel-finish", row("duel-title", title), versus,
       row("duel-sub", round + " 回合　对手由电脑代打　战资 " + total),
-      id ? mission() : row("duel-sub", "自由练习 · 不计入模拟领奖"),
+      id ? mission() : row("duel-sub", custom ? "自定义陪练 · 不计入战绩" : "自由练习 · 不计入模拟领奖" + warning),
       row("duel-line", button(id ? "原票再战" : "再来一局", () => start(automatic), "duel-primary"),
         button("更换主将", () => refresh())));
     root.replaceChildren(banner, result, log);
@@ -757,10 +943,12 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
       confirm.disabled = true;
       page.inert = true;
       try {
-        const state = await transact(state => {
-          claim(state, ownerId, id, keep);
+        const state = await transact((state, archive) => {
+          const {net, held, gain, shards} = claim(state, ownerId, id, keep);
+          archive.matches = archive.matches.map(match => match.id === id
+            ? {...match, reward: {net, held, gain, shards}} : match);
           return state;
-        });
+        }, true);
         if (session !== generation) return;
         book = state;
         rewardsView(wallet().receipt, battle);

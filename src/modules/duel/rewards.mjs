@@ -253,7 +253,7 @@ export function practiceOwner(player) {
 
 // IndexedDB serializes readwrite transactions across tabs. Resolve only after
 // commit, so two simultaneous claims always see the same winning receipt.
-export function transact(owner, update) {
+export function transact(owner, update, withRecords = false) {
   const key = owner === "demo" ? "today" : "today:" + owner;
   return new Promise((resolve, reject) => {
     const open = indexedDB.open("tg-duel-practice", 1);
@@ -264,6 +264,9 @@ export function transact(owner, update) {
       const tx = db.transaction("simulation", "readwrite");
       db.close();
       const store = tx.objectStore("simulation");
+      // Keep history across Beijing midnight, but never load it on each turn.
+      const historyKey = "matches:" + owner;
+      const history = withRecords ? store.get(historyKey) : null;
       const read = store.get(key);
       let result;
       tx.oncomplete = () => resolve(result);
@@ -274,7 +277,10 @@ export function transact(owner, update) {
           const today = rewardBook(now);
           const book = read.result?.day === today.day ? read.result : today;
           expire(book, now);
-          result = update(book);
+          const matches = history?.result || [];
+          const archive = {matches};
+          result = update(book, archive);
+          if (history && archive.matches !== matches) store.put(archive.matches, historyKey);
           store.put(book, key);
         } catch (error) {
           reject(error);

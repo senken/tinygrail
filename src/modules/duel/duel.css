@@ -99,6 +99,67 @@ html[data-theme="dark"] body:has(>main.tg-duel)>p small {color:#aeb2be}
 .tg-duel .duel-grid select {min-width:0;padding:6px 3px;text-align:center;color:var(--ink)}
 .duel-lab .duel-line button {padding:7px}
 .duel-results:not(:empty) {background:var(--paper);padding:12px;border-radius:8px;line-height:1.85;margin-top:12px}
+.duel-record-links,.duel-archive-head,.duel-record-meta {
+  display:flex;align-items:center;justify-content:space-between;gap:10px
+}
+.duel-record-links>* {flex:1;min-width:0}
+.tg-duel .duel-record-links button {background:var(--base);font-weight:600}
+.duel-archive,.duel-archive-body,.duel-record-list,.duel-empty {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:12px
+}
+.duel-archive {width:min(100%,760px);padding:20px;justify-self:center}
+.duel-archive-head .duel-owner {margin:0}
+.duel-archive-head button {flex:none}
+.duel-archive-tabs {gap:6px}
+.duel-archive-tabs button {padding:9px 2px}
+.duel-score-strip {
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));text-align:center;
+  padding:12px 0;border-radius:12px;background:var(--soft);font-size:12px;color:var(--muted)
+}
+.duel-score-strip b {display:block;font-size:22px;color:var(--ink)}
+.duel-score-strip>div+div {border-left:1px solid var(--line)}
+.duel-empty {justify-items:center;padding:38px 8px;color:var(--muted);background:var(--base);border-radius:12px}
+.duel-record-list {gap:8px;max-height:55dvh;overflow:auto;padding-right:3px;overscroll-behavior:contain}
+.duel-record,.duel-rank {padding:12px 14px;border:1px solid var(--line);border-radius:12px}
+.duel-record[open],.duel-record:hover {border-color:var(--pink)}
+.duel-record summary {cursor:pointer;list-style:none}
+.duel-record summary::-webkit-details-marker {display:none}
+.duel-record .duel-owner {flex-direction:row}
+.duel-opponent {min-width:0}
+.duel-opponent:last-child {text-align:right}
+.duel-opponent:last-child .duel-owner {flex-direction:row-reverse}
+.duel-hero-label {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}
+.duel-opponent .duel-hero-label {font-size:12px;margin-top:4px}
+.duel-final-score {text-align:center;display:grid;font-size:15px}
+.duel-record-meta {font-size:12px;color:var(--muted);margin-top:9px}
+.duel-record-meta span {white-space:nowrap;color:var(--ink)}
+.duel-record-meta span::after {content:" ▾"}
+.duel-record[open] .duel-record-meta span::after {content:" ▴"}
+.duel-record .duel-mission {margin-top:10px}
+.duel-record .duel-entry {font-size:12px;line-height:1.7}
+.duel-record .duel-entry>div {margin-top:4px}
+.duel-rank {display:grid;grid-template-columns:26px 46px minmax(0,1fr) 66px auto;gap:12px;align-items:center}
+.duel-player-rank {grid-template-columns:26px minmax(0,1fr) 66px}
+.duel-rank-num {text-align:center;font-size:16px;color:var(--muted)}
+.duel-rank .duel-art {height:58px}
+.duel-rank-info {min-width:0}
+.duel-rank-info>span,.duel-rate {color:var(--muted);font-size:12px}
+.duel-rank-info .duel-track {--tier:var(--pink);height:5px;margin:6px 0 3px}
+.duel-rate {text-align:right}
+.duel-rate b {display:block;font-size:16px;color:var(--ink)}
+.duel-me {font-size:11px;background:var(--soft);border-radius:5px;padding:1px 5px}
+@container (max-width:540px) {
+  .duel-archive {padding:10px;gap:8px}
+  .duel-archive-tabs button {font-size:12px}
+  .duel-record,.duel-rank {padding:9px}
+  .duel-record .duel-versus {gap:5px}
+  .duel-rank {grid-template-columns:18px 34px minmax(0,1fr) 52px auto;gap:6px;font-size:12px}
+  .duel-player-rank {grid-template-columns:18px minmax(0,1fr) 52px}
+  .duel-rank .duel-art {height:46px}
+  .duel-rank button {padding:6px}
+  .duel-rank-info>span,.duel-record-meta,.duel-opponent .duel-hero-label {font-size:11px}
+  .duel-rate b {font-size:13px}
+}
 .duel-result-head {display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
 .duel-result-head b {font-size:16px}
 .tg-duel .duel-art button.duel-redraw {
