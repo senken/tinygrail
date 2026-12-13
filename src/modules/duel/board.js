@@ -1,6 +1,6 @@
 import {
   fighter, deal, auto, autoPlay, plan, power, resolve, moves, rookie, hold, holdLimit, drawCount,
-  lastRound, cashScale, canRedraw, redraw, resonanceLimit, matchup, simulate
+  lastRound, cashScale, canRedraw, redraw, resonanceLimit, matchup, matchRange, simulate
 } from "./engine.mjs";
 import { getLargeCover } from "../../utils/oos.js";
 import { getLevelColor } from "../../utils/levelColor.js";
@@ -210,7 +210,8 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     picker.selectedIndex = heroes.indexOf(hero);
     picker.onchange = () => { hero = heroes[picker.selectedIndex]; custom = null; lobby(); };
     const preview = row("duel-preview", panel(fighter(currentHero()), "我方"));
-    const options = element("details", "duel-lab", element("summary", "", "对战设置与批量模拟"));
+    const mode = element("span", "duel-mode");
+    const options = element("details", "duel-lab", element("summary", "", "对战设置与批量模拟", mode));
     options.open = !!custom;
     const enabled = element("input", "");
     enabled.type = "checkbox";
@@ -232,7 +233,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
       }
       fields.push(side);
     }
-    const hint = row("duel-sub", "默认对手为随机角色，圣殿 Lv.1，精炼 +0。");
+    const hint = row("duel-sub", "电脑对手与主将圣殿同级，精炼相差最多 " + matchRange + " 级。优先选择人物等级相近的角色，每局重新匹配。");
     const count = element("select", "");
     count.setAttribute("aria-label", "模拟局数");
     for (const n of [100, 1000, 10000]) count.add(new Option(n.toLocaleString("zh-CN") + " 局", n));
@@ -240,18 +241,21 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     const output = row("duel-results");
     output.setAttribute("aria-live", "polite");
     const run = button("开始模拟", runBatch);
+    function showMode() {
+      grid.hidden = !custom;
+      hint.hidden = !!custom;
+      mode.textContent = custom ? "自定义对手 +" + custom.rival.Refine : "自动匹配 · 精炼 ±" + matchRange;
+    }
     function configure() {
       const read = side => ({Level: +side.Level.value, Tier: +side.Tier.value, Refine: +side.Refine.value});
       custom = enabled.checked ? {mine: read(fields[0]), rival: read(fields[1])} : null;
-      grid.hidden = !custom;
-      hint.hidden = !!custom;
+      showMode();
       preview.replaceChildren(panel(fighter(currentHero()), "我方"));
       output.replaceChildren();
     }
     enabled.onchange = grid.onchange = configure;
     count.onchange = () => output.replaceChildren();
-    grid.hidden = !custom;
-    hint.hidden = !!custom;
+    showMode();
     function runBatch() {
       const session = generation;
       const limit = +count.value;
@@ -444,7 +448,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
         control.disabled = locked || noBid || (keep && (round === lastRound || (!selected && side.saved.length >= holdLimit)));
         if (keep) control.textContent = selected ? "已保留" : "保留";
         else control.replaceChildren(row("", moves[move] + (noBid ? "" : " " + power(card, move, altered && selected))),
-          element("small", "", actionValue(card, move)));
+          element("span", "duel-amount", actionValue(card, move)));
       });
     });
     resonance.hidden = !player.reserve;

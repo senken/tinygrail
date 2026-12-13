@@ -182,9 +182,29 @@ test("both sides use custom stats and automated redraws respect assigned moves",
     assert.equal(action.actions.filter(a => a.card.replaced).length, 1);
     assert.equal(action.cost, 2);
   }
-  const defaultRival = matchup(pool, hero, null, () => 0)[1];
-  assert.equal(defaultRival.hero.Refine, 0);
-  assert.equal(defaultRival.hero.Tier, 1);
+});
+
+test("automatic opponents have equal temple tier, close refinement and nearby character levels", () => {
+  for (const rank of [0, 1, 15, 24, 25]) {
+    const hero = {...rookie, ...pool[4], Tier: 3, Refine: rank};
+    for (const offset of [-2, 0, 2]) {
+      const rolls = [offset > 0 ? 0.99 : 0, offset < 0 ? 0.99 : 0, 0.5];
+      const rival = matchup(pool, hero, undefined, () => rolls.shift())[1].hero;
+      assert.equal(rival.Tier, 3);
+      assert.equal(rival.Refine, Math.max(0, Math.min(25, rank + offset)));
+      assert.equal(Math.abs(rival.Level - hero.Level), 1);
+    }
+  }
+});
+
+test("sparse pools fall back to nearest other character, custom +0 remains selectable", () => {
+  const cards = pool.map(card => ({...card, Name: String(card.Id)}));
+  const hero = {...rookie, ...cards[7], Tier: 3, Refine: 25};
+  const sparse = [...cards.slice(0, 4), cards[7]];
+  const rival = matchup(sparse, hero, null, () => 0)[1].hero;
+  assert.equal(rival.Name, cards[3].Name);
+  const custom = matchup(sparse, hero, {Tier: 1, Level: 2, Refine: 0}, () => 0.99)[1].hero;
+  assert.deepEqual([custom.Tier, custom.Level, custom.Refine], [1, 2, 0]);
 });
 
 test("batched simulation agrees with uninterrupted play and reports both sides", () => {

@@ -4,10 +4,12 @@ export const holdLimit = 2;
 export const drawCount = 4;
 export const lastRound = 8;
 export const resonanceLimit = 2;
+export const matchRange = 2;
+const clampRefine = rank => Math.max(0, Math.min(25, rank));
 export const rookie = { Name: "见习主将", Level: 1, Tier: 1, Refine: 0, Assets: 1, Sacrifices: 1 };
 
 export function fighter(hero = rookie) {
-  const rank = Math.max(0, Math.min(25, hero.Refine));
+  const rank = clampRefine(hero.Refine);
   const max = 100 + hero.Tier * 5;
   const ratio = Math.min(1, hero.Assets / Math.max(1, hero.Sacrifices));
   return {
@@ -192,7 +194,18 @@ export function resolve(players, plans, round) {
 }
 
 export function matchup(pool, hero, opponent, random = Math.random) {
-  const rival = pool[Math.floor(random() * pool.length)];
+  let candidates = pool;
+  if (!opponent) {
+    const others = pool.filter(card => card.Id !== hero.Id);
+    if (others.length) {
+      const gap = Math.max(1, Math.min(...others.map(card => Math.abs(card.Level - hero.Level))));
+      candidates = others.filter(card => Math.abs(card.Level - hero.Level) <= gap);
+    }
+    // The difference of two rolls favors equal and adjacent refinement levels.
+    const roll = () => Math.floor(random() * (matchRange + 1));
+    opponent = {Tier: hero.Tier, Refine: clampRefine(clampRefine(hero.Refine) + roll() - roll())};
+  }
+  const rival = candidates[Math.floor(random() * candidates.length)];
   return [fighter(hero), fighter({...rookie, Name: rival.Name, Level: rival.Level, Icon: rival.Icon, ...opponent})];
 }
 

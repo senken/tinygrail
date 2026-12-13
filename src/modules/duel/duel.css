@@ -12,9 +12,9 @@ body:has(>main.tg-duel) {
 }
 body:has(>main.tg-duel)>h1 {display:none}
 body:has(>main.tg-duel)>p {text-align:center;margin:8px}
-body:has(>main.tg-duel) small {color:#717784}
+body:has(>main.tg-duel)>p small {color:#717784}
 html[data-theme="dark"] body:has(>main.tg-duel) {background:#202123!important}
-html[data-theme="dark"] body:has(>main.tg-duel) small {color:#aeb2be}
+html[data-theme="dark"] body:has(>main.tg-duel)>p small {color:#aeb2be}
 .tg-duel {
   --pink:var(--primary-color,#f09199);
   --paper:#fff;
@@ -87,6 +87,7 @@ html[data-theme="dark"] body:has(>main.tg-duel) small {color:#aeb2be}
 .tg-duel .duel-lobby .duel-panel.tc-card {flex-direction:row;align-items:center;gap:14px;height:auto}
 .duel-lab {border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--base);font-size:13px}
 .duel-lab summary {cursor:pointer;font-weight:600}
+.duel-mode {float:right;color:var(--muted);font-size:12px;font-weight:500}
 .duel-lab[open] summary {margin-bottom:12px}
 .duel-custom {display:flex;align-items:center;gap:6px;cursor:pointer}
 .duel-custom input {accent-color:var(--pink);margin:0;width:16px;height:16px}
@@ -200,10 +201,10 @@ html[data-theme="dark"] body:has(>main.tg-duel) small {color:#aeb2be}
 .duel-depth[open] summary {text-align:center}
 .tg-duel .duel-slot:has(.duel-depth[open]) {z-index:8}
 .duel-choices {display:grid;grid-template-columns:1fr 1fr;gap:4px}
-.tg-duel .duel-type0 {--action:#337bc2;color:var(--action)}
-.tg-duel .duel-type1 {--action:#9261c4;color:var(--action)}
-.tg-duel .duel-type2 {--action:#16876b;color:var(--action)}
-.tg-duel .duel-type3 {--action:#697489;color:var(--action)}
+.tg-duel .duel-type0 {--action:#2166a8;color:var(--action)}
+.tg-duel .duel-type1 {--action:#7944aa;color:var(--action)}
+.tg-duel .duel-type2 {--action:#0c7059;color:var(--action)}
+.tg-duel .duel-type3 {--action:#536177;color:var(--action)}
 .tg-duel button.duel-choice {
   flex-direction:column;line-height:1.2;overflow-wrap:anywhere;
   display:flex;align-items:center;justify-content:center;gap:4px;padding:4px 1px;
@@ -215,7 +216,7 @@ html[data-theme="dark"] body:has(>main.tg-duel) small {color:#aeb2be}
 .tg-duel:is(html[data-theme="dark"] *) .duel-type2 {color:#74eacb}
 .tg-duel:is(html[data-theme="dark"] *) .duel-type3 {color:#c1cbdd}
 .tg-duel .duel-choice[aria-pressed=true] {background:var(--action);color:white!important}
-.duel-choice small {font-size:11px}
+.tg-duel .duel-amount {color:inherit;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
 .duel-choice.duel-type0:disabled[aria-pressed=false] {opacity:.55}
 .duel-show .duel-choice[aria-pressed=false],.duel-type3:disabled[aria-pressed=false] {opacity:.45}
 .duel-back,.duel-front {position:relative;flex:1;display:flex;flex-direction:column;justify-content:center}
@@ -274,7 +275,8 @@ html[data-theme="dark"] body:has(>main.tg-duel) small {color:#aeb2be}
   .duel-float {top:30%;right:10%}
 }
 @container (max-width:620px) {
-  .duel-market,.duel-choice small {font-size:10px}
+  .duel-market {font-size:10px}
+  .tg-duel .duel-amount {font-size:11px}
   .duel-top span {order:2;width:100%;font-size:11px}
   .duel-top {padding:8px;gap:5px;font-size:11px}
   .duel-top b {font-size:14px;padding-left:5px}
