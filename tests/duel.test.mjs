@@ -38,15 +38,16 @@ test("illiquid cards cannot sell, including automatic play and conversion", () =
   assert.deepEqual(next.at(-1).market, cards[0].market);
 });
 
-test("deal equal, independent hands of 3–5 distinct cards", () => {
+test("each side draws exactly four distinct cards independently", () => {
   for (const roll of [0, 0.5, 0.99]) {
     let calls = 0;
     const hands = deal(pool, () => calls++ === 0 ? roll : Math.min(0.99, calls / 25));
     for (const cards of hands) {
-      assert.equal(cards.length, 3 + Math.floor(roll * 3));
+      assert.equal(cards.length, 4);
       assert.equal(new Set(cards.map(card => card.Id)).size, cards.length);
     }
     assert.notDeepEqual(hands[0], hands[1]);
+    assert.equal(hands[0][0].Id, Math.floor(roll * pool.length));
   }
   assert.equal(pool.length, 8);
 });
@@ -100,15 +101,27 @@ test("saved cards skip their lane and return as extra plays with their original 
   assert.equal(result.players[0].funds, 6);
   const cards = pool.slice(0, 2).map((card, index) => ({...card, ...mine.saved[index]}));
   const [next, rival] = deal(pool, () => 0.99, cards);
-  assert.equal(rival.length, 5);
-  assert.equal(next.length, 7);
-  assert.equal(new Set(next.map(card => card.Id)).size, 7);
+  assert.equal(rival.length, 4);
+  assert.equal(next.length, 6);
+  assert.equal(new Set(next.map(card => card.Id)).size, 6);
   assert.deepEqual(next.slice(-2), cards.map(card => ({...card, retained: true})));
   const played = resolve([player, player], [
-    plan(player, next, [2, 2, 2, 2, 2, 0, 1]), plan(player, rival, [2, 2, 2, 2, 2])
+    plan(player, next, [2, 2, 2, 2, 0, 1]), plan(player, rival, [2, 2, 2, 2])
   ], 2);
   assert.deepEqual(played.lanes.slice(-2), ["追加行动", "追加行动"]);
-  assert.equal(played.players[0].funds, Math.round((24 + 29) / 5));
+  assert.equal(played.players[0].funds, Math.round((24 + 29) / 4));
+});
+
+test("holding cards never reduces the number of new draws", () => {
+  const small = pool.slice(0, 6);
+  const [first] = deal(small, () => 0);
+  for (const count of [0, 1, 2]) {
+    const [mine, rival] = deal(small, () => 0, first.slice(0, count));
+    assert.equal(mine.length, 4 + count);
+    assert.equal(rival.length, 4);
+    assert.equal(new Set(mine.map(card => card.Id)).size, mine.length);
+  }
+  assert.throws(() => deal(small.slice(1), () => 0, first.slice(1, 3)), /卡池不足/);
 });
 
 test("holding cannot consume conversion, exceed two, or skip final turn", () => {

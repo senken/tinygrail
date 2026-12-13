@@ -1,6 +1,7 @@
 export const moves = ["出售", "融资", "充能", "保留"];
 export const hold = 3;
 export const holdLimit = 2;
+export const drawCount = 4;
 export const lastRound = 8;
 export const rookie = { Name: "见习主将", Level: 1, Tier: 1, Refine: 0, Assets: 1, Sacrifices: 1 };
 
@@ -39,10 +40,10 @@ export function quote(card, shares, heroLevel) {
 }
 
 export function deal(pool, random = Math.random, saved = [], players = [fighter(), fighter()]) {
-  const count = Math.min(pool.length - saved.length, 3 + Math.floor(random() * 3));
+  if (pool.length < drawCount + saved.length) throw new Error("卡池不足，无法发满手牌");
   return Array.from({length: 2}, (_, side) => {
     const deck = side ? pool.slice() : pool.filter(card => !saved.some(held => card.Id === held.Id));
-    const fresh = Array.from({length: count}, () => {
+    const fresh = Array.from({length: drawCount}, () => {
       const [card] = deck.splice(Math.floor(random() * deck.length), 1);
       const limit = Math.min(60, card.Supply);
       const minimum = Math.min(10, limit);
