@@ -5,7 +5,7 @@ import {
 } from "./engine.mjs";
 import {
   account, begin, claim, complete, dailyLimit, drawRandom, leave, preview as payout, reserve,
-  rewardBook, rewardCards, sharesPerTicket, ticketPrice, transact
+  rewardBook, rewardCards, sharesPerTicket, ticketPrice, practiceOwner, transact as savePractice
 } from "./rewards.mjs";
 import { getLargeCover, normalizeAvatar } from "../../utils/oos.js";
 import { getLevelColor } from "../../utils/levelColor.js";
@@ -170,11 +170,12 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     throw new Error("缺少行情快照，请刷新后重试。");
   }
   const asOf = new Date(AsOf).toLocaleString("zh-CN", {hour12:false, timeZone:"Asia/Shanghai"});
-  const heroes = [rookie, ...Heroes].map(item => ({...item, Player: Player || {Nickname: "试玩者"}}));
-  let hero = heroes[1] || heroes[0];
+  const heroes = (Heroes.length ? Heroes : [rookie]).map(item => ({...item, Player: Player || {Nickname: "试玩者"}}));
+  let hero = heroes[0];
   let players, round, hands, choices, opponent, boost, change, automatic;
   let history, total, phase, timer, myCards, enemyCards, saved;
-  const ownerId = "demo";
+  const ownerId = practiceOwner(Player);
+  const transact = update => savePractice(ownerId, update);
   let book = rewardBook(), storageError = "", matchId = null;
   let matchPool, random, rewardStatus;
   let units = dailyLimit, mockGap = false, mockShard = true;
@@ -226,7 +227,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
   }
 
   const rules = element("details", "duel-rules", element("summary", "", "玩法"),
-    row("", "模拟刮刮乐每天 3 份，按北京时间零点重置。同一站点的试玩窗口共享一个本机模拟账户。胜 1 局或打完 3 局可领，平局计场次，连败每次降低 1 级圣殿和 5 级精炼，最多两档。退出或 15 分钟未结算回合会释放本局锁定，可用原票重试。待领奖保留到当天结束。自定义、自由练习及批量模拟不计任务。"),
+    row("", "模拟刮刮乐每天 3 份，按北京时间零点重置。同一浏览器、同一站点下按玩家账号分别保存模拟进度。胜 1 局或打完 3 局可领，平局计场次，连败每次降低 1 级圣殿和 5 级精炼，最多两档。退出或 15 分钟未结算回合会释放本局锁定，可用原票重试。待领奖保留到当天结束。自定义、自由练习及批量模拟不计任务。"),
     row("", "只计达标局我方按从左到右打出的前 " + rewardCards + " 张，留牌打出才计数。出牌股数为权重，受票档和角色库存限制。退出重开沿用同一发牌序列。库存不足每缺 1 股退模拟票价 ₵5。保留按角色选择，其余依出牌处理。卖不掉、无法融资及充能余股均保留。模拟账户初始空仓，新增股成本按 ₵10，融资受成本及清仓规则限制。充能按整组折算，整批成功才消耗 1 枚模拟星光碎片。"),
     row("", "精炼每级常驻攻击 +0.1%，最高 +2.5%，按整局累计攻击四舍五入。每 3 级获得 1 点初始共鸣，最多 3 点，每轮最多消耗 2 点。+3 可改专长。+15 / +20 / +25 每局可重抽 1 / 2 / 3 次，每轮最多一次，只能替换本轮新牌。托管会优先换掉较弱的未分配牌。"),
     row("", "每回合双方各抽 " + drawCount + " 张新牌，留牌额外追加。按刮刮乐抽样库存，每张随机 10–60 股，库存低于 10 股时取全部。整局含留牌使用同一快照，每张牌独立估价，不扣除真实库存。"),
@@ -265,7 +266,8 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     rules.open = false;
     const picker = element("select", "");
     picker.setAttribute("aria-label", "出战圣殿");
-    heroes.forEach((choice, index) => picker.add(new Option(choice.Name + "　+" + choice.Refine, index)));
+    heroes.forEach((choice, index) => picker.add(new Option(
+      choice.Name + "　+" + choice.Refine + "　圣殿 Lv." + choice.Tier, index)));
     picker.selectedIndex = heroes.indexOf(hero);
     picker.onchange = () => { hero = heroes[picker.selectedIndex]; custom = null; lobby(); };
     const preview = row("duel-preview", panel(fighter(currentHero()), "我方"));
@@ -388,7 +390,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     }
     options.append(toggleCustom, grid, hint, row("duel-line", count, run), output);
     root.replaceChildren(banner, row("duel-lobby",
-      row("duel-title", "选择出战圣殿"), picker, preview,
+      row("duel-title", Heroes.length ? "选择出战圣殿 · " + Heroes.length + " 座" : "暂无可出战圣殿 · 使用见习主将"), picker, preview,
       row("duel-sub", Cards.length + " 名候选角色 · 每轮各抽 " + drawCount + " 张 · 最多保留 " + holdLimit + " 张"),
       rewards, options,
       row("duel-line", manual, autoplay)));

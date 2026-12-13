@@ -2,8 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {deal, hold, lastRound, rookie} from "../src/modules/duel/engine.mjs";
 import {
-  account, begin, claim, complete, drawRandom, expire, leave, lease, preview, reserve, rewardBook
+  account, begin, claim, complete, drawRandom, expire, leave, lease, practiceOwner, preview, reserve, rewardBook
 } from "../src/modules/duel/rewards.mjs";
+
+test("practice progress follows the authenticated player ID across nickname changes and excludes demo tickets", () => {
+  const alice = practiceOwner({Id: 7, Nickname: "same"});
+  assert.equal(alice, practiceOwner({Id: 7, Nickname: "renamed"}));
+  assert.notEqual(alice, practiceOwner({Id: 8, Nickname: "same"}));
+  assert.notEqual(alice, practiceOwner({Nickname: "same"}));
+  assert.equal(practiceOwner(), "demo");
+});
 
 const hero = {Id: 50, Level: 5, Assets: 900, Sacrifices: 1000};
 const makeCard = Id => ({

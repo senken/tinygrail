@@ -247,9 +247,14 @@ export function claim(book, owner, id, keep) {
   return receipt;
 }
 
+export function practiceOwner(player) {
+  return Number.isSafeInteger(player?.Id) && player.Id > 0 ? "player:" + player.Id : "demo";
+}
+
 // IndexedDB serializes readwrite transactions across tabs. Resolve only after
 // commit, so two simultaneous claims always see the same winning receipt.
-export function transact(update) {
+export function transact(owner, update) {
+  const key = owner === "demo" ? "today" : "today:" + owner;
   return new Promise((resolve, reject) => {
     const open = indexedDB.open("tg-duel-practice", 1);
     open.onupgradeneeded = () => open.result.createObjectStore("simulation");
@@ -259,7 +264,7 @@ export function transact(update) {
       const tx = db.transaction("simulation", "readwrite");
       db.close();
       const store = tx.objectStore("simulation");
-      const read = store.get("today");
+      const read = store.get(key);
       let result;
       tx.oncomplete = () => resolve(result);
       tx.onabort = () => reject(tx.error || new Error("模拟进度未保存。"));
@@ -270,7 +275,7 @@ export function transact(update) {
           const book = read.result?.day === today.day ? read.result : today;
           expire(book, now);
           result = update(book);
-          store.put(book, "today");
+          store.put(book, key);
         } catch (error) {
           reject(error);
           tx.abort();
