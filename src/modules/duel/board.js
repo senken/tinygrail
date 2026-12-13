@@ -507,11 +507,11 @@ export function mountDuel(root, snapshot, options = {}) {
       const mode = modes.selectedIndex ? modes.value : "";
       const matches = period.filter(m => !mode || m.mode === mode);
       if (tab === 0) {
-        const temples = templeStandings(period, mode);
+        const temples = templeStandings(period, mode).filter(entry => entry.qualified);
         content.append(row("duel-sub", "本机最近 " + recordLimit + " 局 · 双方分别统计，防守计入托管 · 满 " + minGames + " 场参与排名"));
         if (temples.length) content.append(ranking(temples));
         if (!mode || mode === "托管") return simulateHeroes(token);
-        if (!temples.length) content.append(row("duel-empty", "当前筛选下还没有圣殿战绩"));
+        if (!temples.length) content.append(row("duel-empty", "当前筛选下暂无满 " + minGames + " 场的圣殿"));
         return;
       }
       const people = tab === 2 ? playerStandings(period, mode) : [];
