@@ -258,9 +258,38 @@ html[data-theme="dark"] body:has(>main.tg-duel)>p small {color:#aeb2be}
 .duel-effect {position:static;text-align:center;background:var(--base);color:var(--muted)}
 .duel-float {position:absolute;top:36%;align-self:center;font-size:20px;font-weight:750;background:var(--paper);box-shadow:0 4px 20px #15213633;padding:5px 12px;border-radius:14px}
 .duel-loss {color:#e4586f}
-.duel-picks {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;max-height:48dvh;overflow:auto;padding:3px}
-.duel-picks button {padding:3px}
-.duel-picks .duel-art {height:115px}
+.duel-ticket,.duel-rewards {display:grid;gap:10px;min-width:0}
+.duel-ticket label {display:block}
+.duel-ticket input {accent-color:var(--pink);vertical-align:middle}
+.duel-rewards {padding:16px;width:min(100%,1080px);justify-self:center;grid-template-columns:minmax(0,1fr)}
+.duel-tabs,.duel-payout-head,.duel-split {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.duel-tabs button {font-size:13px;padding:6px 10px}
+.duel-tabs button:nth-child(5) {margin-left:auto}
+.duel-picks {
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:10px;
+  max-height:46dvh;overflow:auto;padding:3px;align-items:start;overscroll-behavior:contain
+}
+.duel-prize {display:grid;gap:6px;text-align:center;font-size:12px;min-width:0}
+.duel-prize .duel-depth,.duel-reason {color:var(--muted)}
+.tg-duel button.duel-pick {display:grid;gap:5px;padding:5px;min-width:0;border-radius:12px;font-size:14px}
+.tg-duel button.duel-pick[aria-pressed=true] {
+  background:var(--soft);color:var(--ink);border-color:var(--pink);box-shadow:0 0 0 2px var(--pink)
+}
+.duel-pick .duel-art {height:clamp(110px,18dvh,190px)}
+.duel-split {justify-content:center;gap:5px;font-weight:600}
+.duel-split.duel-overridden span {color:var(--muted);text-decoration:line-through}
+.duel-payout {background:var(--base);border-radius:12px;padding:12px;display:grid;gap:10px}
+.duel-payout-head {justify-content:space-between;font-size:16px;color:var(--ink)}
+.duel-totals {color:var(--muted);font-size:13px;line-height:1.8;overflow-wrap:anywhere}
+@container (max-width:540px) {
+  .duel-rewards {padding:8px;gap:7px}
+  .duel-picks {grid-template-columns:repeat(2,minmax(0,1fr));max-height:40dvh}
+  .duel-tabs {gap:4px}
+  .duel-tabs button {font-size:12px;padding:5px}
+  .duel-payout {padding:8px}
+  .duel-totals {font-size:12px}
+  .duel-payout-head {font-size:14px}
+}
 @container (max-width:1000px) {
   .duel-hand:has(>:nth-child(5)) {gap:0;--overlap:35px}
   .duel-hand:has(>:nth-child(6)) {--overlap:54px}
