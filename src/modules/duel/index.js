@@ -9,8 +9,9 @@ export function openDuel() {
   let closed = false;
   let dispose;
   openModal("temple-duel", {
-    title: "圣殿对决",
-    size: "lg",
+    size: "xl",
+    closeOnBackdropClick: false,
+    modalBoxProps: { id: "tg-duel-modal" },
     content,
     onClose() {
       closed = true;
