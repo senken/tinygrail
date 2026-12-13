@@ -1,3 +1,4 @@
+import { openDuel } from "@src/modules/duel/index.js";
 import { Avatar } from "@src/components/Avatar.jsx";
 import {
   ArrowRightLeftIcon,
@@ -39,6 +40,13 @@ export function UserInfoBox(userData) {
 
   // 按钮组
   const actionButtons = [
+    {
+      id: "temple-duel",
+      label: "圣殿对决·试玩",
+      icon: PentagramIcon,
+      show: true,
+      onClick: openDuel,
+    },
     {
       id: "scratch-button",
       label: "刮刮乐",
