@@ -1,5 +1,6 @@
 import { fighter, deal, auto, plan, power, resolve, moves, rookie, hold, holdLimit, lastRound } from "./engine.mjs";
 import { getLargeCover } from "../../utils/oos.js";
+import { getTempleGrade, getTempleTheme, PLATINUM_REFINE_LEVEL } from "../../utils/templeTheme.js";
 
 function element(tag, className, ...children) {
   const node = document.createElement(tag);
@@ -22,6 +23,11 @@ function art(card) {
     const image = element("img", "");
     image.alt = "";
     image.referrerPolicy = "no-referrer";
+    image.onload = () => {
+      const backdrop = image.cloneNode();
+      backdrop.className = "duel-backdrop";
+      frame.firstChild.replaceWith(backdrop);
+    };
     image.onerror = () => {
       image.onerror = () => image.remove();
       if (/^(https?:)?\/\/lain\.bgm\.tv\//.test(card.Icon)) {
@@ -36,31 +42,64 @@ function art(card) {
 
 function panel(player, side) {
   const hero = player.hero;
+  const temple = { Level: hero.Tier, Refine: hero.Refine };
+  const theme = getTempleTheme(temple);
   const fill = row("duel-fill");
   fill.style.width = Math.max(0, player.hp / player.max * 100) + "%";
   const bonus = Math.max(0, Math.min(4, hero.Level - 1));
-  const portrait = art(hero);
-  portrait.append(element("strong", "", side + "主将"));
-  return row("duel-panel", portrait, row("duel-stats",
-    row("duel-name", hero.Name),
-    row("duel-meta", "人物 Lv." + hero.Level + "　圣殿 Lv." + hero.Tier),
-    row("duel-meta", "精炼 +" + hero.Refine + "　首击 " + (player.first ? "+" + bonus : "已用")),
+  const grade = element("span", "tc-grade " + theme.label, getTempleGrade(temple));
+  const card = row("duel-panel tc-card " + theme.border, art(hero), row("duel-stats",
+    row("duel-grade", grade, side + "主将"),
+    row("duel-identity", row("duel-name", hero.Name), element("b", "duel-refine", "+" + hero.Refine)),
+    row("duel-meta", "人物 Lv." + hero.Level + "　圣殿 Lv." + hero.Tier + "　首击 " + (player.first ? "+" + bonus : "已用")),
     row("duel-vitals", "能量 " + player.hp + " / " + player.max, element("span", "", "共鸣 " + player.reserve)),
     row("duel-track", fill)));
+  card.style.setProperty("--tier", theme.color);
+  card.dataset.finish = hero.Refine >= PLATINUM_REFINE_LEVEL ? "platinum" : hero.Refine >= 10 ? "radiant" : hero.Refine > 0 ? "refined" : "base";
+  card.querySelector(".duel-refine").title = "精炼 +" + hero.Refine;
+  return card;
 }
 
 function back() {
-  const card = row("duel-back", row("", "小圣杯"));
+  const card = row("duel-back", row("duel-emblem", row("duel-grail")));
   card.setAttribute("aria-label", "对方暗牌");
   return card;
 }
 
 function face(card) {
   const picture = art(card);
-  picture.append(row("duel-level", "Lv." + card.Level), element("strong", "", card.Name));
+  picture.append(row("duel-level", "Lv." + card.Level));
   if (card.retained) picture.append(row("duel-kept", "留牌"));
   picture.title = card.Name + " · " + moves[card.specialty] + " +" + card.bonus;
   return picture;
+}
+
+function cardName(card) {
+  const name = element("strong", "duel-card-name", card.Name);
+  name.title = card.Name;
+  return name;
+}
+
+function arrange(hand, tiles) {
+  hand.replaceChildren(...tiles);
+  for (const [index, tile] of tiles.entries()) {
+    tile.style.setProperty("--stack", tiles.length - index);
+    if (tile.classList.contains("duel-extra")) continue;
+    tile.tabIndex = 0;
+    const raise = () => {
+      if (tile.classList.contains("duel-raised")) return;
+      hand.querySelector(".duel-raised")?.classList.remove("duel-raised");
+      tile.classList.add("duel-raised");
+    };
+    tile.addEventListener("focusin", raise);
+    tile.onclick = raise;
+    tile.onpointerenter = event => {
+      if (event.pointerType === "mouse") raise();
+    };
+  }
+  hand.onpointerleave = event => {
+    if (event.pointerType === "mouse") hand.querySelector(".duel-raised")?.classList.remove("duel-raised");
+  };
 }
 
 function toggle(control, active) {
@@ -101,6 +140,14 @@ export function mountDuel(root, {Cards, Heroes}) {
   const rules = element("details", "duel-rules", element("summary", "", "玩法"),
     "左起同列交锋。出售遇融资攻击 +10；充能遇出售抵挡 12、反击 10；融资穿盾。先回后扣。保留的牌本轮空过，下轮追加在右侧，不参与克制，可继续保留。最多留两张，末轮必须打出。所有效果按本轮新抽张数折算。首击与共鸣额外加到总攻击，全充能时共鸣加回复。改专长只作用于一张不匹配的出牌，每局一次。第 6–8 轮双方额外扣 5、10、15。能量归零或满 8 轮时剩余能量高者胜。");
   const banner = row("duel-top", element("b", "", "圣殿对决"), element("span", "", "单人试玩 · 无收益"), motionButton, rules);
+  if (root.parentElement === document.body) {
+    const page = document.documentElement;
+    const theme = button("切换明暗", () => {
+      page.dataset.theme = page.dataset.theme === "dark" ? "light" : "dark";
+    });
+    page.dataset.theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    banner.insertBefore(theme, motionButton);
+  }
 
   function lobby() {
     cancel();
@@ -126,10 +173,21 @@ export function mountDuel(root, {Cards, Heroes}) {
   const status = row("duel-progress");
   status.setAttribute("aria-live", "polite");
   const turn = row("duel-round");
-  const end = button("结束回合", settle, "duel-primary duel-end");
+  let advance;
+  const end = button("结束回合", () => {
+    if (phase === "review") {
+      clearTimeout(timer);
+      advance();
+    } else settle();
+  }, "duel-primary duel-end");
   const assist = button("托管", () => {
     automatic = !automatic;
     assist.textContent = automatic ? "接管" : "托管";
+    if (phase === "review") {
+      clearTimeout(timer);
+      if (automatic) advance();
+      return;
+    }
     if (phase !== "planning") return;
     clearTimeout(timer);
     if (automatic) automate();
@@ -167,6 +225,7 @@ export function mountDuel(root, {Cards, Heroes}) {
   }
 
   async function next() {
+    clearTimeout(timer);
     const session = generation;
     phase = "dealing";
     round = history.length + 1;
@@ -180,7 +239,7 @@ export function mountDuel(root, {Cards, Heroes}) {
     lower.replaceChildren(panel(players[0], "我方"));
     enemyCards = hands[1].map(() => row("duel-slot", back()));
     myCards = hands[0].map((card, index) => {
-      const tile = row("duel-slot", face(card), row("duel-skill"));
+      const tile = row("duel-slot", face(card), cardName(card), row("duel-skill"));
       const buttons = row("duel-choices");
       moves.forEach((name, move) => {
         const choice = button("", () => {
@@ -194,9 +253,8 @@ export function mountDuel(root, {Cards, Heroes}) {
       tile.append(buttons);
       return tile;
     });
-    enemy.replaceChildren(...enemyCards, ...saved.map(() => row("duel-slot duel-extra", "留牌追加位")));
-    mine.scrollLeft = 0;
-    mine.replaceChildren(...myCards);
+    arrange(enemy, [...enemyCards, ...saved.map(() => row("duel-slot duel-extra", "留牌追加位"))]);
+    arrange(mine, myCards);
     update();
     status.textContent = "正在发牌 · " + hands[1].length + " 张";
     const effects = [];
@@ -275,7 +333,9 @@ export function mountDuel(root, {Cards, Heroes}) {
     myCards.forEach(tile => tile.querySelectorAll("button").forEach(control => { control.disabled = true; }));
     const flips = opponent.actions.map(async ({card, move, power}, index) => {
       const tile = enemyCards[index];
-      const front = row("duel-front", face(card), row("duel-type" + move, moves[move] + " " + power));
+      const front = row("duel-front", face(card), cardName(card),
+        row("duel-skill duel-type" + card.specialty, moves[card.specialty] + " +" + card.bonus),
+        row("duel-action duel-type" + move, moves[move] + " " + power));
       await animate(tile, [{transform:"perspective(600px) rotateY(0)"}, {transform:"perspective(600px) rotateY(90deg)"}], 330, index * 170);
       if (session !== generation) return;
       tile.replaceChildren(front);
@@ -338,10 +398,15 @@ export function mountDuel(root, {Cards, Heroes}) {
     log.replaceChildren(element("summary", "", "战报 · " + round + " 回合"), ...history);
     await Promise.all(effects);
     if (session !== generation) return;
-    timer = setTimeout(result.over ? finish : next, automatic ? 200 : 650);
+    advance = result.over ? finish : next;
+    phase = "review";
+    end.disabled = false;
+    end.textContent = result.over ? "查看结果" : "下一回合";
+    if (automatic) timer = setTimeout(advance, 500);
   }
 
   function finish() {
+    clearTimeout(timer);
     phase = "finished";
     const diff = players[0].hp - players[1].hp;
     const result = row("duel-finish", row("duel-title", diff > 0 ? "胜利 · 模拟 ₵" + Math.min(400, total * 2) : diff < 0 ? "惜败" : "平局"),
@@ -352,7 +417,7 @@ export function mountDuel(root, {Cards, Heroes}) {
       const label = row("duel-sub", "模拟选奖 · 最多两名，不入账");
       const list = row("duel-picks");
       for (const card of seen.values()) {
-        const item = button(face(card), () => {
+        const item = button(row("", face(card), cardName(card)), () => {
           if (picks.has(card)) picks.delete(card);
           else if (picks.size < 2) picks.add(card);
           toggle(item, picks.has(card));
