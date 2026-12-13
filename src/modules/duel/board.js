@@ -1,5 +1,6 @@
 import { fighter, deal, auto, plan, power, resolve, moves, rookie, hold, holdLimit, lastRound } from "./engine.mjs";
 import { getLargeCover } from "../../utils/oos.js";
+import { getLevelColor } from "../../utils/levelColor.js";
 import { getTempleGrade, getTempleTheme, PLATINUM_REFINE_LEVEL } from "../../utils/templeTheme.js";
 
 function element(tag, className, ...children) {
@@ -23,11 +24,7 @@ function art(card) {
     const image = element("img", "");
     image.alt = "";
     image.referrerPolicy = "no-referrer";
-    image.onload = () => {
-      const backdrop = image.cloneNode();
-      backdrop.className = "duel-backdrop";
-      frame.firstChild.replaceWith(backdrop);
-    };
+    image.onload = () => frame.firstChild.remove();
     image.onerror = () => {
       image.onerror = () => image.remove();
       if (/^(https?:)?\/\/lain\.bgm\.tv\//.test(card.Icon)) {
@@ -38,6 +35,13 @@ function art(card) {
     frame.append(image);
   }
   return frame;
+}
+
+function levelBadge(level) {
+  const badge = element("span", "duel-level", "lv" + level);
+  badge.style.backgroundColor = getLevelColor(level);
+  badge.title = "人物等级";
+  return badge;
 }
 
 function panel(player, side) {
@@ -51,7 +55,7 @@ function panel(player, side) {
   const card = row("duel-panel tc-card " + theme.border, art(hero), row("duel-stats",
     row("duel-grade", grade, side + "主将"),
     row("duel-identity", row("duel-name", hero.Name), element("b", "duel-refine", "+" + hero.Refine)),
-    row("duel-meta", "人物 Lv." + hero.Level + "　圣殿 Lv." + hero.Tier + "　首击 " + (player.first ? "+" + bonus : "已用")),
+    row("duel-meta", levelBadge(hero.Level), "　圣殿 Lv." + hero.Tier + "　首击 " + (player.first ? "+" + bonus : "已用")),
     row("duel-vitals", "能量 " + player.hp + " / " + player.max, element("span", "", "共鸣 " + player.reserve)),
     row("duel-track", fill)));
   card.style.setProperty("--tier", theme.color);
@@ -68,7 +72,7 @@ function back() {
 
 function face(card) {
   const picture = art(card);
-  picture.append(row("duel-level", "Lv." + card.Level));
+  picture.append(levelBadge(card.Level));
   if (card.retained) picture.append(row("duel-kept", "留牌"));
   picture.title = card.Name + " · " + moves[card.specialty] + " +" + card.bonus;
   return picture;
@@ -138,6 +142,7 @@ export function mountDuel(root, {Cards, Heroes}) {
   }
 
   const rules = element("details", "duel-rules", element("summary", "", "玩法"),
+    row("", "数值是战斗点数，不是市场价。出售 18、融资 23、充能 10。每张牌随机获得一种专长，人物 1 / 2 / 3 / 4 级及以上分别加 3 / 4 / 5 / 6 点，只加在对应操作上。按钮已包含加成。"),
     "左起同列交锋。出售遇融资攻击 +10；充能遇出售抵挡 12、反击 10；融资穿盾。先回后扣。保留的牌本轮空过，下轮追加在右侧，不参与克制，可继续保留。最多留两张，末轮必须打出。所有效果按本轮新抽张数折算。首击与共鸣额外加到总攻击，全充能时共鸣加回复。改专长只作用于一张不匹配的出牌，每局一次。第 6–8 轮双方额外扣 5、10、15。能量归零或满 8 轮时剩余能量高者胜。");
   const banner = row("duel-top", element("b", "", "圣殿对决"), element("span", "", "单人试玩 · 无收益"), motionButton, rules);
   if (root.parentElement === document.body) {
@@ -173,21 +178,10 @@ export function mountDuel(root, {Cards, Heroes}) {
   const status = row("duel-progress");
   status.setAttribute("aria-live", "polite");
   const turn = row("duel-round");
-  let advance;
-  const end = button("结束回合", () => {
-    if (phase === "review") {
-      clearTimeout(timer);
-      advance();
-    } else settle();
-  }, "duel-primary duel-end");
+  const end = button("结束回合", settle, "duel-primary duel-end");
   const assist = button("托管", () => {
     automatic = !automatic;
     assist.textContent = automatic ? "接管" : "托管";
-    if (phase === "review") {
-      clearTimeout(timer);
-      if (automatic) advance();
-      return;
-    }
     if (phase !== "planning") return;
     clearTimeout(timer);
     if (automatic) automate();
@@ -398,11 +392,8 @@ export function mountDuel(root, {Cards, Heroes}) {
     log.replaceChildren(element("summary", "", "战报 · " + round + " 回合"), ...history);
     await Promise.all(effects);
     if (session !== generation) return;
-    advance = result.over ? finish : next;
-    phase = "review";
-    end.disabled = false;
-    end.textContent = result.over ? "查看结果" : "下一回合";
-    if (automatic) timer = setTimeout(advance, 500);
+    end.textContent = result.over ? "对局结束" : "准备发牌";
+    timer = setTimeout(result.over ? finish : next, automatic ? 500 : 900);
   }
 
   function finish() {
