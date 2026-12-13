@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deal, fighter, plan, auto, resolve, rookie, quote, power } from "../src/modules/duel/engine.mjs";
+import {
+  deal, fighter, plan, auto, resolve, rookie, quote, power, canRedraw, redraw, autoPlay, simulate, matchup
+} from "../src/modules/duel/engine.mjs";
 
 const pool = Array.from({length: 8}, (_, Id) => ({
   Id, Level: Id + 1, Price: 100, Supply: 200, AveragePrice: 80, ListedPrice: 10,
@@ -75,11 +77,12 @@ test("refinement bonus, conversion and first strike apply only once per hand", (
   assert.deepEqual(actions.actions.map(action => action.power), [29, 18, 18]);
   const result = resolve([player, fighter()], [actions, plan(fighter(), hand, [1, 0, 0])], 1);
   const next = result.players[0];
-  assert.equal(next.funds, 31);
+  assert.equal(next.funds, 29);
+  assert.equal(next.bonus, 1);
   assert.equal(next.convert, false);
-  assert.equal(next.reserve, 5);
+  assert.equal(next.reserve, 1);
   assert.equal(next.first, false);
-  assert.equal(player.reserve, 10);
+  assert.equal(player.reserve, 3);
 });
 
 test("all charge preserves first strike and buffs healing, fatigue settles at round eight", () => {
@@ -87,7 +90,7 @@ test("all charge preserves first strike and buffs healing, fatigue settles at ro
   const actions = plan(player, hand, [2, 2, 2], true);
   const result = resolve([player, player], [actions, actions], 8);
   assert.equal(result.players[0].first, true);
-  assert.equal(result.players[0].hp, 72);
+  assert.equal(result.players[0].hp, 69);
   assert.equal(result.players[0].funds, 0);
   assert.equal(result.over, true);
 });
@@ -132,6 +135,71 @@ test("holding cannot consume conversion, exceed two, or skip final turn", () => 
   assert.equal(saved.attacks, false);
   assert.throws(() => resolve([player, player], [saved, other], 8), /留牌/);
   assert.throws(() => resolve([player, player], [plan(player, hand, [3, 3, 3]), other], 1), /两张/);
+});
+
+test("small passive bonuses accumulate after resonance runs out", () => {
+  let player = fighter({...rookie, Refine: 5});
+  const cards = Array(4).fill(hand[0]);
+  const enemy = fighter();
+  const guard = plan(enemy, cards, [2, 2, 2, 2]);
+  for (let round = 1; round <= 5; round++) {
+    const attack = plan(player, cards, [0, 0, 0, 0], true);
+    player = resolve([player, enemy], [attack, guard], round).players[0];
+    assert.equal(player.reserve, 0);
+    assert.equal(player.bonus, round === 5 ? 1 : 0);
+  }
+});
+
+test("redraw limits, replacement uniqueness and retained cards", () => {
+  const ranks = [0, 14, 15, 19, 20, 24, 25];
+  assert.deepEqual(ranks.map(Refine => fighter({...rookie, Refine}).redraws), [0, 0, 1, 1, 2, 2, 3]);
+  const player = fighter({...rookie, Refine: 15});
+  const [cards, rival] = deal(pool, () => 0);
+  assert.throws(() => redraw(fighter(), cards, pool, 0), /无法重抽/);
+  const swapped = redraw(player, cards, pool, 0, () => 0);
+  assert.ok(cards.every(card => card.Id !== swapped[0].Id));
+  assert.equal(swapped[0].replaced, cards[0]);
+  assert.throws(() => redraw(player, swapped, pool, 1), /无法重抽/);
+  const mine = plan(player, swapped, [3, 1, 1, 1]);
+  const result = resolve([player, fighter()], [mine, plan(fighter(), rival, [1, 1, 1, 1])], 1);
+  assert.equal(result.players[0].redraws, 0);
+  const [next] = deal(pool, () => 0, mine.saved);
+  assert.equal(next[4].replaced, undefined);
+  assert.equal(canRedraw(result.players[0], next, pool), false);
+  assert.equal(canRedraw(player, next, pool), true);
+  assert.throws(() => redraw(player, next, pool, 4), /无法重抽/);
+});
+
+test("both sides use custom stats and automated redraws respect assigned moves", () => {
+  const hero = {...rookie, Level: 6, Tier: 3, Refine: 25};
+  const players = matchup(pool, hero, {Level: 5, Tier: 2, Refine: 20}, () => 0);
+  assert.deepEqual(players.map(p => [p.hero.Level, p.max, p.redraws]), [[6,115,3],[5,110,2]]);
+  const [cards] = deal(pool, () => 0);
+  for (const player of players) {
+    const action = autoPlay(player, cards, pool, () => 0, [3]);
+    assert.equal(action.actions[0].move, 3);
+    assert.equal(action.actions[0].card, cards[0]);
+    assert.equal(action.actions.filter(a => a.card.replaced).length, 1);
+    assert.equal(action.cost, 2);
+  }
+  const defaultRival = matchup(pool, hero, null, () => 0)[1];
+  assert.equal(defaultRival.hero.Refine, 0);
+  assert.equal(defaultRival.hero.Tier, 1);
+});
+
+test("batched simulation agrees with uninterrupted play and reports both sides", () => {
+  const hero = {...rookie, Refine: 25};
+  const rng = () => {
+    let seed = 43;
+    return () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  };
+  const random = rng();
+  const stats = simulate(pool, hero, hero, 40, random);
+  simulate(pool, hero, hero, 60, random, stats);
+  assert.deepEqual(stats, simulate(pool, hero, hero, 100, rng()));
+  assert.equal(stats.wins + stats.draws + stats.losses, 100);
+  assert.equal(stats.moves.reduce((a, b) => a + b), 4 * stats.rounds);
+  assert.ok(stats.redraws.every(n => n > 0 && n <= 300));
 });
 
 test("automatic games terminate within eight turns", () => {

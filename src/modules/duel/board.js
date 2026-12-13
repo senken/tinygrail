@@ -1,4 +1,7 @@
-import { fighter, deal, auto, plan, power, resolve, moves, rookie, hold, holdLimit, drawCount, lastRound, cashScale } from "./engine.mjs";
+import {
+  fighter, deal, auto, autoPlay, plan, power, resolve, moves, rookie, hold, holdLimit, drawCount,
+  lastRound, cashScale, canRedraw, redraw, resonanceLimit, matchup, simulate
+} from "./engine.mjs";
 import { getLargeCover } from "../../utils/oos.js";
 import { getLevelColor } from "../../utils/levelColor.js";
 import { getTempleGrade, getTempleTheme, PLATINUM_REFINE_LEVEL } from "../../utils/templeTheme.js";
@@ -56,6 +59,7 @@ function panel(player, side) {
     row("duel-grade", grade, side + "主将"),
     row("duel-identity", row("duel-name", hero.Name), element("b", "duel-refine", "+" + hero.Refine)),
     row("duel-meta", levelBadge(hero.Level), "　圣殿 Lv." + hero.Tier + "　首击 " + (player.first ? "+" + bonus : "已用")),
+    row("duel-meta", "常驻攻击 +" + player.attackPermille / 10 + "%　", element("span", "duel-stock", "重抽 " + player.redraws + " 次")),
     row("duel-vitals", "能量 " + player.hp + " / " + player.max, element("span", "", "共鸣 " + player.reserve)),
     row("duel-track", fill)));
   card.style.setProperty("--tier", theme.color);
@@ -177,6 +181,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
   }
 
   const rules = element("details", "duel-rules", element("summary", "", "玩法"),
+    row("", "精炼每级常驻攻击 +0.1%，最高 +2.5%，按整局累计攻击四舍五入。每 3 级获得 1 点初始共鸣，最多 3 点，每轮最多消耗 2 点。+3 可改专长。+15 / +20 / +25 每局可重抽 1 / 2 / 3 次，每轮最多一次，只能替换本轮新牌。托管会优先换掉较弱的未分配牌。"),
     row("", "每回合双方各抽 " + drawCount + " 张新牌，留牌额外追加。按刮刮乐抽样库存，每张随机 10–60 股，库存低于 10 股时取全部。整局含留牌使用同一快照，每张牌独立估价，不扣除真实库存。"),
     row("", "出售按公开买盘前十档从高到低估价，扣 0.5% 印花税，未成交部分不计。融资取最近约 2,000 股均价与现价较低者，无成交用现价；发行价托底、最高 ₵400，再乘股数和 80%。基价按原精度计算，回款四舍五入到分。不考虑个人成本、持仓及资格，非交易报价。"),
     row("", "每张攻击 = 10 × log₂(1 + 预计回款 / " + cashScale + ")。充能牌比主将低一级以内不折损，此后每低一级效率减半，最低 1/32，折合股数向上取整。回复 = 5 × log₂(1 + 折合股数 / 5)。基础点数四舍五入，专长另加 3–6 点，按钮已含专长。"),
@@ -191,6 +196,9 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     banner.insertBefore(theme, motionButton);
   }
 
+  let custom = null;
+  const currentHero = () => custom ? {...hero, ...custom.mine, Assets: 1, Sacrifices: 1} : hero;
+
   function lobby() {
     cancel();
     phase = "lobby";
@@ -200,10 +208,84 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     const heroes = [rookie, ...Heroes];
     heroes.forEach((choice, index) => picker.add(new Option(choice.Name + "　+" + choice.Refine, index)));
     picker.selectedIndex = heroes.indexOf(hero);
-    picker.onchange = () => { hero = heroes[picker.selectedIndex]; lobby(); };
+    picker.onchange = () => { hero = heroes[picker.selectedIndex]; custom = null; lobby(); };
+    const preview = row("duel-preview", panel(fighter(currentHero()), "我方"));
+    const options = element("details", "duel-lab", element("summary", "", "对战设置与批量模拟"));
+    options.open = !!custom;
+    const enabled = element("input", "");
+    enabled.type = "checkbox";
+    enabled.checked = !!custom;
+    const toggleCustom = element("label", "duel-custom", enabled, "自定义双方数值 · 满能量开局");
+    const grid = row("duel-grid", ...["", "人物等级", "圣殿等级", "精炼"].map(text => element("span", "", text)));
+    const fields = [];
+    const maxLevel = Math.max(10, hero.Level, ...Cards.map(card => card.Level));
+    for (const [name, values] of [["我方", custom?.mine || hero], ["对手", custom?.rival || {...hero, Refine: 0}]]) {
+      grid.append(element("b", "", name));
+      const side = {};
+      for (const [key, label, min, max] of [["Level", "人物等级", 1, maxLevel], ["Tier", "圣殿等级", 1, 3], ["Refine", "精炼", 0, 25]]) {
+        const select = element("select", "");
+        select.setAttribute("aria-label", name + label);
+        for (let n = min; n <= max; n++) select.add(new Option((min ? "Lv." : "+") + n, n));
+        select.value = Math.min(max, Math.max(min, values[key]));
+        side[key] = select;
+        grid.append(select);
+      }
+      fields.push(side);
+    }
+    const hint = row("duel-sub", "默认对手为随机角色，圣殿 Lv.1，精炼 +0。");
+    const count = element("select", "");
+    count.setAttribute("aria-label", "模拟局数");
+    for (const n of [100, 1000, 10000]) count.add(new Option(n.toLocaleString("zh-CN") + " 局", n));
+    count.value = "1000";
+    const output = row("duel-results");
+    output.setAttribute("aria-live", "polite");
+    const run = button("开始模拟", runBatch);
+    function configure() {
+      const read = side => ({Level: +side.Level.value, Tier: +side.Tier.value, Refine: +side.Refine.value});
+      custom = enabled.checked ? {mine: read(fields[0]), rival: read(fields[1])} : null;
+      grid.hidden = !custom;
+      hint.hidden = !!custom;
+      preview.replaceChildren(panel(fighter(currentHero()), "我方"));
+      output.replaceChildren();
+    }
+    enabled.onchange = grid.onchange = configure;
+    count.onchange = () => output.replaceChildren();
+    grid.hidden = !custom;
+    hint.hidden = !!custom;
+    function runBatch() {
+      const session = generation;
+      const limit = +count.value;
+      const mine = currentHero(), rival = custom?.rival;
+      const controls = [picker, ...options.querySelectorAll("input,select,button")];
+      controls.forEach(control => { control.disabled = true; });
+      let stats, done = 0;
+      function batch() {
+        if (session !== generation) return;
+        const size = Math.min(200, limit - done);
+        stats = simulate(Cards, mine, rival, size, Math.random, stats);
+        done += size;
+        if (done < limit) {
+          output.textContent = "模拟中 " + done + " / " + limit;
+          timer = setTimeout(batch, 0);
+          return;
+        }
+        controls.forEach(control => { control.disabled = false; });
+        const percent = value => (100 * value).toFixed(1) + "%";
+        const average = value => (value / limit).toFixed(2);
+        output.replaceChildren(
+          row("duel-result-head", element("b", "", "我方胜率 " + percent(stats.wins / limit)),
+            element("span", "", "平均 " + average(stats.rounds) + " 回合")),
+          row("", stats.wins + " 胜　" + stats.draws + " 平　" + stats.losses + " 负"),
+          row("", "我方出牌　" + stats.moves.map((n, i) => moves[i] + " " + percent(n / (stats.rounds * drawCount))).join("　")),
+          row("", "场均重抽　我方 " + average(stats.redraws[0]) + " 次　对手 " + average(stats.redraws[1]) + " 次"));
+      }
+      batch();
+    }
+    options.append(toggleCustom, grid, hint, row("duel-line", count, run), output);
     root.replaceChildren(banner, row("duel-lobby",
-      row("duel-title", "选择出战圣殿"), picker, panel(fighter(hero), "我方"),
+      row("duel-title", "选择出战圣殿"), picker, preview,
       row("duel-sub", Cards.length + " 名候选角色 · 每轮各抽 " + drawCount + " 张 · 最多保留 " + holdLimit + " 张"),
+      options,
       row("duel-line", button("手动开局", () => start(false), "duel-primary"), button("全自动代打", () => start(true)))));
   }
 
@@ -241,8 +323,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
   function start(mode) {
     cancel();
     rules.open = false;
-    const rival = Cards[Math.floor(Math.random() * Cards.length)];
-    players = [fighter(hero), fighter({...rookie, Name: rival.Name, Level: rival.Level, Icon: rival.Icon})];
+    players = matchup(Cards, currentHero(), custom?.rival);
     automatic = mode;
     assist.textContent = automatic ? "接管" : "托管";
     history = [];
@@ -262,7 +343,8 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     phase = "dealing";
     round = history.length + 1;
     hands = deal(Cards, Math.random, saved, players);
-    opponent = plan(players[1], hands[1], auto(players[1], hands[1]));
+    opponent = autoPlay(players[1], hands[1], Cards);
+    hands[1] = opponent.actions.map(action => action.card);
     choices = hands[0].map(() => null);
     boost = change = false;
     arena.classList.remove("duel-show");
@@ -270,21 +352,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     upper.replaceChildren(panel(players[1], "对手"));
     lower.replaceChildren(panel(players[0], "我方"));
     enemyCards = hands[1].map(() => row("duel-slot", back()));
-    myCards = hands[0].map((card, index) => {
-      const tile = row("duel-slot", face(card), cardName(card), marketInfo(card), row("duel-skill"));
-      const buttons = row("duel-choices");
-      moves.forEach((name, move) => {
-        const choice = button("", () => {
-          if (phase !== "planning" || automatic) return;
-          choices[index] = move;
-          update();
-        }, "duel-choice duel-type" + move);
-        choice.setAttribute("aria-label", card.Name + " " + name);
-        buttons.append(choice);
-      });
-      tile.append(buttons);
-      return tile;
-    });
+    myCards = hands[0].map((card, index) => fillSlot(row("duel-slot"), card, index));
     arrange(enemy, [...enemyCards, ...saved.map(() => row("duel-slot duel-extra", "留牌追加位"))]);
     arrange(mine, myCards);
     update();
@@ -307,9 +375,46 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     else update();
   }
 
+  function fillSlot(tile, card, index) {
+    const buttons = row("duel-choices");
+    moves.forEach((name, move) => {
+      const choice = button("", () => {
+        if (phase !== "planning" || automatic) return;
+        choices[index] = move;
+        update();
+      }, "duel-choice duel-type" + move);
+      choice.setAttribute("aria-label", card.Name + " " + name);
+      buttons.append(choice);
+    });
+    const swap = button("重抽", () => {
+      if (phase !== "planning" || automatic) return;
+      const next = redraw(players[0], hands[0], Cards, index);
+      choices[index] = null;
+      applyRedraw(next[index], index);
+      update();
+    }, "duel-redraw");
+    swap.setAttribute("aria-label", "重抽 " + card.Name);
+    const image = face(card);
+    if (card.replaced) image.append(row("duel-kept", "已重抽"));
+    image.append(swap);
+    tile.replaceChildren(image, cardName(card), marketInfo(card), row("duel-skill"), buttons);
+    return tile;
+  }
+
+  function applyRedraw(card, index) {
+    hands[0][index] = card;
+    lower.querySelector(".duel-stock").textContent = "重抽 " + (players[0].redraws - 1) + " 次";
+    seen.set(card.replaced.Id, card.replaced);
+    const tile = fillSlot(myCards[index], card, index);
+    animate(tile, [{transform:"translateY(-24px) rotateY(82deg)", opacity:0}, {transform:"none", opacity:1}], 480);
+  }
+
   function automate() {
-    const suggested = auto(players[0], hands[0]);
-    choices = choices.map((move, index) => move ?? suggested[index]);
+    const suggested = autoPlay(players[0], hands[0], Cards, Math.random, choices);
+    choices = suggested.actions.map(({card, move}, index) => {
+      if (card !== hands[0][index]) applyRedraw(card, index);
+      return move;
+    });
     boost = players[0].reserve > 0;
     change = players[0].convert;
     update();
@@ -321,6 +426,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     const side = plan(player, hands[0], choices, boost, change);
     const assigned = choices.filter(move => move != null).length;
     const locked = automatic || phase !== "planning";
+    const allowRedraw = !locked && canRedraw(player, hands[0], Cards);
     myCards.forEach((tile, index) => {
       tile.classList.toggle("assigned", choices[index] != null);
       const card = hands[0][index];
@@ -329,7 +435,8 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
       const badge = tile.querySelector(".duel-skill");
       badge.className = "duel-skill duel-type" + skill;
       badge.textContent = (altered ? "改" : "") + moves[skill] + " +" + card.bonus;
-      tile.querySelectorAll("button").forEach((control, move) => {
+      tile.querySelector(".duel-redraw").hidden = !allowRedraw || card.retained || choices[index] === hold;
+      tile.querySelectorAll(".duel-choice").forEach((control, move) => {
         const selected = move === choices[index];
         toggle(control, selected);
         const keep = move === hold;
@@ -341,7 +448,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
       });
     });
     resonance.hidden = !player.reserve;
-    resonance.textContent = "共鸣 +" + Math.min(player.reserve, hero.Refine >= 10 ? 5 : 3);
+    resonance.textContent = "共鸣 +" + Math.min(player.reserve, resonanceLimit);
     convert.hidden = !player.convert;
     toggle(resonance, boost);
     toggle(convert, change);
@@ -368,8 +475,9 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
     myCards.forEach(tile => tile.querySelectorAll("button").forEach(control => { control.disabled = true; }));
     const flips = opponent.actions.map(async ({card, move, power}, index) => {
       const tile = enemyCards[index];
+      const skill = opponent.changed === index ? move : card.specialty;
       const front = row("duel-front", face(card), cardName(card), marketInfo(card),
-        row("duel-skill duel-type" + card.specialty, moves[card.specialty] + " +" + card.bonus),
+        row("duel-skill duel-type" + skill, (opponent.changed === index ? "改" : "") + moves[skill] + " +" + card.bonus),
         row("duel-action duel-type" + move, moves[move] + " " + power + " · " + actionValue(card, move)));
       await animate(tile, [{transform:"perspective(600px) rotateY(0)"}, {transform:"perspective(600px) rotateY(90deg)"}], 330, index * 170);
       if (session !== generation) return;
@@ -418,12 +526,14 @@ export function mountDuel(root, {Cards, Heroes, AsOf}) {
       effects.push(animate(change, [{opacity:0, transform:"translateY(14px)"}, {opacity:1, offset:.18},
         {opacity:1, offset:.85}, {opacity:0, transform:"translateY(-24px)"}], 1200).then(() => change.remove()));
       const cards = plans[index].actions.map(({card, move, power}) =>
-        card.Name + " " + card.market.shares + "股 · " + moves[move] +
+        (card.replaced ? card.replaced.Name + " 重抽为 " : "") + card.Name + " " + card.market.shares + "股 · " + moves[move] +
         (move === hold ? "" : " " + actionValue(card, move) + " → " + power + "点"));
       return row("", element("b", "", (index ? "对手" : "我方") + "  回款 " + money(proceeds(plans[index])) +
         "  攻 " + player.funds +
         "  回 " + player.heal + "  盾 " + player.shield + "  反 " + player.counter + "  受伤 " + player.damage +
-        " → " + player.hp), row("", cards.join(" / ")));
+        " → " + player.hp), row("", "精炼加攻 +" + player.bonus + "　共鸣 +" + plans[index].cost +
+          (plans[index].changed >= 0 ? "　改专长 · " + plans[index].actions[plans[index].changed].card.Name : "")),
+        row("", cards.join(" / ")));
     });
     const report = players.map((player, index) =>
       (index ? "对手" : "我方") + " +" + player.heal + "  −" + player.damage);

@@ -3,15 +3,18 @@ export const hold = 3;
 export const holdLimit = 2;
 export const drawCount = 4;
 export const lastRound = 8;
+export const resonanceLimit = 2;
 export const rookie = { Name: "见习主将", Level: 1, Tier: 1, Refine: 0, Assets: 1, Sacrifices: 1 };
 
 export function fighter(hero = rookie) {
-  const rank = Math.max(0, hero.Refine);
+  const rank = Math.max(0, Math.min(25, hero.Refine));
   const max = 100 + hero.Tier * 5;
   const ratio = Math.min(1, hero.Assets / Math.max(1, hero.Sacrifices));
   return {
     hero, max, hp: max - Math.floor(10 * (1 - ratio)),
-    reserve: Math.min(10, Math.floor(Math.min(rank, 10) / 2) + Math.floor(Math.max(0, rank - 10) / 3)),
+    reserve: Math.min(3, Math.floor(rank / 3)),
+    attackPermille: rank, attackRemainder: 0,
+    redraws: Math.max(0, Math.floor(rank / 5) - 2),
     convert: rank >= 3, first: true
   };
 }
@@ -39,21 +42,56 @@ export function quote(card, shares, heroLevel) {
   return {shares, value: cents(shares * card.Price), filled, sale, finance, financePrice, charge, ratio, base};
 }
 
+function draw(deck, player, random) {
+  const [card] = deck.splice(Math.floor(random() * deck.length), 1);
+  const limit = Math.min(60, card.Supply);
+  const minimum = Math.min(10, limit);
+  const shares = minimum + Math.floor(random() * (limit - minimum + 1));
+  const market = quote(card, shares, player.hero.Level);
+  const specialty = market.filled ? Math.floor(random() * 3) : 1 + Math.floor(random() * 2);
+  return {...card, market, specialty, bonus: 3 + Math.min(3, Math.max(0, card.Level - 1))};
+}
+
 export function deal(pool, random = Math.random, saved = [], players = [fighter(), fighter()]) {
   if (pool.length < drawCount + saved.length) throw new Error("卡池不足，无法发满手牌");
   return Array.from({length: 2}, (_, side) => {
     const deck = side ? pool.slice() : pool.filter(card => !saved.some(held => card.Id === held.Id));
-    const fresh = Array.from({length: drawCount}, () => {
-      const [card] = deck.splice(Math.floor(random() * deck.length), 1);
-      const limit = Math.min(60, card.Supply);
-      const minimum = Math.min(10, limit);
-      const shares = minimum + Math.floor(random() * (limit - minimum + 1));
-      const market = quote(card, shares, players[side].hero.Level);
-      const specialty = market.filled ? Math.floor(random() * 3) : 1 + Math.floor(random() * 2);
-      return {...card, market, specialty, bonus: 3 + Math.min(3, Math.max(0, card.Level - 1))};
-    });
-    return side ? fresh : fresh.concat(saved.map(card => ({...card, retained: true})));
+    const fresh = Array.from({length: drawCount}, () => draw(deck, players[side], random));
+    return side ? fresh : fresh.concat(saved.map(({replaced, ...card}) => ({...card, retained: true})));
   });
+}
+
+export function canRedraw(player, hand, pool) {
+  return player.redraws > 0 && hand.length < pool.length && !hand.some(card => card.replaced);
+}
+
+export function redraw(player, hand, pool, index, random = Math.random) {
+  if (!canRedraw(player, hand, pool) || !hand[index] || hand[index].retained) {
+    throw new Error("本轮无法重抽这张牌");
+  }
+  const deck = pool.filter(card => !hand.some(held => held.Id === card.Id));
+  const next = hand.slice();
+  next[index] = {...draw(deck, player, random), replaced: hand[index]};
+  return next;
+}
+
+// Only evaluate our own unassigned cards. Keep strong hands and save limited redraws.
+export function autoPlay(player, hand, pool, random = Math.random, assigned = []) {
+  if (canRedraw(player, hand, pool)) {
+    let weakest = -1, threshold = 17;
+    hand.forEach((card, index) => {
+      if (card.retained || assigned[index] != null) return;
+      const score = Math.max(card.market.filled ? power(card, 0) + 4 : 0, power(card, 1),
+        Math.min(player.max - player.hp, power(card, 2)));
+      if (score < threshold) {
+        weakest = index;
+        threshold = score;
+      }
+    });
+    if (weakest >= 0) hand = redraw(player, hand, pool, weakest, random);
+  }
+  const choices = auto(player, hand, random).map((move, i) => assigned[i] ?? move);
+  return plan(player, hand, choices, true, true);
 }
 
 export function auto(player, hand, random = Math.random) {
@@ -89,7 +127,7 @@ export function plan(player, hand, choices, boost = false, convert = false) {
     return {card, move, power: power(card, move, index === changed)};
   });
   const attacks = actions.some(action => action && action.move < 2);
-  const cost = boost ? Math.min(player.reserve, player.hero.Refine >= 10 ? 5 : 3) : 0;
+  const cost = boost ? Math.min(player.reserve, resonanceLimit) : 0;
   const first = player.first && attacks ? Math.min(4, Math.max(0, player.hero.Level - 1)) : 0;
   const saved = actions.filter(action => action?.move === hold).map(action => action.card);
   return {actions, changed, cost, first, attacks, saved};
@@ -128,8 +166,13 @@ export function resolve(players, plans, round) {
         attack += power + (move === 0 && opposing === 1 ? 10 : 0);
       }
     });
+    const base = Math.round(attack / count);
+    // Round the cumulative bonus, so even low ranks benefit from several small attacks.
+    const earned = player.attackRemainder + base * player.attackPermille;
+    const bonus = Math.floor((earned + 500) / 1000);
     return {
-      funds: Math.round(attack / count) + side.first + (side.attacks ? side.cost : 0),
+      bonus, attackRemainder: earned - 1000 * bonus,
+      funds: base + bonus + side.first + (side.attacks ? side.cost : 0),
       heal: Math.min(player.max - player.hp, Math.round(healing / count) + (side.attacks ? 0 : side.cost)),
       shield: Math.round(guard / count),
       counter: Math.round(retaliation / count)
@@ -142,7 +185,39 @@ export function resolve(players, plans, round) {
     const side = plans[index];
     return {...player, ...own, damage, hp: player.hp + own.heal - damage,
       reserve: player.reserve - side.cost, first: player.first && !side.attacks,
+      redraws: player.redraws - Number(side.actions.some(action => action.card.replaced)),
       convert: player.convert && side.changed < 0};
   });
   return { players: next, lanes, fatigue, over: round >= lastRound || next.some(player => player.hp <= 0) };
+}
+
+export function matchup(pool, hero, opponent, random = Math.random) {
+  const rival = pool[Math.floor(random() * pool.length)];
+  return [fighter(hero), fighter({...rookie, Name: rival.Name, Level: rival.Level, Icon: rival.Icon, ...opponent})];
+}
+
+export function simulate(pool, hero, opponent, count, random = Math.random, stats = {
+  wins: 0, draws: 0, losses: 0, rounds: 0, moves: [0, 0, 0], redraws: [0, 0]
+}) {
+  for (let game = 0; game < count; game++) {
+    let players = matchup(pool, hero, opponent, random);
+    for (let round = 1; round <= lastRound; round++) {
+      const hands = deal(pool, random, [], players);
+      const rival = autoPlay(players[1], hands[1], pool, random);
+      const mine = autoPlay(players[0], hands[0], pool, random);
+      for (const action of mine.actions) stats.moves[action.move]++;
+      const result = resolve(players, [mine, rival], round);
+      result.players.forEach((next, i) => { stats.redraws[i] += players[i].redraws - next.redraws; });
+      players = result.players;
+      if (result.over) {
+        stats.rounds += round;
+        const diff = players[0].hp - players[1].hp;
+        if (diff > 0) stats.wins++;
+        else if (diff < 0) stats.losses++;
+        else stats.draws++;
+        break;
+      }
+    }
+  }
+  return stats;
 }

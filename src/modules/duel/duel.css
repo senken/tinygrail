@@ -83,6 +83,24 @@ html[data-theme="dark"] body:has(>main.tg-duel) small {color:#aeb2be}
 .duel-title {text-align:center;font-size:20px;font-weight:650}
 .duel-sub,.duel-summary {text-align:center;font-size:12px;color:var(--muted)}
 .duel-line button {flex:1;padding:11px}
+.duel-preview,.duel-lobby>select {min-width:0;max-width:100%}
+.tg-duel .duel-lobby .duel-panel.tc-card {flex-direction:row;align-items:center;gap:14px;height:auto}
+.duel-lab {border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--base);font-size:13px}
+.duel-lab summary {cursor:pointer;font-weight:600}
+.duel-lab[open] summary {margin-bottom:12px}
+.duel-custom {display:flex;align-items:center;gap:6px;cursor:pointer}
+.duel-custom input {accent-color:var(--pink);margin:0;width:16px;height:16px}
+.duel-grid {display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));align-items:center;gap:6px;text-align:center}
+.duel-grid,.duel-lab .duel-sub {margin:12px 0;font-size:12px;color:var(--muted)}
+.tg-duel .duel-grid select {min-width:0;padding:6px 3px;text-align:center;color:var(--ink)}
+.duel-lab .duel-line button {padding:7px}
+.duel-results:not(:empty) {background:var(--paper);padding:12px;border-radius:8px;line-height:1.85;margin-top:12px}
+.duel-result-head {display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.duel-result-head b {font-size:16px}
+.tg-duel .duel-art button.duel-redraw {
+  position:absolute;right:4px;bottom:4px;font-size:12px;font-weight:600;color:var(--ink);
+  background:var(--paper);padding:4px 9px;box-shadow:0 1px 6px #0003
+}
 .duel-arena {
   background:var(--base);display:grid;grid-template-columns:clamp(170px,18cqw,228px) minmax(0,1fr);
   grid-template-areas:"upper enemy" "mid mid" "lower mine" "bottom bottom" "summary summary";
@@ -139,7 +157,6 @@ html[data-theme="dark"] body:has(>main.tg-duel) small {color:#aeb2be}
 }
 .duel-art img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top}
 .duel-panel .duel-art {min-height:clamp(144px,20dvh,245px);flex:1}
-.duel-lobby .duel-panel {flex-direction:row;align-items:center;gap:15px}
 .duel-lobby .duel-art {height:clamp(168px,25dvh,280px)}
 .duel-lobby .duel-stats {flex:1}
 .duel-stats {min-width:0;padding:7px 5px 4px;font-size:12px}
@@ -284,5 +301,5 @@ html[data-theme="dark"] body:has(>main.tg-duel) small {color:#aeb2be}
   .duel-front .duel-art {min-height:110px}
   .duel-arena .duel-panel .duel-art {width:76px;height:96px}
   .duel-lobby,.duel-finish {padding:12px}
-  .duel-lobby .duel-panel {gap:6px}
+  .tg-duel .duel-lobby .duel-panel.tc-card {gap:6px}
 }
