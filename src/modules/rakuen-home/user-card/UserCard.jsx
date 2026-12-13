@@ -3,7 +3,6 @@ import {
   claimDailyBonus,
   claimHolidayBonus,
   claimWeeklyBonus,
-  getDailyEventCount,
 } from "@src/api/event.js";
 import { logout } from "@src/api/user.js";
 import { Avatar } from "@src/components/Avatar.jsx";
@@ -16,7 +15,6 @@ import { openAlertModal, openConfirmModal, openModal } from "@src/utils/modalMan
 import { showWarning } from "@src/utils/toastManager.jsx";
 import { USER_CARD_STORE_KEY } from "./constants.js";
 import { UserAssetsFeedback } from "@src/components/UserAssetsFeedback.jsx";
-import { openScratchConfirmModal } from "./components/ScratchConfirm.jsx";
 import { openShareBonusModal } from "./components/ShareBonusModal.jsx";
 import { openTarotModal } from "./components/TarotModal.jsx";
 import { UserInfoBox } from "./components/UserInfoBox.jsx";
@@ -96,7 +94,6 @@ export function UserCard() {
             onHolidayBonus={handleHolidayBonus}
             onLogout={handleLogout}
             onShareBonusTest={handleShareBonusTest}
-            onScratch={handleOpenScratch}
             onAvatarClick={() => {
               openUserTinygrailModal(name);
             }}
@@ -224,19 +221,6 @@ export function UserCard() {
     } else {
       showWarning(result.message);
     }
-  };
-
-  // 打开刮刮乐弹窗
-  const handleOpenScratch = async () => {
-    // 获取幻想乡彩票次数
-    const result = await getDailyEventCount();
-    const count = result.success ? result.data : 0;
-
-    openScratchConfirmModal({
-      isLotus: false,
-      lotusCount: count,
-      onSuccess: loadUserAssets,
-    });
   };
 
   // 组件加载时请求用户资产信息

@@ -3,36 +3,52 @@ import { openModal } from "@src/utils/modalManager.js";
 import { mountDuel } from "./board.js";
 import "./duel.css";
 
-export function openDuel() {
-  const content = document.createElement("div");
-  content.className = "tg-duel";
+function createView(options, snapshot) {
+  const element = document.createElement("div");
+  element.className = "tg-duel";
   let closed = false;
   let dispose;
-  openModal("temple-duel", {
-    size: "xl",
-    closeOnBackdropClick: false,
-    modalBoxProps: { id: "tg-duel-modal" },
-    content,
-    onClose() {
-      closed = true;
-      dispose?.();
-    },
-  });
 
   async function load() {
-    content.textContent = "正在抽取刮刮乐角色…";
+    element.textContent = "正在加载圣殿与行情…";
     try {
-      const data = await get("event/scratch/practice");
+      const data = snapshot ? {State: 0, Value: snapshot} : await get("event/scratch/practice");
       if (closed) return;
       if (data?.State !== 0 || !data.Value?.Cards?.length) throw new Error(data?.Message);
-      dispose = mountDuel(content, data.Value);
+      dispose = mountDuel(element, data.Value, options);
     } catch (error) {
       if (closed) return;
       const retry = document.createElement("button");
+      retry.type = "button";
       retry.textContent = "重新加载";
       retry.onclick = load;
-      content.replaceChildren(error.message || "卡池暂时无法加载", retry);
+      element.replaceChildren(error.message || "卡池暂时无法加载", retry);
     }
   }
+
   load();
+  return {element, destroy() {
+    closed = true;
+    dispose?.();
+  }};
+}
+
+export function createDuelTab() {
+  return createView({rankingsOnly: true, onChallenge: openDuel});
+}
+
+export function openDuel(target, snapshot) {
+  const view = createView({target, close: () => modal.close()}, snapshot);
+  const modal = openModal("temple-duel", {
+    size: "xl",
+    closeOnBackdropClick: false,
+    modalBoxProps: { id: "tg-duel-modal" },
+    content: view.element,
+    onClose() {
+      view.destroy();
+      // Native Esc closes the dialog without going through closeModal's DOM cleanup.
+      view.element.closest("dialog:not([open])")?.remove();
+      window.dispatchEvent(new Event("tg-duel-closed"));
+    },
+  });
 }

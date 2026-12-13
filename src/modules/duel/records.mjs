@@ -50,6 +50,44 @@ export function standings(records) {
   return rank(Array.from(groups.values(), games => ({hero: games[0].sides[0], ...summary(games)})));
 }
 
+// The character ID alone is not a temple identity: many players own the same character.
+export const templeKey = temple => temple.Player?.Id && temple.Id
+  ? temple.Player.Id + "/" + temple.Id : null;
+
+export function templeStandings(records, mode = "") {
+  const groups = new Map();
+  for (const record of records) {
+    record.sides.forEach((hero, side) => {
+      const key = templeKey(hero);
+      if (!key || (mode && mode !== (side ? "托管" : record.mode))) return;
+      if (!groups.has(key)) groups.set(key, {hero, wins: 0, draws: 0, losses: 0});
+      const group = groups.get(key);
+      const outcome = side ? -record.outcome : record.outcome;
+      group[outcome > 0 ? "wins" : outcome < 0 ? "losses" : "draws"]++;
+    });
+  }
+  return rank([...groups.values()]);
+}
+
+export const challengeRange = 5;
+const validRefine = temple => Number.isInteger(temple.Refine) && temple.Refine >= 0;
+
+export function canChallenge(mine, target) {
+  return !!(mine && target && templeKey(mine) && templeKey(target) &&
+    mine.Player.Id !== target.Player.Id &&
+    validRefine(mine) && validRefine(target) &&
+    Math.abs(mine.Refine - target.Refine) <= challengeRange);
+}
+
+// Limit the initial simulation workload and include a spread of refinement levels.
+export function sampleTemples(pool, limit = 32) {
+  if (limit <= 0) return [];
+  const sorted = pool.filter(item => templeKey(item) && validRefine(item)).sort((a, b) => a.Refine - b.Refine);
+  if (limit === 1) return sorted.slice(0, 1);
+  if (sorted.length <= limit) return sorted;
+  return Array.from({length: limit}, (_, i) => sorted[Math.round(i * (sorted.length - 1) / (limit - 1))]);
+}
+
 // A human attacking an auto-controlled temple produces one manual and one
 // automatic appearance. Never infer player identity from a nickname or avatar.
 export function playerStandings(records, mode = "") {

@@ -7,7 +7,10 @@ import {
   account, begin, claim, complete, dailyLimit, drawRandom, leave, preview as payout, reserve,
   rewardBook, rewardCards, sharesPerTicket, ticketPrice, practiceOwner, transact as savePractice
 } from "./rewards.mjs";
-import {addRecord, dayNumber, matchRecord, minGames, playerStandings, rank, recent, recordLimit, standings, summary as summarize} from "./records.mjs";
+import {
+  addRecord, canChallenge, challengeRange, dayNumber, matchRecord, minGames, playerStandings,
+  rank, recent, recordLimit, sampleTemples, standings, summary as summarize, templeKey, templeStandings
+} from "./records.mjs";
 import { getLargeCover, normalizeAvatar } from "../../utils/oos.js";
 import { getLevelColor } from "../../utils/levelColor.js";
 import { getTempleGrade, getTempleTheme, PLATINUM_REFINE_LEVEL } from "../../utils/templeTheme.js";
@@ -27,10 +30,11 @@ function button(label, click, style = "") {
   return control;
 }
 
-function art(card) {
+function art(card, lazy = false) {
   const frame = row("duel-art", card.Name.slice(0, 1));
   if (card.Icon) {
     const image = element("img", "");
+    if (lazy) image.loading = "lazy";
     image.alt = "";
     image.referrerPolicy = "no-referrer";
     image.onload = () => frame.firstChild.remove();
@@ -67,6 +71,14 @@ function owner(hero) {
   return row("duel-owner", portrait, label);
 }
 
+function templeFrame(hero, ...children) {
+  const theme = getTempleTheme({Level: hero.Tier, Refine: hero.Refine});
+  const card = row("duel-panel tc-card " + theme.border, ...children);
+  card.style.setProperty("--tier", theme.color);
+  card.dataset.finish = hero.Refine >= PLATINUM_REFINE_LEVEL ? "platinum" : hero.Refine >= 10 ? "radiant" : hero.Refine > 0 ? "refined" : "base";
+  return card;
+}
+
 function panel(player, side) {
   const hero = player.hero;
   const temple = { Level: hero.Tier, Refine: hero.Refine };
@@ -75,7 +87,7 @@ function panel(player, side) {
   fill.style.width = Math.max(0, player.hp / player.max * 100) + "%";
   const bonus = Math.max(0, Math.min(4, hero.Level - 1));
   const grade = element("span", "tc-grade " + theme.label, getTempleGrade(temple));
-  const card = row("duel-panel tc-card " + theme.border, art(hero), row("duel-stats",
+  const card = templeFrame(hero, art(hero), row("duel-stats",
     owner(hero),
     row("duel-grade", grade, side === "对手" ? "对手 · 电脑代打" : "我方主将"),
     row("duel-identity", row("duel-name", hero.Name), element("b", "duel-refine", "+" + hero.Refine)),
@@ -83,8 +95,6 @@ function panel(player, side) {
     row("duel-meta", "常驻攻击 +" + player.attackPermille / 10 + "%　", element("span", "duel-stock", "重抽 " + player.redraws + " 次")),
     row("duel-vitals", "能量 " + player.hp + " / " + player.max, element("span", "", "共鸣 " + player.reserve)),
     row("duel-track", fill)));
-  card.style.setProperty("--tier", theme.color);
-  card.dataset.finish = hero.Refine >= PLATINUM_REFINE_LEVEL ? "platinum" : hero.Refine >= 10 ? "radiant" : hero.Refine > 0 ? "refined" : "base";
   card.querySelector(".duel-refine").title = "精炼 +" + hero.Refine;
   return card;
 }
@@ -170,13 +180,17 @@ function roundEntry({title, sides, lanes}) {
     row("", element("b", "", stats), row("", effects), row("", cards))), row("", lanes));
 }
 
-export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
+export function mountDuel(root, snapshot, options = {}) {
+  const {Cards, Heroes, AsOf, Player, Opponents = []} = snapshot;
   if (Cards.length < drawCount + holdLimit) throw new Error("当前卡池不足，请稍后重试。");
   if (!AsOf || Cards.some(card => !(card.Price > 0 && card.Supply > 0) || !Array.isArray(card.Bids))) {
     throw new Error("缺少行情快照，请刷新后重试。");
   }
   const asOf = new Date(AsOf).toLocaleString("zh-CN", {hour12:false, timeZone:"Asia/Shanghai"});
   const heroes = (Heroes.length ? Heroes : [rookie]).map(item => ({...item, Player: Player || {Nickname: "试玩者"}}));
+  const roster = new Map(Opponents.filter(templeKey).map(item => [templeKey(item), item]));
+  let challenge = null;
+  let rankTab = 0, rankDays = "7", rankMode = "全部操作";
   let hero = heroes[0];
   let players, round, hands, choices, opponent, boost, change, automatic;
   let history, total, phase, timer, myCards, enemyCards, saved;
@@ -242,7 +256,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     row("", "出售按公开买盘前十档从高到低估价，扣 0.5% 印花税，未成交部分不计。融资取最近约 2,000 股均价与现价较低者，无成交用现价；发行价托底、最高 ₵400，再乘股数和 80%。基价按原精度计算，回款四舍五入到分。不考虑个人成本、持仓及资格，非交易报价。"),
     row("", "每张攻击 = 10 × log₂(1 + 预计回款 / " + cashScale + ")。充能牌比主将低一级以内不折损，此后每低一级效率减半，最低 1/32，折合股数向上取整。回复 = 5 × log₂(1 + 折合股数 / 5)。基础点数四舍五入，专长另加 3–6 点，按钮已含专长。"),
     "左起同列交锋。出售遇融资攻击 +10；充能遇出售抵挡 12、反击 10；融资穿盾。先回后扣。保留的牌本轮空过，下轮追加在右侧，不参与克制，可继续保留。最多留两张，末轮必须打出。所有效果按本轮新抽张数折算。首击与共鸣额外加到总攻击，全充能时共鸣加回复。改专长只作用于一张不匹配的出牌，每局一次。第 6–8 轮双方额外扣 5、10、15。能量归零或满 8 轮时剩余能量高者胜。");
-  const banner = row("duel-top", element("b", "", "圣殿对决"), element("span", "", "无收益 · 行情快照 " + asOf), motionButton, rules);
+  const banner = row("duel-top", element("b", "", "圣殿对战"), element("span", "", "无收益 · 行情快照 " + asOf), motionButton, rules);
   if (root.parentElement === document.body) {
     const page = document.documentElement;
     const theme = button("切换明暗", () => {
@@ -264,7 +278,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     return row("duel-mission", element("b", "", label), element("span", "", note));
   }
   const currentHero = () => custom ? {...hero, ...custom.mine, Assets: 1, Sacrifices: 1} : hero;
-  const rivals = () => custom
+  const rivals = () => challenge ? [challenge] : custom
     ? Cards.map(card => ({...rookie, Name: card.Name, Icon: card.Icon, ...custom.rival, Player: {Nickname: "自定义陪练"}}))
     : matchTemples(Opponents, hero, daily().losses);
 
@@ -397,8 +411,8 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
       batch();
     }
     options.append(toggleCustom, grid, hint, row("duel-line", count, run), output);
-    const links = row("duel-record-links", button("对局记录", () => showRecords(0)),
-      button("胜率排行", () => showRecords(1)));
+    const links = row("duel-record-links", button("对局记录", () => showRecords(1)),
+      button("胜率排行", () => showRecords(0)));
     root.replaceChildren(banner, row("duel-lobby",
       links,
       row("duel-title", Heroes.length ? "选择出战圣殿 · " + Heroes.length + " 座" : "暂无可出战圣殿 · 使用见习主将"), picker, preview,
@@ -407,26 +421,68 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
       row("duel-line", manual, autoplay)));
   }
 
+  function returnToRanks() {
+    cancel();
+    challenge = null;
+    if (options.target) options.close();
+    else showRecords(rankTab);
+  }
+
+  function challengePicker(target) {
+    cancel();
+    phase = "challenge";
+    custom = null;
+    challenge = roster.get(templeKey(target));
+    const choices = heroes.filter(item => canChallenge(item, challenge))
+      .sort((a, b) => Math.abs(a.Refine - challenge.Refine) - Math.abs(b.Refine - challenge.Refine));
+    const back = button("返回排行", returnToRanks);
+    const page = row("duel-lobby", row("duel-title", "挑战圣殿"));
+    root.replaceChildren(banner, page);
+    if (!choices.length) {
+      page.append(row("duel-sub", "没有可出战的圣殿，请重新选择对手。"), back);
+      return;
+    }
+    hero = choices.includes(hero) ? hero : choices[0];
+    const picker = element("select", "");
+    picker.setAttribute("aria-label", "选择挑战主将");
+    choices.forEach((item, i) => picker.add(new Option(item.Name + "　+" + item.Refine + "　圣殿 Lv." + item.Tier, i)));
+    picker.selectedIndex = choices.indexOf(hero);
+    const mine = row("duel-preview", panel(fighter(hero), "我方"));
+    picker.onchange = () => {
+      hero = choices[picker.selectedIndex];
+      mine.replaceChildren(panel(fighter(hero), "我方"));
+    };
+    page.append(row("duel-preview", panel(fighter(challenge), "对手")),
+      row("duel-sub", "仅列出精炼相差 " + challengeRange + " 级以内的己方圣殿 · 计战绩，不扣票、不领奖"),
+      picker, mine, row("duel-line", button("手动挑战", () => start(false), "duel-primary"),
+        button("托管挑战", () => start(true))), back);
+  }
+
   async function showRecords(tab) {
     cancel();
+    phase = "records";
     const session = generation;
     const page = row("duel-archive");
     const back = button("返回大厅", () => refresh());
-    const tabs = ["对局记录", "玩家胜率", "主将胜率", "托管模拟榜"].map((name, i) =>
+    const tabs = ["圣殿胜率榜", "对局记录", "玩家胜率", "主将胜率"].map((name, i) =>
       button(name, () => { tab = i; render(); }));
     const header = row("duel-archive-head", owner(hero), back);
     const times = element("select", "");
-    times.setAttribute("aria-label", "统计时段");
-    for (const [label, value] of [["最近 " + recordLimit + " 局", 0], ["今日", 1], ["近 7 天", 7]]) {
+    times.setAttribute("aria-label", "时间范围");
+    for (const [label, value] of [["最近7天", 7], ["今日", 1], ["最近 " + recordLimit + " 局", 0]]) {
       times.add(new Option(label, value));
     }
+    times.value = rankDays;
     const modes = element("select", "");
-    modes.setAttribute("aria-label", "操作方式");
+    modes.setAttribute("aria-label", "操作类型");
     for (const name of ["全部操作", "手动", "托管", "混合"]) modes.add(new Option(name, name));
+    modes.value = rankMode;
     const filters = row("duel-record-links", times, modes);
     const content = row("duel-archive-body", "读取对局记录…");
-    page.append(header, row("duel-line duel-archive-tabs", ...tabs), filters, content);
-    root.replaceChildren(banner, page);
+    if (!options.rankingsOnly) page.append(header);
+    page.append(row("duel-line duel-archive-tabs", ...tabs), filters, content);
+    if (options.rankingsOnly) root.replaceChildren(page);
+    else root.replaceChildren(banner, page);
     let records = [], error = "", run = 0;
     page.inert = true;
     try {
@@ -442,35 +498,44 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     function render() {
       const token = ++run;
       tabs.forEach((button, i) => toggle(button, i === tab));
-      filters.hidden = tab === 3;
+      rankTab = tab;
+      rankDays = times.value;
+      rankMode = modes.value;
       content.replaceChildren();
-      if (tab === 3) return simulateHeroes(token);
       if (error) return content.append(row("duel-sub", error));
       const period = recent(records, +times.value);
       const mode = modes.selectedIndex ? modes.value : "";
       const matches = period.filter(m => !mode || m.mode === mode);
-      const people = tab === 1 ? playerStandings(period, mode) : [];
+      if (tab === 0) {
+        const temples = templeStandings(period, mode);
+        content.append(row("duel-sub", "本机最近 " + recordLimit + " 局 · 双方分别统计，防守计入托管 · 满 " + minGames + " 场参与排名"));
+        if (temples.length) content.append(ranking(temples));
+        if (!mode || mode === "托管") return simulateHeroes(token);
+        if (!temples.length) content.append(row("duel-empty", "当前筛选下还没有圣殿战绩"));
+        return;
+      }
+      const people = tab === 2 ? playerStandings(period, mode) : [];
       const stats = summarize(matches);
       const summary = row("duel-score-strip");
       for (const [title, value] of [["胜率", stats.games ? percent(stats.rate) : "—"],
         ["胜", stats.wins], ["平", stats.draws], ["负", stats.losses]]) {
         summary.append(row("", element("b", "", value), title));
       }
-      if (tab === 1) {
+      if (tab === 2) {
         content.append(row("duel-mission", "本机交手玩家 · " + people.length + " 人",
           element("span", "", "双方各计一场 · 对方按托管统计")),
           row("duel-sub", "按每位玩家的操作方式筛选，含自由练习。仅统计本账号最近 " + recordLimit + " 局，不代表全服战绩。"));
       } else {
-        content.append(summary, row("duel-sub", "本机最近 " + recordLimit + " 局 · 计入匹配和自由练习，排除退出、自定义和批量模拟"));
+        content.append(summary, row("duel-sub", "本机最近 " + recordLimit + " 局 · 计入匹配、主动挑战和自由练习，排除退出、自定义和批量模拟"));
       }
-      if (!(tab === 1 ? people.length : matches.length)) {
+      if (!(tab === 2 ? people.length : matches.length)) {
         content.append(row("duel-empty", records.length ? "当前筛选下没有对局" : "完成首局匹配后，这里会显示你的战绩。",
-          button("查看托管模拟榜", () => { tab = 3; render(); })));
-      } else if (tab === 0) {
+          button("查看圣殿胜率榜", () => { tab = 0; modes.selectedIndex = 0; render(); })));
+      } else if (tab === 1) {
         content.append(row("duel-record-list", ...matches.map(recordRow)));
       } else {
         content.append(row("duel-sub", "胜率为胜场 ÷ 总场次 · 满 " + minGames + " 场上榜，同胜率优先场次多者"),
-          ranking(tab === 1 ? people : standings(matches)));
+          ranking(tab === 2 ? people : standings(matches)));
       }
     }
 
@@ -488,7 +553,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
       const duel = row("duel-versus", row("duel-opponent", owner(mine), heroLabel(mine)),
         row("duel-final-score", badge, element("b", "", mine.hp + " : " + rival.hp)),
         row("duel-opponent", owner(rival), heroLabel(rival)));
-      const label = match.attempt ? "挑战第 " + match.attempt + " 局" : "自由练习";
+      const label = match.challenge ? "主动挑战" : match.attempt ? "匹配第 " + match.attempt + " 局" : "自由练习";
       const meta = row("duel-record-meta", date + " · " + label + (match.drops ? " · 降 " + match.drops + " 档" : "") +
         " · 我方" + match.mode + " · " + match.rounds.length + " 回合", element("span", "", "战报"));
       const detail = element("details", "duel-record", element("summary", "", duel, meta));
@@ -512,7 +577,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     }
 
     function ranking(rows) {
-      const list = row("duel-record-list");
+      const list = row(rows[0]?.hero ? "duel-record-list duel-temple-list" : "duel-record-list");
       for (const [i, entry] of rows.entries()) {
         const {hero: item, player, wins, draws, losses, rate, qualified} = entry;
         const fill = row("duel-fill");
@@ -527,16 +592,23 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
           result.append(row("duel-rank-info", identity, row("duel-track", fill),
             element("span", "", stats + "　托管 " + entry.automatic + " · 被匹配 " + entry.defending)), rateBox);
         } else {
-          const current = heroes.find(h => h.Id === item.Id);
-          const select = button("出战", () => {
-            hero = current;
-            custom = null;
-            refresh();
-          });
-          select.disabled = !current;
-          select.title = current ? "选择这座圣殿并返回大厅" : "当前无法使用这座圣殿";
-          result.append(art(item), row("duel-rank-info", heroLabel(item), row("duel-track", fill),
-            element("span", "", stats)), rateBox, select);
+          const own = item.Player.Id === Player?.Id;
+          const target = roster.get(templeKey(item));
+          const eligible = heroes.some(h => canChallenge(h, target));
+          const select = button(own ? "我的圣殿" : "挑战", () => {
+            if (!eligible) return;
+            if (options.onChallenge) options.onChallenge(target, snapshot);
+            else challengePicker(target);
+          }, "duel-challenge");
+          select.disabled = own || !eligible;
+          const reason = own ? "" : !target ? "暂不可用" : !eligible ? "无合适主将" : "";
+          select.title = own ? "不能挑战自己" : reason || "选择精炼相差不超过 " + challengeRange + " 级的圣殿";
+          const picture = art(item, true);
+          picture.append(levelBadge(item.Level));
+          const frame = templeFrame(item, picture, element("span", "duel-rank-refine", "+" + item.Refine));
+          result.classList.add("duel-temple-rank");
+          result.append(frame, row("duel-rank-info", heroLabel(item), owner(item), row("duel-track", fill),
+            element("span", "", stats)), row("duel-rank-action", rateBox, select, reason));
         }
         list.append(result);
       }
@@ -544,12 +616,15 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     }
 
     function simulateHeroes(token) {
-      if (!Opponents.length) return content.append(row("duel-empty", "当前没有可匹配的对手。"));
+      const sample = sampleTemples(Opponents);
+      if (!sample.length) return content.append(row("duel-empty", "当前没有可匹配的对手。"));
+      const pool = [...heroes.filter(templeKey), ...sample];
       const trials = 100;
       const progress = row("duel-sub");
       progress.setAttribute("aria-live", "polite");
-      content.append(row("duel-mission", "每座圣殿托管 " + trials + " 局 · 常规匹配，不降档"),
-        row("duel-sub", "基于当前行情和公开圣殿快照估算，仅供选将参考。不扣票，不计实战胜率。"), progress);
+      content.append(row("duel-mission", element("b", "", "托管试算 · 每座 " + trials + " 局"),
+        element("span", "", "本人圣殿与 " + sample.length + " 座公开圣殿 · 不计入实战")),
+        row("duel-sub", "当前快照试算，不参与历史排名。挑战需要双方精炼相差不超过 " + challengeRange + " 级。"), progress);
       const results = [];
       function step() {
         if (session !== generation || run !== token) return;
@@ -557,11 +632,15 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
           progress.replaceWith(ranking(forecast));
           return;
         }
-        const item = heroes[results.length];
-        const {wins, draws, losses} = simulate(Cards, item, matchTemples(Opponents, item), trials);
-        results.push({hero: item, wins, draws, losses});
-        progress.textContent = "模拟中 " + results.length + " / " + heroes.length;
-        if (results.length === heroes.length) forecast = rank(results);
+        const item = pool[results.length];
+        const peers = Opponents.filter(r => r.Player?.Id !== item.Player.Id);
+        if (item.Player.Id !== Player?.Id) peers.push(...heroes.filter(templeKey));
+        if (peers.length) {
+          const {wins, draws, losses} = simulate(Cards, item, matchTemples(peers, item), trials);
+          results.push({hero: item, wins, draws, losses});
+        } else return progress.replaceWith(row("duel-sub", "对手不足，暂时无法试算。"));
+        progress.textContent = "模拟中 " + results.length + " / " + pool.length;
+        if (results.length === pool.length) forecast = rank(results);
         timer = setTimeout(step, 0);
       }
       step();
@@ -596,16 +675,17 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
   const log = element("details", "duel-rules duel-log");
   const mid = row("duel-mid", turn, status, end);
   const summary = row("duel-summary");
-  const bottom = row("duel-bottom", button("退出", () => refresh()), assist, tools);
+  const bottom = row("duel-bottom", button("退出", () => challenge ? returnToRanks() : refresh()), assist, tools);
   arena.append(upper, enemy, mid, lower, mine, bottom, summary);
 
   async function start(mode) {
     if (phase === "starting") return;
+    if (challenge && !canChallenge(hero, challenge)) return returnToRanks();
     cancel();
     phase = "starting";
     const session = generation;
     const ticket = wallet().ticket;
-    if (!custom && !storageError && (ticket ? ticket.phase === "retry" : units > 0)) {
+    if (!challenge && !custom && !storageError && (ticket ? ticket.phase === "retry" : units > 0)) {
       root.inert = true;
       try {
         const target = mockGap && hero.Id ? {...hero, Assets: hero.Sacrifices - 100} : hero;
@@ -630,7 +710,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     rules.open = false;
     matchPool = matchId ? wallet().ticket.pool : Cards;
     rewardStatus = matchId ? "计奖 0 / " + rewardCards : "";
-    drops = daily().losses;
+    drops = challenge ? 0 : daily().losses;
     players = matchup(currentHero(), rivals());
     automatic = mode;
     controlsUsed.clear();
@@ -887,6 +967,7 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
       try {
         const mode = controlsUsed.size > 1 ? "混合" : controlsUsed.has("托管") ? "托管" : "手动";
         const match = matchRecord(id, players, history, mode, drops);
+        match.challenge = !!challenge;
         const state = await transact((state, archive) => {
           if (id) {
             const ticket = complete(state, ownerId, id, diff);
@@ -911,9 +992,10 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     if (id && daily().done) return rewardsView(null, row("", row("duel-title", title), versus));
     const result = row("duel-finish", row("duel-title", title), versus,
       row("duel-sub", round + " 回合　对手由电脑代打　战资 " + total),
-      id ? mission() : row("duel-sub", custom ? "自定义陪练 · 不计入战绩" : "自由练习 · 不计入模拟领奖" + warning),
+      id ? mission() : row("duel-sub", custom ? "自定义陪练 · 不计入战绩" :
+        (challenge ? "主动挑战" : "自由练习") + " · 不计入模拟领奖" + warning),
       row("duel-line", button(id ? "原票再战" : "再来一局", () => start(automatic), "duel-primary"),
-        button("更换主将", () => refresh())));
+        button(challenge ? "返回排行" : "更换主将", () => challenge ? returnToRanks() : refresh())));
     root.replaceChildren(banner, result, log);
   }
 
@@ -1016,9 +1098,15 @@ export function mountDuel(root, {Cards, Heroes, AsOf, Player, Opponents = []}) {
     render();
   }
 
-  refresh();
+  const syncRankings = () => showRecords(rankTab);
+  if (options.rankingsOnly) {
+    window.addEventListener("tg-duel-closed", syncRankings);
+    syncRankings();
+  } else if (options.target) challengePicker(options.target);
+  else refresh();
   return () => {
     cancel();
+    window.removeEventListener("tg-duel-closed", syncRankings);
     if (matchId) release(matchId).catch(() => {}); // Expiry is the fallback on tab close.
   };
 }

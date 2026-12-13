@@ -1,4 +1,5 @@
 import { Tabs } from "@src/components/Tabs.jsx";
+import { createDuelTab } from "@src/modules/duel/index.js";
 import { createMyAssetsTab } from "@src/modules/user-tinygrail/UserTinygrail.jsx";
 import { getStoreState, subscribeStore } from "@src/utils/store.js";
 import { ReleaseNotesButton } from "../release-notes/ReleaseNotes.jsx";
@@ -20,6 +21,7 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
   let activeKey = "home";
   let username;
   let assetsTab = null;
+  let duelTab = null;
   let size = "large";
 
   // 缓存tab内容，避免重复创建
@@ -34,6 +36,14 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
           tabContents.home = <HomeTab />;
         }
         return tabContents.home;
+      },
+    },
+    {
+      key: "duel",
+      label: "圣殿对战",
+      component: () => {
+        duelTab ??= createDuelTab();
+        return duelTab.element;
       },
     },
     {
@@ -101,7 +111,11 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
   // 渲染Tabs组件
   const render = () => {
     // 登录状态异步返回，按 key 保留当前页，避免插入标签后切错页面。
-    const items = tabItems.filter((item) => item.key !== "assets" || username);
+    const items = tabItems.filter((item) => !["duel", "assets"].includes(item.key) || username);
+    if (activeKey !== "duel" && duelTab) {
+      duelTab.destroy();
+      duelTab = null;
+    }
     if (activeKey !== "assets" && assetsTab) {
       assetsTab.destroy();
       assetsTab = null;
@@ -141,7 +155,7 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
       const nextUsername = authorized && name ? name : null;
       if (username === nextUsername) return;
       username = nextUsername;
-      if (activeKey === "assets") activeKey = "home";
+      if (activeKey === "assets" || activeKey === "duel") activeKey = "home";
       render();
     },
     { immediate: true }

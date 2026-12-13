@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {addRecord, matchRecord, playerStandings, recent, standings, summary} from "../src/modules/duel/records.mjs";
+import {
+  addRecord, canChallenge, matchRecord, playerStandings, recent, sampleTemples,
+  standings, summary, templeKey, templeStandings
+} from "../src/modules/duel/records.mjs";
 
 const fighter = (Id, user, hp) => ({hp, hero: {
   Id, Name: "主将" + Id, Refine: 7, Tier: 2, Player: {Id: user, Nickname: "同名"},
@@ -73,4 +76,46 @@ test("Beijing midnight resets today's view but not the archive or the seven-day 
   assert.equal(recent(records, 1, now).length, 1);
   assert.equal(recent(records, 7, now).length, 3);
   assert.equal(recent(records, 0, now).length, 4);
+});
+
+test("temples are grouped by owner and character, with separate automatic defense results", () => {
+  const games = [game(1, 1, "手动", 200), game(2, -1, "混合", 200), game(3, 0, "托管", 100, 3)];
+  games[0].sides[0].Refine = 9;
+  const rows = templeStandings(games);
+  assert.equal(rows.length, 4);
+  const byKey = key => rows.find(row => templeKey(row.hero) === key);
+  assert.equal(byKey("1/200").games, 2);
+  assert.equal(byKey("1/200").hero.Refine, 9);
+  assert.equal(byKey("2/200").wins, 1);
+  assert.equal(byKey("3/200").draws, 1);
+  assert.equal(templeStandings(games, "手动")[0].wins, 1);
+  assert.equal(templeStandings(games, "混合")[0].losses, 1);
+  const automatic = templeStandings(games, "托管");
+  assert.equal(automatic.length, 3);
+  assert.equal(automatic.find(row => row.hero.Player.Id === 2).games, 2);
+  delete games[0].sides[1].Player.Id;
+  assert.equal(templeStandings([games[0]]).length, 1);
+});
+
+test("challenge is inclusive at either five-level boundary and requires two real owners", () => {
+  const mine = fighter(100, 1).hero;
+  const rival = fighter(100, 2).hero;
+  for (const Refine of [2, 7, 12]) assert.ok(canChallenge(mine, {...rival, Refine}));
+  for (const Refine of [1, 13, 7.5, undefined]) assert.equal(canChallenge(mine, {...rival, Refine}), false);
+  assert.equal(canChallenge({...mine, Refine: 0}, {...rival, Refine: -1}), false);
+  assert.equal(canChallenge(mine, fighter(200, 1).hero), false);
+  assert.equal(canChallenge({...mine, Id: null}, rival), false);
+  assert.equal(canChallenge(mine, {...rival, Player: {}}), false);
+  assert.equal(canChallenge(mine, undefined), false);
+});
+
+test("the forecast samples identifiable temples across refinements without changing match order", () => {
+  const pool = Array.from({length: 65}, (_, i) => ({...fighter(i + 1, 2).hero, Refine: 64 - i}));
+  const sample = sampleTemples(pool);
+  assert.equal(new Set(sample).size, 32);
+  assert.equal(sample[0].Refine, 0);
+  assert.equal(sample.at(-1).Refine, 64);
+  assert.equal(pool[0].Refine, 64);
+  assert.deepEqual(sampleTemples(pool, 1), [pool.at(-1)]);
+  assert.deepEqual(sampleTemples([{}, pool[0]]), [pool[0]]);
 });

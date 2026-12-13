@@ -147,6 +147,42 @@ html[data-theme="dark"] body:has(>main.tg-duel)>p small {color:#aeb2be}
 .duel-rank-info .duel-track {--tier:var(--pink);height:5px;margin:6px 0 3px}
 .duel-rate {text-align:right}
 .duel-rate b {display:block;font-size:16px;color:var(--ink)}
+.duel-archive:has(.duel-temple-list) {width:min(100%,1160px)}
+.duel-temple-list {padding:6px;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
+#tg-rakuen-home-tabs .duel-record-list {max-height:none;overflow:visible}
+.tg-duel .duel-temple-rank {
+  grid-template-columns:24px clamp(108px,12cqw,142px) minmax(0,1fr) 92px;
+  align-items:center;gap:14px;padding:12px;background:var(--base)
+}
+.tg-duel .duel-temple-rank .duel-panel {height:auto;padding:3px;border-radius:14px}
+.tg-duel .duel-temple-rank .duel-art {width:100%;aspect-ratio:4/5;height:auto;min-height:0;flex:none}
+.duel-temple-rank .duel-hero-label {font-size:15px;white-space:normal;overflow-wrap:anywhere;margin-bottom:8px}
+.duel-temple-rank .duel-owner {margin-bottom:16px}
+.duel-temple-rank .duel-track {--tier:var(--pink);height:6px}
+.duel-temple-rank .duel-rank-refine {
+  position:absolute;bottom:7px;right:7px;background:#161825c9;color:white;font-weight:700;
+  border:1px solid var(--tier);border-radius:7px;padding:1px 6px;font-size:16px
+}
+.duel-rank-action {display:grid;gap:7px;font-size:12px;text-align:center;color:var(--muted)}
+.duel-rank-action .duel-rate {text-align:center}
+.duel-rank-action .duel-rate b {font-size:20px}
+.tg-duel .duel-challenge {font-size:14px;font-weight:600;padding:8px 3px}
+.tg-duel .duel-challenge:not(:disabled) {color:var(--ink);border-color:var(--pink);background:var(--soft)}
+.tg-duel .duel-challenge:not(:disabled):hover {background:var(--pink);color:#25151b}
+.tg-duel .duel-challenge:disabled {background:transparent}
+@container (max-width:540px) {
+  .tg-duel .duel-temple-rank {grid-template-columns:18px 24cqw minmax(0,1fr) 62px;gap:6px;padding:7px}
+  .tg-duel .duel-temple-rank .duel-panel {padding:1px;border-width:3px;border-radius:10px}
+  .duel-temple-rank .duel-hero-label {font-size:12px;margin-bottom:5px}
+  .duel-temple-rank .duel-owner {margin-bottom:6px;gap:4px}
+  .duel-temple-rank .duel-nickname {font-size:11px}
+  .duel-temple-rank .duel-avatar {width:20px;height:20px}
+  .duel-temple-rank .duel-rank-refine {font-size:12px;bottom:4px;right:4px}
+  .duel-temple-rank .duel-rank-action {font-size:10px;gap:4px}
+  .duel-temple-rank .duel-rate b {font-size:14px}
+  .tg-duel .duel-challenge {font-size:12px}
+  .duel-temple-list {padding:2px}
+}
 .duel-me {font-size:11px;background:var(--soft);border-radius:5px;padding:1px 5px}
 @container (max-width:540px) {
   .duel-archive {padding:10px;gap:8px}
