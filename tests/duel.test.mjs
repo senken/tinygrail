@@ -58,6 +58,36 @@ test("all charge preserves first strike and buffs healing, fatigue settles at ro
   assert.equal(result.over, true);
 });
 
+test("saved cards skip their lane and return as extra plays with their original bonus", () => {
+  const player = fighter();
+  const mine = plan(player, hand, [3, 3, 0], false, true);
+  const other = plan(player, hand, [1, 0, 0]);
+  const result = resolve([player, player], [mine, other], 1);
+  assert.deepEqual(result.lanes, ["保留", "保留", "同招"]);
+  assert.equal(result.players[0].funds, 6);
+  const cards = pool.slice(0, 2).map((card, index) => ({...card, ...mine.saved[index]}));
+  const [next, rival] = deal(pool, () => 0.99, cards);
+  assert.equal(rival.length, 5);
+  assert.equal(next.length, 7);
+  assert.equal(new Set(next.map(card => card.Id)).size, 7);
+  assert.deepEqual(next.slice(-2), cards.map(card => ({...card, retained: true})));
+  const played = resolve([player, player], [
+    plan(player, next, [2, 2, 2, 2, 2, 0, 1]), plan(player, rival, [2, 2, 2, 2, 2])
+  ], 2);
+  assert.deepEqual(played.lanes.slice(-2), ["追加行动", "追加行动"]);
+  assert.equal(played.players[0].funds, Math.round((24 + 29) / 5));
+});
+
+test("holding cannot consume conversion, exceed two, or skip final turn", () => {
+  const player = fighter({...rookie, Refine: 3});
+  const saved = plan(player, hand, [3, 3, 2], false, true);
+  const other = plan(player, hand, [0, 0, 0]);
+  assert.equal(saved.changed, -1);
+  assert.equal(saved.attacks, false);
+  assert.throws(() => resolve([player, player], [saved, other], 8), /留牌/);
+  assert.throws(() => resolve([player, player], [plan(player, hand, [3, 3, 3]), other], 1), /两张/);
+});
+
 test("automatic games terminate within eight turns", () => {
   for (let game = 0; game < 1000; game++) {
     let players = [fighter({...rookie, Refine: game % 26}), fighter()];
