@@ -40,12 +40,12 @@ x-access-token: <token>
   "State": 0,
   "Value": {
     "Refine": 8, "Assets": 4000, "Sacrifices": 2500, "Balance": 1000000,
-    "Quote": "2.2/3/2/8/0", "Legacy": true, "Previous": null,
+    "Quote": "2.3/3/2/8/0", "Legacy": true, "Previous": null,
     "Peak": 8, "TotalCost": "0", "Attempts": 0,
     "Options": [
       {"Mode":0,"Cost":42998,"BaseOdds":[7,57,14,8,14],"Odds":[7,57,14,8,14]},
       {"Mode":1,"Cost":64497,"BaseOdds":[2,57,22,13,6],"Odds":[2,57,22,13,6]},
-      {"Mode":2,"Cost":64497,"BaseOdds":[29,35,9,3,24],"Odds":[29,35,9,3,24]}
+      {"Mode":2,"Cost":51598,"BaseOdds":[29,35,9,3,24],"Odds":[29,35,9,3,24]}
     ],
     "History": []
   }
@@ -88,7 +88,7 @@ Content-Type: application/json
 X-Requested-With: XMLHttpRequest
 x-access-token: <token>
 
-{"Mode":0,"Quote":"2.2/3/2/8/0","AcceptLegacyRisk":true}
+{"Mode":0,"Quote":"2.3/3/2/8/0","AcceptLegacyRisk":true}
 ```
 
 - `Mode` 和非空的 `Quote` 必填。服务器决定费用、概率和结果。不要提交本地余额、等级或随机数。
@@ -102,20 +102,20 @@ x-access-token: <token>
   "State": 0,
   "Value": {
     "Refine": 9, "Assets": 3999, "Sacrifices": 2500, "Balance": 957002,
-    "Quote": "2.2/3/2/9/1", "Legacy": false, "Previous": 1,
+    "Quote": "2.3/3/2/9/1", "Legacy": false, "Previous": 1,
     "Peak": 9, "TotalCost": "42998", "Attempts": 1,
     "Options": [
       {"Mode":0,"Cost":51598,"BaseOdds":[7,57,14,8,14],"Odds":[7,62,14,8,9]},
       {"Mode":1,"Cost":77397,"BaseOdds":[2,57,22,13,6],"Odds":[2,62,22,13,1]},
-      {"Mode":2,"Cost":77397,"BaseOdds":[29,35,9,3,24],"Odds":[29,40,9,3,19]}
+      {"Mode":2,"Cost":61917,"BaseOdds":[29,35,9,3,24],"Odds":[29,40,9,3,19]}
     ],
     "History": [
       {
         "Id": 1, "TempleId": 3, "UserId": 2, "CharacterId": 1,
         "PreviousLevel": 8, "FinalLevel": 9, "Peak": 9,
         "Mode": 0, "Outcome": 1, "Cost": 42998, "TotalCost": 42998,
-        "Attempts": 1, "Odds": "7,57,14,8,14", "Roll": 59,
-        "LogTime": "2026-12-14T22:21:35.701434+08:00"
+        "Attempts": 1, "Odds": "7,57,14,8,14", "Roll": 42,
+        "LogTime": "2026-12-14T23:07:58.7969474+08:00"
       }
     ]
   }
