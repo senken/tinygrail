@@ -1270,7 +1270,8 @@ export function mountDuel(root, snapshot, options = {}) {
     const page = row("duel-rewards");
     if (battle) page.append(battle);
     const title = row("duel-title", receipt ? (online ? "结算回执" : "已模拟领取") : "选择要保留的股份");
-    const note = row("duel-sub", receipt ? (online ? "票号 " + id : "本机模拟回执 · 未交易、未入账")
+    const receiptNote = receipt?.hero ? receipt.rows.map(item => item.card.Name).join("、") : "超时退款";
+    const note = row("duel-sub", receipt ? (online ? receiptNote : "本机模拟回执 · 未交易、未入账")
       : "点击角色保留全部股份，其余按前四轮计奖牌的操作处理。无法处理的部分自动保留。" +
         (online ? "确认后将实际出售、融资和充能。24 小时未领取默认全部保留。" : ""));
     const tabs = row("duel-tabs"), grid = row("duel-picks"), totals = row("duel-totals");

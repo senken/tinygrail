@@ -1,5 +1,7 @@
 import { formatCurrency, formatTimeAgo } from "@src/utils/format.js";
 import { Pagination } from "@src/components/Pagination.jsx";
+import { getCharacterList } from "@src/api/chara.js";
+import { duelLogText, fillDuelNames } from "../duelLog.mjs";
 
 /**
  * 资金日志组件
@@ -9,12 +11,14 @@ import { Pagination } from "@src/components/Pagination.jsx";
  * @param {Function} props.onCharacterClick - 角色点击回调
  */
 export function BalanceLog({ data, onPageChange, onCharacterClick }) {
+  const duelLinks = [];
   /**
    * 解析Description文本，将#数字转换为可点击的链接
-   * @param {string} text - 原始文本
+   * @param {Object} item - 资金日志
    * @returns {JSX.Element} 解析后的JSX元素
    */
-  const parseDescription = (text) => {
+  const parseDescription = (item) => {
+    const text = duelLogText(item);
     if (!text) return text;
 
     // 匹配 #数字 的正则表达式
@@ -31,7 +35,7 @@ export function BalanceLog({ data, onPageChange, onCharacterClick }) {
 
       // 添加可点击的角色ID链接
       const characterId = match[1];
-      parts.push(
+      const link = (
         <span
           className="bgm-color cursor-pointer hover:opacity-75"
           onClick={(e) => {
@@ -44,6 +48,8 @@ export function BalanceLog({ data, onPageChange, onCharacterClick }) {
           #{characterId}
         </span>
       );
+      if (text.startsWith("圣殿对战")) duelLinks.push({id: Number(characterId), link});
+      parts.push(link);
 
       lastIndex = regex.lastIndex;
     }
@@ -72,7 +78,7 @@ export function BalanceLog({ data, onPageChange, onCharacterClick }) {
     );
   }
 
-  return (
+  const view = (
     <div id="tg-balance-log-tab" className="flex w-full flex-col gap-4">
       <div id="tg-balance-log-list">
         <ul className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -90,7 +96,7 @@ export function BalanceLog({ data, onPageChange, onCharacterClick }) {
                       </span>
                       <span className="text-xs opacity-60">{formatTimeAgo(item.LogTime)}</span>
                     </div>
-                    <div className="mt-1 text-xs">{parseDescription(item.Description)}</div>
+                    <div className="mt-1 text-xs">{parseDescription(item)}</div>
                   </div>
                 </div>
 
@@ -138,4 +144,7 @@ export function BalanceLog({ data, onPageChange, onCharacterClick }) {
       )}
     </div>
   );
+  // Render immediately, then resolve this page's card links in one request.
+  fillDuelNames(duelLinks, getCharacterList);
+  return view;
 }
