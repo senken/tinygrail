@@ -1,7 +1,7 @@
 // Pipe a local practice response (Cards and Opponents) to stdin. No account or network access.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {autoPlay, deal, lastRound, matchTemples, matchup, resolve} from "../../src/modules/duel/engine.mjs";
+import {autoTurn, deal, lastRound, matchTemples, matchup, resolve} from "../../src/modules/duel/engine.mjs";
 import {begin, claim, complete, drawRandom, preview, reserve, rewardBook} from "../../src/modules/duel/rewards.mjs";
 
 const input = JSON.parse(readFileSync(0, "utf8").trim());
@@ -67,8 +67,7 @@ for (let i = 0; i < count; i++) {
     for (let r = 1; r <= lastRound; r++) {
       const random = drawRandom(ticket, r);
       const hands = deal(Cards, random, [], players);
-      const mine = autoPlay(players[0], hands[0], Cards, random);
-      const rival = autoPlay(players[1], hands[1], Cards, ai);
+      const [mine, rival] = autoTurn(players, hands, Cards, ai);
       draws += 4 + Number(mine.actions.some(a => a.card.replaced));
       assert.ok(draws <= r * 4 + 3);
       maxDraws = Math.max(maxDraws, draws);

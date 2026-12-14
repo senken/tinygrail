@@ -16,7 +16,7 @@ test("visible depth fills high bids first and taxes only matched shares", () => 
   assert.equal(partial.sale, 1854.68);
   assert.equal(partial.value, 3000);
   assert.equal(quote(pool[0], 10, 1).sale, 959.18);
-  assert.equal(partial.base[0], Math.round(10 * Math.log2(1 + 1854.68 / 1500)));
+  assert.equal(partial.base[0], Math.round(16 * Math.log2(1 + 1854.68 / 3400)));
 });
 
 test("financing uses average, current fallback, listing floor and cap; charge uses level gap", () => {
@@ -77,8 +77,8 @@ test("refinement bonus, conversion and first strike apply only once per hand", (
   assert.deepEqual(actions.actions.map(action => action.power), [29, 18, 18]);
   const result = resolve([player, fighter()], [actions, plan(fighter(), hand, [1, 0, 0])], 1);
   const next = result.players[0];
-  assert.equal(next.funds, 29);
-  assert.equal(next.bonus, 1);
+  assert.equal(next.funds, 30);
+  assert.equal(next.bonus, 2);
   assert.equal(next.convert, false);
   assert.equal(next.reserve, 1);
   assert.equal(next.first, false);
@@ -146,7 +146,7 @@ test("small passive bonuses accumulate after resonance runs out", () => {
     const attack = plan(player, cards, [0, 0, 0, 0], true);
     player = resolve([player, enemy], [attack, guard], round).players[0];
     assert.equal(player.reserve, 0);
-    assert.equal(player.bonus, round === 5 ? 1 : 0);
+    assert.equal(player.bonus, [0,1,0,1,0][round-1]);
   }
 });
 
@@ -173,7 +173,7 @@ test("redraw limits, replacement uniqueness and retained cards", () => {
 test("both sides use custom stats and automated redraws respect assigned moves", () => {
   const hero = {...rookie, Level: 6, Tier: 3, Refine: 25};
   const players = matchup(hero, [{...rookie, Level: 5, Tier: 2, Refine: 20}], () => 0);
-  assert.deepEqual(players.map(p => [p.hero.Level, p.max, p.redraws]), [[6,115,3],[5,110,2]]);
+  assert.deepEqual(players.map(p => [p.hero.Level, p.max, p.redraws]), [[6,118,3],[5,112,2]]);
   const [cards] = deal(pool, () => 0);
   for (const player of players) {
     const action = autoPlay(player, cards, pool, () => 0, [3]);
@@ -192,7 +192,7 @@ test("matchmaking preserves actual temple, portrait, owner and energy", () => {
   assert.deepEqual(list, [real]);
   const rival = matchup(hero, list)[1];
   assert.equal(rival.hero, real);
-  assert.equal(rival.hp, 110);
+  assert.equal(rival.hp, 113);
   assert.equal(rival.hero.Player.Avatar, "/avatar/a");
   assert.equal(rival.hero.Icon, "/cover/b");
   assert.deepEqual(matchTemples([real], {...hero, Refine: 35}), [real]);
@@ -253,4 +253,45 @@ test("automatic games terminate within eight turns", () => {
       if (result.over) break;
     }
   }
+});
+
+test("star barrier absorbs attacks once and fatigue bypasses it", () => {
+  const p = fighter({...rookie, StarForces: 10000});
+  assert.equal(p.barrier, 6);
+  const cards = Array(4).fill(hand[0]);
+  const guard = plan(p, cards, [2,2,2,2]);
+  const attack = plan(p, cards, [1,1,1,1]);
+  const first = resolve([p,p], [guard,attack], 1).players[0];
+  assert.equal(first.hp, p.hp-17);
+  assert.equal(first.barrier, 0);
+  assert.equal(resolve([first,p], [guard,attack], 2).players[0].damage, 23);
+  assert.equal(resolve([p,p], [guard,guard], 8).players[0].barrier, 6);
+  assert.equal(fighter({...rookie, StarForces: 999999}).barrier, 12);
+});
+
+test("high levels no longer penalize battle healing, settlement keeps its ratio", () => {
+  const high = quote(pool[0], 32, 10);
+  assert.equal(high.base[2], quote(pool[0], 32, 1).base[2]);
+  assert.equal(high.charge, 1);
+  assert.equal(fighter({...rookie, Level: 10}).opener, 9);
+  assert.deepEqual([0,5,25,35,50,75].map(Refine=>fighter({...rookie, Refine}).attackPermille), [0,20,100,130,175,175]);
+});
+
+test("public cards influence decisions without the other side's actual moves", () => {
+  const mine = {...fighter(),hp:70};
+  const rival = fighter();
+  const card = (base) => ({market:{base, filled:1}, specialty:0, bonus:0});
+  const decide = base => auto(mine, [card([12,16,12])], () => .5, rival, [card(base)])[0];
+  assert.equal(decide([50,1,1]), 2);
+  assert.equal(decide([1,50,1]), 0);
+  assert.equal(decide([12,1,1]), 2);
+  assert.equal(auto(fighter(), [card([1,16,12])], () => .5, {...rival,hp:50}, [card([1,1,50])])[0], 1);
+});
+
+test("Lotus critical includes specialty once, caps the increase and never changes rewards", () => {
+  const card = {...hand[0], Lotus:true};
+  assert.deepEqual([0,1,2,3].map(m=>power(card,m)), [36,35,15,0]);
+  assert.equal(power(card,1,true), 41);
+  assert.equal(power({...card,market:{...card.market,filled:0}},0),0);
+  assert.deepEqual(card.market.base,[18,23,10]);
 });

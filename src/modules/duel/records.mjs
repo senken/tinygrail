@@ -5,8 +5,8 @@ export const dayNumber = time => Math.floor((time + 8 * 3600000) / 86400000);
 // Store only what the report needs, never the deal pool, full hero, or market depth.
 export function matchRecord(id, players, rounds, mode, drops, time = Date.now()) {
   const sides = players.map(({hero, hp}) => {
-    const {Id, Name, Level, Tier, Refine, Icon, Player} = hero;
-    return {Id, Name, Level, Tier, Refine, Icon, hp, Player: {Id: Player.Id, Nickname: Player.Nickname, Avatar: Player.Avatar}};
+    const {Id, Name, Level, Tier, Refine, StarForces, Icon, Player} = hero;
+    return {Id, Name, Level, Tier, Refine, StarForces, Icon, hp, Player: {Id: Player.Id, Nickname: Player.Nickname, Avatar: Player.Avatar}};
   });
   return {id, time, sides, mode, drops, rounds, outcome: Math.sign(sides[0].hp - sides[1].hp)};
 }
