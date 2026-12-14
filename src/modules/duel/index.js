@@ -2,6 +2,7 @@ import { get, post } from "@src/utils/http.js";
 import { getUserAssetsWithSync } from "@src/services/userAssetsSync.js";
 import { openModal } from "@src/utils/modalManager.js";
 import { mountDuel } from "./board.js";
+import { readDuelStatus } from "./status.mjs";
 import "./duel.css";
 
 async function api(path, body) {
@@ -10,9 +11,7 @@ async function api(path, body) {
   return data.Value;
 }
 
-export const duelStatus = () => get("duel/status", {}, {timeout:5000})
-  .then(data => data?.State === 0 && data.Value ? data.Value : {enabled:false, paid:false})
-  .catch(() => ({enabled:false, paid:false}));
+export const duelStatus = () => readDuelStatus(get);
 
 function createView(options) {
   const element = document.createElement("div");
