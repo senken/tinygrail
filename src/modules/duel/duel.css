@@ -80,6 +80,16 @@ html[data-theme="dark"] body:has(>main.tg-duel)>p small {color:#aeb2be}
 .duel-log {padding:8px 16px;border-top:1px solid var(--line)}
 .duel-entry {padding:10px;margin:7px 0;background:var(--base);border-radius:10px;overflow-wrap:anywhere}
 .duel-lobby,.duel-finish {display:grid;gap:16px;justify-self:center;width:min(100%,560px);padding:24px}
+.duel-starting {min-height:min(380px,65dvh);align-content:center;overflow-wrap:anywhere}
+.duel-start-cards {display:flex;justify-content:center;padding:18px 0}
+.duel-start-cards .duel-back {flex:0 0 72px;height:104px;box-shadow:0 3px 8px #0002}
+.duel-start-cards .duel-back:first-child {transform:translate(28px,6px) rotate(-15deg)}
+.duel-start-cards .duel-back:last-child {transform:translate(-28px,6px) rotate(15deg)}
+.duel-start-cards .duel-back:nth-child(2) {z-index:1;transform:translateY(-6px)}
+@media (prefers-reduced-motion:no-preference) {
+  .duel-motion .duel-start-cards .duel-back:nth-child(2) {animation:duel-wait 1.4s ease-in-out infinite}
+}
+@keyframes duel-wait {50% {transform:translateY(-16px)}}
 .duel-title {text-align:center;font-size:20px;font-weight:650}
 .duel-sub,.duel-summary {text-align:center;font-size:12px;color:var(--muted)}
 .duel-line button {flex:1;padding:11px}

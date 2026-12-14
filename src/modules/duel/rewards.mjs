@@ -4,6 +4,12 @@ export const dailyLimit = 3;
 export const sharesPerTicket = 200;
 export const rewardCards = 16;
 export const ticketPrice = 1000;
+
+export function defaultTicketUnits({state, selling, remaining}) {
+  if (state.phase === "retry") return state.units;
+  return state.phase === "idle" && selling && remaining === dailyLimit ? dailyLimit : 0;
+}
+
 export const lease = 15 * 60 * 1000;
 const sum = (rows, field) => rows.reduce((n, row) => n + row[field], 0);
 const cents = n => Math.round(n * 100) / 100;

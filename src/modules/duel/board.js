@@ -4,7 +4,7 @@ import {
   dailyProgress
 } from "./engine.mjs";
 import {
-  account, begin, claim, complete, dailyLimit, drawRandom, leave, preview as payout, reserve,
+  account, begin, claim, complete, dailyLimit, defaultTicketUnits, drawRandom, leave, preview as payout, reserve,
   rewardBook, rewardCards, sharesPerTicket, ticketPrice, practiceOwner, transact as savePractice
 } from "./rewards.mjs";
 import {
@@ -239,7 +239,8 @@ export function mountDuel(root, snapshot, options = {}) {
   let matchPool, random, rewardStatus, drops;
   const controlsUsed = new Set();
   let forecast = null;
-  let units = dailyLimit, mockGap = false, mockShard = true;
+  let units = online ? defaultTicketUnits(snapshot) : dailyLimit;
+  let mockGap = false, mockShard = true;
   const wallet = () => account(book, ownerId);
   const daily = () => wallet().ticket?.progress || dailyProgress();
   const release = id => transact(state => leave(state, ownerId, id));
@@ -254,6 +255,7 @@ export function mountDuel(root, snapshot, options = {}) {
         if (data.Player.Id !== Player.Id) throw new Error("账号已切换，请重新打开对战");
         seat = data.state;
         remaining = data.remaining;
+        units = defaultTicketUnits(data);
         Object.assign(snapshot, data);
         const previous = hero.Id;
         heroes.splice(0, heroes.length, ...(data.Heroes.length ? data.Heroes : [rookie]).map(h => ({...h, Player})));
@@ -284,6 +286,7 @@ export function mountDuel(root, snapshot, options = {}) {
   });
 
   function showMotion() {
+    root.classList.toggle("duel-motion", motion);
     motionButton.textContent = motion ? "动效：完整" : "动效：简化";
     motionButton.title = "切换发牌、出招和结算动效";
   }
@@ -345,11 +348,19 @@ export function mountDuel(root, snapshot, options = {}) {
     const again = seat.phase === "retry";
     const active = seat.phase === "playing";
     const pending = seat.phase === "pending";
-    units = again ? seat.units : 0;
     if (message) page.append(row("duel-sub", message));
     const quota = snapshot.selling ? "今日可用 " + remaining + " 份" : snapshot.paid ? "暂时停止购票" : "免费练习";
-    page.append(row("duel-mission", quota, seat.units ? "原票已完成 " + seat.attempts + "/3 局" :
-      snapshot.selling ? "胜 1 局或完成 3 局" : "练习不发放奖励"));
+    const mission = row("duel-mission");
+    const reminder = row("duel-sub");
+    function showMission() {
+      const note = seat.units ? "原票已完成 " + seat.attempts + "/3 局" :
+        units ? "胜 1 局或完成 3 局" : "练习不发放奖励";
+      mission.replaceChildren(quota, element("span", "", note));
+      reminder.textContent = "15 分钟无出牌将自动接管" +
+        (units ? " · 前四轮最多 16 个计奖位置 · 领奖前可选择全部保留" : "");
+    }
+    showMission();
+    page.append(mission);
     if (active || pending) {
       const [a,b] = seat.game.players;
       page.append(row("duel-title", a.hero.Name + " 对 " + b.hero.Name),
@@ -361,11 +372,12 @@ export function mountDuel(root, snapshot, options = {}) {
       if (again) select.add(new Option("原票再战 · 不重复扣款", units));
       else {
         select.add(new Option("免费练习 · 无收益", 0));
-        for (let n = 1; n <= remaining; n++)
-          select.add(new Option(n + " 份 · " + money(n * ticketPrice) + " · 最多 " + n * sharesPerTicket + " 股", n));
+        for (let n = 1; snapshot.selling && n <= remaining; n++)
+          select.add(new Option(n + " 倍对战 · " + money(n * ticketPrice) + " · 最多 " + n * sharesPerTicket + " 股", n));
       }
-      select.onchange = () => { units = +select.value; };
-      page.append(select, row("duel-sub", "15 分钟无出牌将自动接管 · 前四轮最多 16 个计奖位置 · 领奖前可选择全部保留"),
+      select.value = units;
+      select.onchange = () => { units = +select.value; showMission(); };
+      page.append(select, reminder,
         row("duel-line",button("手动开局",()=>start(false),"duel-primary"),button("全自动代打",()=>start(true))));
     } else page.append(row("duel-sub","暂时停止新开对局"));
     if (seat.receipt) page.append(button("查看上次结算",()=>rewardsView(seat.receipt)));
@@ -829,14 +841,20 @@ export function mountDuel(root, snapshot, options = {}) {
         "。胜一局或完成三局可领，15 分钟无操作自动接管，24 小时未领奖默认全部保留。确认购买？")) return;
       phase = "starting";
       const session = generation;
-      root.inert = true;
+      const cards = row("duel-start-cards", back(), back(), back());
+      cards.setAttribute("aria-hidden", "true");
+      const kind = challenge ? "主动挑战" : seat.ticket ? "原票再战" : paid ? units + " 倍对战" : "免费练习";
+      const loading = row("duel-lobby duel-starting", cards, row("duel-title", "正在开始对战…"),
+        row("duel-sub", hero.Name + " · " + kind + " · " + (mode ? "全自动代打" : "手动操作")));
+      loading.setAttribute("role", "status");
+      rules.open = false;
+      root.replaceChildren(banner, loading);
       try {
         await send(challenge ? "challenge" : "start",{hero:hero.Id || 0, auto:mode, units:challenge ? 0 : units,
           rival:challenge?.Player.Id, temple:challenge?.Id});
         if (paid) options.sync();
         if (session === generation) resume();
       } catch(e) { if (session === generation) fail(e); }
-      finally { root.inert = false; }
       return;
     }
     cancel();

@@ -2,8 +2,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {deal, hold, lastRound, rookie} from "../src/modules/duel/engine.mjs";
 import {
-  account, begin, claim, complete, drawRandom, expire, leave, lease, practiceOwner, preview, reserve, rewardBook
+  account, begin, claim, complete, defaultTicketUnits, drawRandom, expire, leave, lease, practiceOwner, preview, reserve, rewardBook
 } from "../src/modules/duel/rewards.mjs";
+
+test("大厅仅在今日三份额度完整且可购票时默认三倍，重试沿用原票", () => {
+  const lobby = {state: {phase: "idle"}, selling: true, remaining: 3};
+  assert.equal(defaultTicketUnits(lobby), 3);
+  for (const remaining of [2, 1, 0, undefined]) {
+    assert.equal(defaultTicketUnits({...lobby, remaining}), 0);
+  }
+  assert.equal(defaultTicketUnits({...lobby, selling: false}), 0);
+  for (const phase of ["playing", "pending"]) {
+    assert.equal(defaultTicketUnits({...lobby, state: {phase}}), 0);
+  }
+  assert.equal(defaultTicketUnits({...lobby, remaining: 0, state: {phase: "retry", units: 2}}), 2);
+});
 
 test("practice progress follows the authenticated player ID across nickname changes and excludes demo tickets", () => {
   const alice = practiceOwner({Id: 7, Nickname: "same"});
