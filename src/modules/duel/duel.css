@@ -400,6 +400,29 @@ html[data-theme="dark"] body:has(>main.tg-duel)>p small {color:#aeb2be}
 .duel-ticket label {display:block}
 .duel-ticket input {accent-color:var(--pink);vertical-align:middle}
 .duel-rewards {padding:16px;width:min(100%,1080px);justify-self:center;grid-template-columns:minmax(0,1fr)}
+.duel-finish {width:min(100%,900px);grid-template-columns:minmax(0,1fr)}
+.duel-showdown {
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  gap:clamp(10px,2cqw,24px);align-items:center;width:min(100%,860px);justify-self:center;
+}
+.duel-outcome {display:grid;gap:4px;text-align:center;white-space:nowrap;font-size:17px}
+.tg-duel .duel-showdown .duel-panel.tc-card {
+  flex-direction:row;align-items:center;gap:10px;padding:4px;height:auto;border-radius:14px;
+}
+.tg-duel .duel-showdown .duel-panel:last-child {flex-direction:row-reverse}
+.duel-showdown .duel-art {flex:none;width:32%;height:clamp(112px,14cqw,142px);min-height:0}
+.duel-showdown .duel-stats {flex:1;padding:3px}
+.duel-showdown .duel-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.duel-showdown .duel-refine {font-size:22px}
+.duel-showdown .duel-meta {display:block;margin:0}
+@container (max-width:660px) {
+  .duel-showdown {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .duel-outcome {grid-area:1/1/2/-1;display:flex;justify-content:center;align-items:center;gap:12px}
+  .tg-duel .duel-showdown .duel-panel.tc-card {flex-direction:column;align-items:stretch;gap:2px;border-width:3px}
+  .duel-showdown .duel-art {width:100%;height:clamp(84px,25cqw,112px)}
+  .duel-showdown .duel-name {font-size:14px}
+  .duel-showdown .duel-refine {font-size:18px}
+}
 .duel-tabs,.duel-payout-head,.duel-split {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .duel-tabs button {font-size:13px;padding:6px 10px}
 .duel-tabs button:nth-child(5) {margin-left:auto}

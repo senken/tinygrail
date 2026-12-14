@@ -100,6 +100,25 @@ function panel(player, side) {
   return card;
 }
 
+function battleResult([mine, rival]) {
+  function commander({hero}, side) {
+    const portrait = art(hero);
+    portrait.append(levelBadge(hero.Level));
+    const name = row("duel-name", hero.Name);
+    name.title = hero.Name;
+    return templeFrame(hero, portrait, row("duel-stats",
+      owner(hero),
+      row("duel-identity", name, element("b", "duel-refine", "+" + hero.Refine)),
+      row("duel-meta", side + " · 圣殿 Lv." + hero.Tier),
+      row("duel-meta", "星之力 " + (hero.StarForces || 0).toLocaleString("zh-CN"))));
+  }
+  const diff = mine.hp - rival.hp;
+  const score = row("duel-outcome", row("duel-title", diff > 0 ? "胜利" : diff < 0 ? "惜败" : "平局"),
+    element("b", "", mine.hp + " : " + rival.hp));
+  score.title = "终局能量 · 我方 / 对手";
+  return row("duel-showdown", commander(mine, "我方"), score, commander(rival, "对手"));
+}
+
 function back() {
   const card = row("duel-back", row("duel-emblem", row("duel-grail")));
   card.setAttribute("aria-label", "对方暗牌");
@@ -365,7 +384,7 @@ export function mountDuel(root, snapshot, options = {}) {
       const [a,b] = seat.game.players;
       page.append(row("duel-title", a.hero.Name + " 对 " + b.hero.Name),
         row("duel-sub", "第 " + seat.game.round + " 回合 · " + seat.game.locked + " 股预留"),
-        button(pending ? "继续领奖" : "继续原局", () => pending ? rewardsView() : resume(), "duel-primary"));
+        button(pending ? "继续领奖" : "继续原局", resume, "duel-primary"));
     } else if (snapshot.accepting) {
       const select = element("select", "");
       select.setAttribute("aria-label","对战票档");
@@ -827,6 +846,7 @@ export function mountDuel(root, snapshot, options = {}) {
     log.open = false;
     log.hidden = !history.length;
     log.replaceChildren(element("summary", "", "战报 · " + history.length + " 回合"), ...history.slice().reverse().map(roundEntry));
+    if (seat.phase === "pending") return finish();
     summary.textContent = "";
     root.replaceChildren(banner, arena, log);
     next();
@@ -1199,11 +1219,10 @@ export function mountDuel(root, snapshot, options = {}) {
     const session = generation;
     const diff = players[0].hp - players[1].hp;
     if (online) {
-      const title = row("duel-title", diff > 0 ? "胜利" : diff < 0 ? "惜败" : "平局");
-      const score = row("duel-versus",owner(players[0].hero),element("b","",players[0].hp+" : "+players[1].hp),owner(players[1].hero));
-      if (seat.phase === "pending") return rewardsView(null,row("",title,score));
+      const battle = battleResult(players);
+      if (seat.phase === "pending") return rewardsView(null, battle);
       const back = challenge ? button("返回排行", returnToRanks) : button("返回大厅",()=>refresh());
-      root.replaceChildren(banner,row("duel-finish", title, score, row("duel-sub",challenge ? "主动挑战 · 不计排名" :
+      root.replaceChildren(banner,row("duel-finish", battle, row("duel-sub",challenge ? "主动挑战 · 不计排名" :
         seat.units ? "原票可再战 · 已完成 " + seat.attempts + " / 3" : "免费练习"), back),log);
       return;
     }
@@ -1232,11 +1251,9 @@ export function mountDuel(root, snapshot, options = {}) {
         warning = " · 本局记录未保存";
       }
     }
-    const title = diff > 0 ? "胜利" : diff < 0 ? "惜败" : "平局";
-    const versus = row("duel-versus", owner(players[0].hero),
-      element("b", "", players[0].hp + " : " + players[1].hp), owner(players[1].hero));
-    if (id && daily().done) return rewardsView(null, row("", row("duel-title", title), versus));
-    const result = row("duel-finish", row("duel-title", title), versus,
+    const battle = battleResult(players);
+    if (id && daily().done) return rewardsView(null, battle);
+    const result = row("duel-finish", battle,
       row("duel-sub", round + " 回合　对手由电脑代打　战资 " + total),
       id ? mission() : row("duel-sub", custom ? "自定义陪练 · 不计入战绩" :
         (challenge ? "主动挑战" : "自由练习") + " · 不计入模拟领奖" + warning),
