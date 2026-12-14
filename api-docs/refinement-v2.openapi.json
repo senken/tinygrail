@@ -85,7 +85,7 @@
                         "Assets": 4000,
                         "Sacrifices": 2500,
                         "Balance": 1000000,
-                        "Quote": "2.1/3/2/8/0",
+                        "Quote": "2.2/3/2/8/0",
                         "Legacy": true,
                         "Previous": null,
                         "Peak": 8,
@@ -94,7 +94,7 @@
                         "Options": [
                           {
                             "Mode": 0,
-                            "Cost": 67675,
+                            "Cost": 42998,
                             "BaseOdds": [
                               7,
                               57,
@@ -112,7 +112,7 @@
                           },
                           {
                             "Mode": 1,
-                            "Cost": 121815,
+                            "Cost": 64497,
                             "BaseOdds": [
                               2,
                               57,
@@ -130,7 +130,7 @@
                           },
                           {
                             "Mode": 2,
-                            "Cost": 101513,
+                            "Cost": 64497,
                             "BaseOdds": [
                               29,
                               35,
@@ -165,12 +165,12 @@
                           "Peak": 9,
                           "Mode": 0,
                           "Outcome": 1,
-                          "Cost": 67675,
-                          "TotalCost": 67675,
+                          "Cost": 42998,
+                          "TotalCost": 42998,
                           "Attempts": 1,
                           "Odds": "7,57,14,8,14",
-                          "Roll": 41,
-                          "LogTime": "2026-12-12T19:46:02.9550462+08:00"
+                          "Roll": 59,
+                          "LogTime": "2026-12-14T22:21:35.701434+08:00"
                         }
                       ]
                     }
@@ -215,7 +215,7 @@
                   "summary": "仅用于玩家已明确确认继承风险的情况",
                   "value": {
                     "Mode": 0,
-                    "Quote": "2.1/3/2/8/0",
+                    "Quote": "2.2/3/2/8/0",
                     "AcceptLegacyRisk": true
                   }
                 }
@@ -246,17 +246,17 @@
                         "Refine": 9,
                         "Assets": 3999,
                         "Sacrifices": 2500,
-                        "Balance": 932325,
-                        "Quote": "2.1/3/2/9/1",
+                        "Balance": 957002,
+                        "Quote": "2.2/3/2/9/1",
                         "Legacy": false,
                         "Previous": 1,
                         "Peak": 9,
-                        "TotalCost": "67675",
+                        "TotalCost": "42998",
                         "Attempts": 1,
                         "Options": [
                           {
                             "Mode": 0,
-                            "Cost": 85948,
+                            "Cost": 51598,
                             "BaseOdds": [
                               7,
                               57,
@@ -274,7 +274,7 @@
                           },
                           {
                             "Mode": 1,
-                            "Cost": 154706,
+                            "Cost": 77397,
                             "BaseOdds": [
                               2,
                               57,
@@ -292,7 +292,7 @@
                           },
                           {
                             "Mode": 2,
-                            "Cost": 128921,
+                            "Cost": 77397,
                             "BaseOdds": [
                               29,
                               35,
@@ -320,12 +320,12 @@
                             "Peak": 9,
                             "Mode": 0,
                             "Outcome": 1,
-                            "Cost": 67675,
-                            "TotalCost": 67675,
+                            "Cost": 42998,
+                            "TotalCost": 42998,
                             "Attempts": 1,
                             "Odds": "7,57,14,8,14",
-                            "Roll": 41,
-                            "LogTime": "2026-12-12T19:46:02.9550462+08:00"
+                            "Roll": 59,
+                            "LogTime": "2026-12-14T22:21:35.701434+08:00"
                           }
                         ]
                       }
@@ -599,7 +599,7 @@
           "TotalCost": {
             "type": "string",
             "pattern": "^[0-9]+$",
-            "description": "累计花费，以十进制整数字符串传输。"
+            "description": "累计原始扣费，以十进制整数字符串传输。调价返差额单独入账。"
           },
           "Attempts": {
             "type": "integer",

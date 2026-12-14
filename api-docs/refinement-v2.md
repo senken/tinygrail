@@ -40,12 +40,12 @@ x-access-token: <token>
   "State": 0,
   "Value": {
     "Refine": 8, "Assets": 4000, "Sacrifices": 2500, "Balance": 1000000,
-    "Quote": "2.1/3/2/8/0", "Legacy": true, "Previous": null,
+    "Quote": "2.2/3/2/8/0", "Legacy": true, "Previous": null,
     "Peak": 8, "TotalCost": "0", "Attempts": 0,
     "Options": [
-      {"Mode":0,"Cost":67675,"BaseOdds":[7,57,14,8,14],"Odds":[7,57,14,8,14]},
-      {"Mode":1,"Cost":121815,"BaseOdds":[2,57,22,13,6],"Odds":[2,57,22,13,6]},
-      {"Mode":2,"Cost":101513,"BaseOdds":[29,35,9,3,24],"Odds":[29,35,9,3,24]}
+      {"Mode":0,"Cost":42998,"BaseOdds":[7,57,14,8,14],"Odds":[7,57,14,8,14]},
+      {"Mode":1,"Cost":64497,"BaseOdds":[2,57,22,13,6],"Odds":[2,57,22,13,6]},
+      {"Mode":2,"Cost":64497,"BaseOdds":[29,35,9,3,24],"Odds":[29,35,9,3,24]}
     ],
     "History": []
   }
@@ -60,7 +60,7 @@ x-access-token: <token>
 | `Quote` | 本次面板的报价字符串。按原样回传，不拆分、不拼接。每次结算后必须换用返回的新值。 |
 | `Legacy` | 为 true 时，提交前必须向玩家说明继承等级可能清零，并取得明确确认。只查看面板不消耗资源。 |
 | `Previous` | 当前生效的上一次结果编号，初始为 null。编号 0 表示奇迹，不能用真假判断代替判空。 |
-| `Attempts` / `TotalCost` | 新版累计结算次数 / 累计花费。面板的 `TotalCost` 为十进制**字符串**。 |
+| `Attempts` / `TotalCost` | 新版累计结算次数 / 累计原始扣费。调价返差额单独入账，不改写历史费用。面板的 `TotalCost` 为十进制**字符串**。 |
 | `Options` | 按 `Mode` 选择方案。每项含本次费用 `Cost`、应用上次结果前的 `BaseOdds` 和实际概率 `Odds`。 |
 | `History` | 按记录 ID 降序排列，最新一条在下标 0。无历史时返回空数组。 |
 
@@ -88,7 +88,7 @@ Content-Type: application/json
 X-Requested-With: XMLHttpRequest
 x-access-token: <token>
 
-{"Mode":0,"Quote":"2.1/3/2/8/0","AcceptLegacyRisk":true}
+{"Mode":0,"Quote":"2.2/3/2/8/0","AcceptLegacyRisk":true}
 ```
 
 - `Mode` 和非空的 `Quote` 必填。服务器决定费用、概率和结果。不要提交本地余额、等级或随机数。
@@ -101,28 +101,28 @@ x-access-token: <token>
 {
   "State": 0,
   "Value": {
-    "Refine": 9, "Assets": 3999, "Sacrifices": 2500, "Balance": 932325,
-    "Quote": "2.1/3/2/9/1", "Legacy": false, "Previous": 1,
-    "Peak": 9, "TotalCost": "67675", "Attempts": 1,
+    "Refine": 9, "Assets": 3999, "Sacrifices": 2500, "Balance": 957002,
+    "Quote": "2.2/3/2/9/1", "Legacy": false, "Previous": 1,
+    "Peak": 9, "TotalCost": "42998", "Attempts": 1,
     "Options": [
-      {"Mode":0,"Cost":85948,"BaseOdds":[7,57,14,8,14],"Odds":[7,62,14,8,9]},
-      {"Mode":1,"Cost":154706,"BaseOdds":[2,57,22,13,6],"Odds":[2,62,22,13,1]},
-      {"Mode":2,"Cost":128921,"BaseOdds":[29,35,9,3,24],"Odds":[29,40,9,3,19]}
+      {"Mode":0,"Cost":51598,"BaseOdds":[7,57,14,8,14],"Odds":[7,62,14,8,9]},
+      {"Mode":1,"Cost":77397,"BaseOdds":[2,57,22,13,6],"Odds":[2,62,22,13,1]},
+      {"Mode":2,"Cost":77397,"BaseOdds":[29,35,9,3,24],"Odds":[29,40,9,3,19]}
     ],
     "History": [
       {
         "Id": 1, "TempleId": 3, "UserId": 2, "CharacterId": 1,
         "PreviousLevel": 8, "FinalLevel": 9, "Peak": 9,
-        "Mode": 0, "Outcome": 1, "Cost": 67675, "TotalCost": 67675,
-        "Attempts": 1, "Odds": "7,57,14,8,14", "Roll": 41,
-        "LogTime": "2026-12-12T19:46:02.9550462+08:00"
+        "Mode": 0, "Outcome": 1, "Cost": 42998, "TotalCost": 42998,
+        "Attempts": 1, "Odds": "7,57,14,8,14", "Roll": 59,
+        "LogTime": "2026-12-14T22:21:35.701434+08:00"
       }
     ]
   }
 }
 ```
 
-本次花费从 `History[0].Cost` 读取，为 67,675 cc。面板中普通模式的 85,948 cc 是**下一次**费用。使用 `History[0].Outcome` 判定本次结果，不能仅根据等级差推断。返回的 `Balance` 已扣费，不要再减一次。
+本次花费从 `History[0].Cost` 读取，为 42,998 cc。面板中普通模式的 51,598 cc 是**下一次**费用。使用 `History[0].Outcome` 判定本次结果，不能仅根据等级差推断。返回的 `Balance` 已扣费，不要再减一次。
 
 ## 3. 获取更早的历史记录
 

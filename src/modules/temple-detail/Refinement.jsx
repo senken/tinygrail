@@ -50,6 +50,7 @@ function History({ panel, rows, more, busy }) {
         <strong>新版累计 {number(panel.Attempts)} 次</strong>
         <b>{BigInt(panel.TotalCost).toLocaleString("zh-CN")} cc</b>
       </div>
+      {rows.length > 0 && <p>累计金额按原始扣费统计，调价返还的差额请查看资金记录。</p>}
       {!rows.length && <p>还没有精炼记录。旧等级已保留，消耗从新版首次精炼开始统计。</p>}
       {rows.map((row) => (
         <details>
@@ -242,9 +243,10 @@ export function openRefinement({ characterId, name, imageUrl, onUpdate }) {
               <p>当前精炼等级达到 +{PLATINUM_REFINE_LEVEL} 或以上，圣殿会显示彩色白金边框。</p>
               <strong>每次消耗 1 股固定资产</strong>
               <p>
-                全年同价，普通费用为 10,000 × 1.27ⁿ，n 为当前精炼等级。稳固按 1.8
-                倍收费，减少奇迹和崩坏，低等级减少停滞。极限按 1.5 倍收费，增加奇迹和崩坏。
+                全年同价，普通费用为 10,000 × 1.20ⁿ，n 为当前精炼等级。稳固和极限均按 1.5 倍收费。
+                稳固减少奇迹和崩坏，极限增加奇迹和崩坏。
               </p>
+              <p>当前等级达到 +10 后，稳固精炼将 8 个百分点的停滞概率转给成功，可与上一锤的效果叠加。</p>
               <strong>上次结果只影响下一次</strong>
               <p>概率按百分点转移，最多转出原有概率。每座圣殿独立保存，关闭面板不会重置。</p>
               <p>奇迹 · 神眷 成功转入奇迹 10 点</p>
