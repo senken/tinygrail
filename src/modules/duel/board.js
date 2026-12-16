@@ -12,6 +12,7 @@ import {
   rank, recent, recordLimit, sampleTemples, standings, summary as summarize, templeKey, templeStandings
 } from "./records.mjs";
 import { getLargeCover, normalizeAvatar } from "../../utils/oos.js";
+import { startHint, ticketLabel } from "./status.mjs";
 import { getLevelColor } from "../../utils/levelColor.js";
 import { getTempleGrade, getTempleTheme, PLATINUM_REFINE_LEVEL } from "../../utils/templeTheme.js";
 
@@ -368,7 +369,7 @@ export function mountDuel(root, snapshot, options = {}) {
     const active = seat.phase === "playing";
     const pending = seat.phase === "pending";
     if (message) page.append(row("duel-sub", message));
-    const quota = snapshot.selling ? "今日可用 " + remaining + " 份" : snapshot.paid ? "暂时停止购票" : "免费练习";
+    const quota = ticketLabel(snapshot, remaining);
     const mission = row("duel-mission");
     const reminder = row("duel-sub");
     function showMission() {
@@ -865,7 +866,8 @@ export function mountDuel(root, snapshot, options = {}) {
       cards.setAttribute("aria-hidden", "true");
       const kind = challenge ? "主动挑战" : seat.ticket ? "原票再战" : paid ? units + " 倍对战" : "免费练习";
       const loading = row("duel-lobby duel-starting", cards, row("duel-title", "正在开始对战…"),
-        row("duel-sub", hero.Name + " · " + kind + " · " + (mode ? "全自动代打" : "手动操作")));
+        row("duel-sub", hero.Name + " · " + kind + " · " + (mode ? "全自动代打" : "手动操作")),
+        row("duel-sub", startHint(paid, !challenge && seat.ticket)));
       loading.setAttribute("role", "status");
       rules.open = false;
       root.replaceChildren(banner, loading);

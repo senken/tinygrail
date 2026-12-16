@@ -21,6 +21,7 @@ import { openTarotModal } from "./components/TarotModal.jsx";
 import { UserInfoBox } from "./components/UserInfoBox.jsx";
 import { openScratchConfirmModal } from "./components/ScratchConfirm.jsx";
 import { duelStatus } from "@src/modules/duel/index.js";
+import { auditAlert } from "@src/modules/duel/status.mjs";
 
 /**
  * 显示当前用户资产或手动授权和重试入口
@@ -81,6 +82,11 @@ export function UserCard() {
 
       return (
         <div>
+          {auditAlert(state.duel) && (
+            <div role="alert" className="my-2 rounded-lg bg-red-100 p-3 text-sm text-red-900">
+              {auditAlert(state.duel)}
+            </div>
+          )}
           <UserInfoBox
             duel={state.duel}
             onScratch={async () => {
@@ -133,6 +139,22 @@ export function UserCard() {
     }
   );
 
+  let auditTimer;
+  async function refreshDuelStatus(monitoring = false) {
+    clearTimeout(auditTimer);
+    const status = await duelStatus();
+    if (monitoring && !container.isConnected) return;
+    // A failed status request must not dismiss an active warning.
+    const unavailable = monitoring && !("monitor" in status);
+    if (!unavailable) setState({duel: status});
+    if (status.monitor || unavailable) {
+      clearTimeout(auditTimer);
+      auditTimer = setTimeout(() => {
+        if (container.isConnected) refreshDuelStatus(true);
+      }, 60000);
+    }
+  }
+
   /**
    * 加载当前用户资产，失败时由用户选择授权或重试
    * @returns {Promise<void>} 用户资产加载结束
@@ -145,7 +167,7 @@ export function UserCard() {
     }
 
     // 加载完用户资产后检查节日
-    setState({duel: await duelStatus()});
+    await refreshDuelStatus();
     checkHoliday();
   };
 

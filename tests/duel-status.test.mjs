@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readDuelStatus } from "../src/modules/duel/status.mjs";
+import { auditAlert, readDuelStatus, startHint, ticketLabel } from "../src/modules/duel/status.mjs";
+
+test("停购和个人额度用尽分别提示，恢复后管理员告警消失", () => {
+  const paused = {paid:true, selling:false, accepting:true};
+  assert.match(ticketLabel(paused, 0), /系统对账中/);
+  assert.equal(ticketLabel({...paused, selling:true}, 0), "今日可用 0 份");
+  assert.equal(ticketLabel({paid:false}, 0), "免费练习");
+  assert.equal(auditAlert(paused), "");
+  assert.match(auditAlert({...paused, monitor:true}), /暂停购票/);
+  assert.equal(auditAlert({...paused, monitor:true, selling:true}), "");
+});
+
+test("新购、重试和免费开局分别说明扣款和断线恢复", () => {
+  assert.match(startHint(true, false), /开局成功后将自动扣费.*关闭页面不会取消对战/);
+  assert.match(startHint(false, true), /不重复扣费/);
+  assert.match(startHint(false, false), /免费/);
+});
 
 const enabled = {enabled: true, paid: true};
 const disabled = {enabled: false, paid: false};
