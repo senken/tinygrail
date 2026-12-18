@@ -1,3 +1,4 @@
+import { bodyClips } from "./poses.js";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { MMDLoader } from "three/addons/loaders/MMDLoader.js";
@@ -37,7 +38,7 @@ async function start() {
     (b, i) =>
       (b.onclick = () => {
         const [y, z] = [
-          [9, 49],
+          [10.15, Math.max(58, 41 / camera.aspect)],
           [14.6, 25],
           [17.6, 12],
         ][i];
@@ -54,6 +55,7 @@ async function start() {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (views[0].classList.contains("on")) views[0].click();
   }).observe(canvas);
   const key = new T.DirectionalLight(0xfff6f3, 1.25);
   key.position.set(3, 6, 5);
@@ -106,21 +108,41 @@ async function start() {
   model.skeleton.bones.forEach((b, i) => b.quaternion.copy(pose[i]));
   for (const i of [1, 7])
     clips[i].tracks = clips[i].tracks.filter((t) => t.name.includes("morphTarget"));
+  const full = bodyClips(model);
+  const split = clips.length;
+  clips.push(...full);
   const actions = clips.map((c) => mixer.clipAction(c));
   let current;
-  const buttons = Object.keys(motions).map((name, i) => {
+  const showBody = (on) => {
+    $("#poses").hidden = !on;
+    $("#actions").hidden = on;
+    $("#bodyTab").classList.toggle("on", on);
+    $("#faceTab").classList.toggle("on", !on);
+  };
+  $("#bodyTab").onclick = () => showBody(true);
+  $("#faceTab").onclick = () => showBody(false);
+  const pause = $("#pause");
+  pause.onclick = () => {
+    mixer.timeScale = 1 - mixer.timeScale;
+    pause.textContent = mixer.timeScale ? "暂停" : "继续";
+  };
+  const buttons = [...Object.keys(motions), ...full.map((c) => c.name)].map((name, i) => {
     const b = document.createElement("button");
     b.textContent = name;
     b.onclick = () => {
+      if (!mixer.timeScale) pause.click();
+      if (i >= split && (!views[0].classList.contains("on") || current === actions[i]))
+        views[0].click();
       if (current && current !== actions[i]) current.fadeOut(0.25);
       current = actions[i].reset().fadeIn(0.25).play();
-      if (i) current.setLoop(T.LoopOnce, 1).clampWhenFinished = true;
+      if (i < split && i > 0 && views[0].classList.contains("on")) views[1].click();
+      if (i && i < split) current.setLoop(T.LoopOnce, 1).clampWhenFinished = true;
       buttons.forEach((x) => x.classList.toggle("on", x === b));
     };
-    $("#actions").append(b);
+    $(i >= split ? "#poses" : "#actions").append(b);
     return b;
   });
-  buttons[0].click();
+  buttons[split + 1].click();
   mixer.addEventListener("finished", (e) => {
     if (e.action === current) buttons[0].click();
   });
@@ -153,7 +175,9 @@ async function start() {
     point(e);
     ray.setFromCamera(pointer, camera);
     if (ray.intersectObject(model, false).length) {
-      const choices = buttons.slice(1).filter((b) => !b.classList.contains("on"));
+      const choices = ($("#poses").hidden ? buttons.slice(1, split) : buttons.slice(split)).filter(
+        (b) => !b.classList.contains("on")
+      );
       choices[Math.floor(Math.random() * choices.length)].click();
     }
   };
@@ -170,20 +194,20 @@ async function start() {
     const dt = Math.min(0.5, (now - last) / 1000);
     last = now;
     if (document.hidden) return;
-    t += dt;
+    t += dt * mixer.timeScale;
     mixer.update(dt);
     // Procedural offsets must not accumulate on unkeyed bones or morphs.
     bones.forEach((b, i) => saved[i].copy(b.quaternion));
     weights.forEach((w, i) => (base[i] = w));
     if (!$("#look").checked) pointer.set(0, 0);
-    gaze.lerp(pointer, 1 - Math.exp(-6 * dt));
+    gaze.lerp(pointer, 1 - Math.exp(-6 * dt * mixer.timeScale));
     bones.slice(0, 3).forEach((b, i) => {
       b.rotateY(gaze.x * (i ? 0.12 : 0.26));
       b.rotateX(-gaze.y * (i ? 0.08 : 0.14));
     });
     bones[3].rotateX(0.013 * Math.sin(t * 2));
     sliders.forEach(([i, s]) => (weights[i] = Math.max(weights[i], s.value / 100)));
-    if ($("#blink").checked && current === rest) {
+    if ($("#blink").checked && (current === rest || full.includes(current.getClip()))) {
       const i = model.morphTargetDictionary["まばたき"];
       weights[i] = Math.max(weights[i], 1 - Math.abs((t % 3.7) - 3.4) * 8);
     }

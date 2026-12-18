@@ -5,7 +5,7 @@ process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 createServer(async (req, res) => {
   const path = req.url.split("?")[0].slice(1) || "index.html";
   if (
-    !/^(index\.html|studio\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(path) ||
+    !/^(index\.html|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(path) ||
     path.includes("..")
   )
     return res.writeHead(404).end();

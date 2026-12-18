@@ -120,10 +120,30 @@
       font-size: 15px;
       margin: 26px 0 13px;
     }
-    #actions {
+    #actions,
+    #poses {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
       gap: 8px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      margin: 20px 0 12px;
+    }
+    .tabs button {
+      flex: 1;
+      padding: 8px 4px;
+    }
+    #pause {
+      flex: 0 0 54px;
+    }
+    #poses button:nth-child(n + 7)::before {
+      content: "▶ ";
+      font-size: 10px;
     }
     button {
       background: #f4f3fa;
@@ -199,7 +219,7 @@
       }
     }
   </style>
-  <header><b>✦　小圣杯　/　角色实验室</b><small>MMD　・　PREVIEW 01</small></header>
+  <header><b>✦　小圣杯　/　角色实验室</b><small>MMD　・　PREVIEW 02</small></header>
   <main>
     <section>
       <canvas></canvas>
@@ -211,8 +231,12 @@
       <small>CG-CA　 /　 01</small>
       <h1>Gene <span>ジーン</span></h1>
       <p>拖动旋转 · 滚轮缩放 · 点击人物随机互动</p>
-      <h2>动作与表情</h2>
-      <div id="actions"></div>
+      <div class="tabs">
+        <button id="bodyTab" class="on">全身造型</button><button id="faceTab">动作与表情</button
+        ><button id="pause">暂停</button>
+      </div>
+      <div id="poses"></div>
+      <div id="actions" hidden></div>
       <h2>面部微调 <button id="reset">重置</button></h2>
       <div id="sliders"></div>
       <footer>
