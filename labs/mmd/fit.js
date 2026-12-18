@@ -2,6 +2,8 @@ import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
+import { eyeEditor, paintedSkin, compare } from "./eyes.js";
+const editor = eyeEditor(update);
 const $ = (id) => document.getElementById(id);
 const { abs, hypot, sign, max, min, exp } = Math,
   { clamp, smoothstep } = T.MathUtils;
@@ -17,11 +19,17 @@ scene.add(new T.HemisphereLight(0xffffff, 0xfff4ff, 2.8));
 const image = new Image();
 let irisTex;
 function palette() {
-  const on = $("palette").checked;
-  for (const { mesh, original, blue } of state.parts) {
+  const on = $("palette").checked,
+    layered = !held && $("layered").checked;
+  for (const { mesh, original, blue, paint } of state.parts) {
     const name = original.name;
     mesh.material = on && blue ? blue : original;
+    if (paint) {
+      mesh.geometry = layered ? paint.surface : paint.original;
+      if (layered) mesh.material = paint.mat;
+    }
     mesh.visible =
+      !(layered && /_Eye|FaceEye|FaceBrow/.test(name)) &&
       !(pose === 1 && /EyeIris|EyeHighlight/.test(name)) &&
       !($("nohair").checked && name.includes("_HAIR")) &&
       !(on && irisTex && name.includes("EyeHighlight"));
@@ -282,6 +290,7 @@ function getModel(data, male) {
     root.add(renderMesh);
     parts.push({
       mesh: renderMesh,
+      paint: g.index.array === contour ? paintedSkin(renderMesh, neutral) : null,
       base,
       isFace,
       original: mat,
@@ -420,12 +429,15 @@ function update() {
     const xyz = pose ? v.map((n, k) => n + state.expressions[pose - 1][i][k]) : v;
     return point(...xyz, state.kinds[i], p);
   });
-  for (const { mesh, base, isFace, ids } of state.parts) {
+  for (const { mesh, base, isFace, ids, original } of state.parts) {
     const g = mesh.geometry,
       a = g.attributes.position;
     for (const i of ids) {
       let [x, y, z] = isFace ? facePoints[i] : base[i];
       if (!isFace) {
+        if (!held && $("layered").checked && original.name.includes("_HAIR")) {
+          x += sign(x) * 7 * bell(abs(x) - 49, 19) * bell(y - 52, 40) * smoothstep(z, 14, 39);
+        }
         const body = 1 - smoothstep(y, -110, -6);
         x *= 1 + body * p.frame * 0.01;
         z *= 1 + body * p.frame * 0.005;
@@ -436,6 +448,7 @@ function update() {
     a.needsUpdate = true;
     if (!mesh.material.isMeshBasicMaterial) g.computeVertexNormals();
   }
+  if (!held && $("layered").checked) editor.draw(measured(p), p.iris, pose === 1);
   const e = errors(p);
   $("outline").textContent =
     "轮廓检查 · 下颌 6 点水平偏差 " + mean(jawErrors(p).map((m) => m.error)).toFixed(2) + " px";
@@ -457,6 +470,7 @@ function render() {
   ctx.clearRect(0, 0, w, h);
   const front = view === 0 && pose === 0,
     profile = view === 1 && pose === 0;
+  compare($("gl"), image, (h * camera.zoom) / (camera.top - camera.bottom), front && !!state);
   $("legend").hidden = !front || !show;
   if (!(front || profile) || !state) return;
   ratio = (h * camera.zoom) / (camera.top - camera.bottom);
@@ -563,6 +577,7 @@ $("marks").onclick = () => {
   render();
 };
 $("reset").onclick = () => {
+  editor.reset();
   params = { ...zero };
   goals = structuredClone(reference);
   sync();
@@ -674,6 +689,9 @@ async function load(id, restore) {
     scene.add(state.root);
     $("info").textContent = state.neutral.length + " 个脸部顶点 · " + state.targets + " 个变形目标";
     params = { ...zero, ...(restore?.params || presets[1]) };
+    editor.reset(restore?.paint);
+    if (restore?.version === 1) $("layered").checked = false;
+    $("layers").hidden = !$("layered").checked;
     if (restore) $("palette").checked = !!restore.palette;
     goals = structuredClone(restore?.goals || reference);
     sync();
@@ -692,7 +710,8 @@ $("base").onchange = () => load($("base").value);
 $("save").onclick = () => {
   if (!state) return;
   const data = {
-    version: 1,
+    version: 2,
+    paint: editor.save(),
     base: $("base").value,
     params,
     goals,
@@ -717,7 +736,7 @@ $("file").onchange = async (e) => {
   try {
     const d = JSON.parse(await e.target.files[0].text());
     if (
-      d.version !== 1 ||
+      !(d.version === 1 || (d.version === 2 && editor.valid(d.paint))) ||
       ![...$("base").options].some((o) => o.value === d.base) ||
       !fields.every(
         ([k, , l, h]) => Number.isFinite(d.params[k]) && d.params[k] >= l && d.params[k] <= h

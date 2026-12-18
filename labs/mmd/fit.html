@@ -224,6 +224,18 @@
         display: none;
       }
     }
+    #compare {
+      position: static;
+      height: auto;
+      border-radius: 8px;
+      margin: 6px 0;
+    }
+    #layers summary {
+      font-size: 13px;
+    }
+    #layers select {
+      width: 42%;
+    }
   </style>
   <main>
     <section>
@@ -258,20 +270,37 @@
         ></label
       >
       <nav>
-        <button id="fit" class="primary">自动对齐五官</button><button id="reset">复原</button
+        <button id="fit" class="primary">拟合网格</button><button id="reset">复原</button
         ><button id="marks">关键点</button>
       </nav>
-      <div id="metrics">
-        正面 15 点平均距离 · 原稿像素
-        <div id="metric"></div>
-        <div id="chart"></div>
-        <p id="outline"></p>
-        <p>按中性表情测量，青点取自网格。橙色目标为人工标注，可在正脸视图拖动。</p>
+      <div id="inspection">
+        <h2>眼部等比例对照 · 上为原稿，下为实渲</h2>
+        <canvas width="672" height="792" id="compare"></canvas>
       </div>
       <nav>
-        <label><input type="checkbox" id="palette" checked />鲸蓝虹膜与发色</label
-        ><label><input type="checkbox" id="nohair" />隐藏头发</label>
+        <label><input type="checkbox" id="layered" checked />分层眼绘</label
+        ><label><input type="checkbox" id="nohair" />隐藏头发</label
+        ><label><input type="checkbox" id="palette" checked />鲸蓝配色</label>
       </nav>
+      <div id="layers">
+        <nav>
+          <select id="which" aria-label="编辑眼睛">
+            <option>双眼联动</option>
+            <option>画面左眼</option>
+            <option>画面右眼</option></select
+          ><button id="clearEye">重置所选眼睛</button>
+        </nav>
+      </div>
+      <details>
+        <summary>网格诊断 · 不计眼绘和遮挡</summary>
+        <div id="metrics">
+          中性网格 15 点平均距离 · 原稿像素
+          <div id="metric"></div>
+          <div id="chart"></div>
+          <p id="outline"></p>
+          <p>按中性表情测量，青点取自网格。橙色目标为人工标注，可在正脸视图拖动。</p>
+        </div>
+      </details>
       <h2>脸型预设 · 选好后重新对齐</h2>
       <nav id="preset">
         <button>原生</button><button>圆脸</button><button>椭圆</button><button>窄颌</button>
