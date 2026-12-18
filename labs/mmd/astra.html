@@ -193,6 +193,35 @@
     #note {
       margin: 6px 0;
     }
+    #atlas {
+      width: min(760px, 95vw);
+      background: #182642;
+      color: #edf3ff;
+      border: 1px solid #6380a0;
+      border-radius: 12px;
+    }
+    #atlas::backdrop {
+      background: #08142799;
+    }
+    #swatches {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 14px;
+    }
+    #swatches canvas {
+      width: 100%;
+      height: 155px;
+      object-fit: contain;
+      background: #101a31;
+    }
+    #atlas button {
+      padding: 5px 14px;
+      float: right;
+    }
+    #inspect {
+      width: 100%;
+      margin-top: 7px;
+    }
   </style>
   <main>
     <section>
@@ -202,15 +231,24 @@
       <div id="status">正在载入模型…</div>
     </section>
     <aside>
-      <small>ASTRA　/　STUDY 02</small>
+      <small>ASTRA　/　STUDY 03</small>
       <h1>鲸蓝　<span style="font-size: 15px; color: #b8caea">三视图建模</span></h1>
-      <nav id="variants"><button disabled>Gene 试衣</button><button>初版对照</button></nav>
+      <nav id="variants">
+        <button disabled>Gene 试衣</button><button>初版对照</button
+        ><button disabled>原稿 UV</button>
+      </nav>
       <div id="tune" hidden>
         <h2>面部微调</h2>
         <label>眼型 <input type="range" id="size" min="-35" max="65" value="26" /></label>
         <label>微笑 <input type="range" id="smile" min="0" max="100" value="18" /></label>
-        <label><input type="checkbox" checked id="iris" /> 鲸蓝虹膜贴图</label>
+        <label><input type="checkbox" checked id="iris" /> 定制虹膜贴图</label>
       </div>
+      <button id="inspect" hidden>查看 UV 贴图</button>
+      <dialog id="atlas">
+        <form method="dialog"><button>关闭</button></form>
+        <h2>当前材质的 UV 贴图</h2>
+        <div id="swatches"></div>
+      </dialog>
       <p id="note"></p>
       <a id="sheet" href="sheet.jpg" target="_blank" title="点击查看原始三视图"
         ><img src="sheet.jpg" alt="原始三视图"

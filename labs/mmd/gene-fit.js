@@ -1,3 +1,4 @@
+import { applySheet, facePatch, keepTriangles } from "./sheet-uv.js";
 import * as T from "three";
 import { MMDLoader } from "three/addons/loaders/MMDLoader.js";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
@@ -93,7 +94,7 @@ function extract(g, id, keep = () => true) {
   }
   return { geo, fit };
 }
-export async function fitGene(outfit) {
+async function loadGene() {
   const manager = new T.LoadingManager();
   const loaded = new Promise((ok, fail) => {
     manager.onLoad = ok;
@@ -103,11 +104,16 @@ export async function fitGene(outfit) {
     new MMDLoader(manager).loadAsync("gene/Gene_light.pmx"),
     loaded,
   ]);
+  return gene;
+}
+let cachedGene;
+export async function fitGene(outfit, sheet) {
+  const gene = await (cachedGene ??= loadGene());
   const g = gene.geometry,
     root = new T.Group();
   const map = (i) => gene.material[i].map;
   const native = map(4),
-    blue = irisMap(native);
+    blue = sheet ? native : irisMap(native);
   function add(name, geo, texture, tint = 0xffffff) {
     const m = new T.Mesh(
       geo,
@@ -180,6 +186,14 @@ export async function fitGene(outfit) {
   add("GeneLegs", legs.geo, null, 0xffe2d1);
   const mouth = g.morphAttributes.position[gene.morphTargetDictionary.mouthSmile];
   const bell = (x, w) => Math.exp(-((x / w) ** 2));
+  function smoothShade(y, z, n) {
+    return (
+      T.MathUtils.smoothstep(y, 237, 252) *
+      T.MathUtils.smoothstep(z, 18, 32) *
+      Math.max(0, 0.8 - n) *
+      0.32
+    );
+  }
   function adjust(size, smile, custom) {
     function head(x, y, z, i) {
       const delta = (k) =>
@@ -194,9 +208,21 @@ export async function fitGene(outfit) {
       x += w * (x - Math.sign(x) * 0.48) * size * 0.004;
       y += w * (y - 17.94) * size * 0.0048;
       const lips = bell(y - 17.15, 0.23) * bell(x, 0.53) * T.MathUtils.smoothstep(z, 0.65, 1);
-      x *= 1 - 0.46 * lips;
+      x *= 1 - (sheet ? 0.83 : 0.46) * lips;
+      if (sheet) {
+        x += Math.sign(x) * w * 0.085;
+        y += (y - 17.94) * 0.085 * w;
+        if (g.attributes.uv.getY(i) > 0.11 && g.attributes.uv.getY(i) < 0.165 && y > 18.19)
+          y += 0.135;
+        y += lips * 0.036;
+        y -= w * 0.02;
+      }
       z -= 0.129 * bell(y - 17.5, 0.22) * bell(x, 0.22) * T.MathUtils.smoothstep(z, 1, 1.4);
-      return [x * 55 * (1 + 0.096 * bell(y - 17, 0.45)), 208 + (17.94 - y) * 41, z * 53 + 6];
+      return [
+        x * (sheet ? 58 : 55) * (1 + (sheet ? 0.025 : 0.096) * bell(y - 17, 0.45)),
+        208 + (17.94 - y) * 41,
+        z * 53 + 6,
+      ];
     }
     face.fit(head);
     const p = face.geo.attributes.position,
@@ -206,15 +232,17 @@ export async function fitGene(outfit) {
         y = 1094 - p.getY(j) / 0.002,
         z = p.getZ(j) / 0.002;
       const blush = bell(x - 36, 16) * bell(y - 224, 8) * T.MathUtils.smoothstep(z, 28, 50);
+      const jaw = sheet ? smoothShade(y, z, face.geo.attributes.normal.getZ(j)) : 0;
       const shade =
+        jaw +
         0.08 * bell(y - 187, 14) +
         0.07 * T.MathUtils.smoothstep(x, 38, 66) +
-        0.05 * bell(y - 256, 7);
+        (sheet ? 0.15 : 0.05) * bell(y - 256, 7);
       col.setXYZ(
         j,
         tints[3 * j] * (1 - shade * 0.55),
-        tints[3 * j + 1] * (1 - shade - 0.32 * blush),
-        tints[3 * j + 2] * (1 - shade * 0.65 - 0.22 * blush)
+        tints[3 * j + 1] * (1 - shade - (sheet ? 0.042 : 0.32) * blush),
+        tints[3 * j + 2] * (1 - shade * 0.65 - (sheet ? 0.032 : 0.22) * blush)
       );
     }
     col.needsUpdate = true;
@@ -228,9 +256,9 @@ export async function fitGene(outfit) {
       }
       return head(x, y, z, i);
     });
-    eyes.material.map = custom ? blue : native;
+    eyes.material.map = custom ? iris : native;
   }
-  adjust(26, 18, true);
+
   // Remap the garment in sheet space to the new neck, hairline and sock seam.
   for (const src of outfit) {
     if (["Face", "Eyes", "Hands"].includes(src.name)) continue;
@@ -242,22 +270,7 @@ export async function fitGene(outfit) {
       for (let i = 0; i < indices.length; i += 3)
         if (p.getY(indices[i]) < 0.313) kept.push(...indices.subarray(i, i + 3));
       // Drop unreferenced leg vertices as well as their faces from the outfit.
-      const ids = [...new Set(kept)];
-      const remap = new Map(ids.map((id, i) => [id, i]));
-      for (const [name, attribute] of Object.entries(geo.attributes)) {
-        const compact = new attribute.array.constructor(ids.length * attribute.itemSize);
-        ids.forEach((id, i) => {
-          const j = id * attribute.itemSize;
-          compact.set(attribute.array.subarray(j, j + attribute.itemSize), i * attribute.itemSize);
-        });
-        geo.setAttribute(
-          name,
-          new T.BufferAttribute(compact, attribute.itemSize, attribute.normalized)
-        );
-      }
-      geo.setIndex(kept.map((id) => remap.get(id)));
-      geo.computeBoundingBox();
-      geo.computeBoundingSphere();
+      keepTriangles(geo, kept);
     }
     if (src.name === "Hair" || src.name === "Bodice")
       for (let i = 0; i < p.count; i++) {
@@ -278,10 +291,13 @@ export async function fitGene(outfit) {
     m.name = src.name;
     root.add(m);
   }
+  const iris = sheet ? applySheet(sheet, root, native) : blue;
+  adjust(26, 18, true);
+  if (sheet) facePatch(sheet, skin);
   return { root, adjust };
 }
 
-export async function saveGene(meshes, clothingOnly = false) {
+export async function saveGene(meshes, clothingOnly = false, uv = false) {
   const scene = new T.Scene();
   if (!clothingOnly)
     scene.userData.credit =
@@ -289,7 +305,17 @@ export async function saveGene(meshes, clothingOnly = false) {
   for (const m of meshes) {
     if (
       clothingOnly &&
-      !["Bodice", "Sleeves", "Skirt", "Apron", "Embroidery", "Legs", "Headpiece"].includes(m.name)
+      ![
+        "Bodice",
+        "Sleeves",
+        "Skirt",
+        "Apron",
+        "Embroidery",
+        "Lining",
+        "Sash",
+        "Legs",
+        "Headpiece",
+      ].includes(m.name)
     )
       continue;
     const mat = m.userData.paint;
@@ -312,7 +338,13 @@ export async function saveGene(meshes, clothingOnly = false) {
   const url = URL.createObjectURL(new Blob([data], { type: "model/gltf-binary" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = clothingOnly ? "Astra-Outfit.glb" : "Astra-Gene.glb";
+  a.download = uv
+    ? clothingOnly
+      ? "Astra-UV-Outfit.glb"
+      : "Astra-UV.glb"
+    : clothingOnly
+      ? "Astra-Outfit.glb"
+      : "Astra-Gene.glb";
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }

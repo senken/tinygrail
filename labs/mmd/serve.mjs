@@ -14,7 +14,7 @@ createServer(async (req, res) => {
   const asset = path === "astra.glb" || path === "sheet.jpg";
   if (
     (!asset &&
-      !/^(index\.html|(?:mesh|astra)\.(?:html|js)|gene-fit\.js|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
+      !/^(index\.html|(?:mesh|astra)\.(?:html|js)|(?:gene-fit|sheet-uv)\.js|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
         path
       )) ||
     path.includes("..")

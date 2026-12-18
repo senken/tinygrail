@@ -101,10 +101,10 @@ new ResizeObserver(() => {
 view(3);
 document.querySelectorAll("#views button").forEach((b, i) => (b.onclick = () => view(i)));
 const groups = {
-  长发: ["Waves"],
+  长发: ["Waves", "Scalp"],
   刘海: ["Hair"],
   头饰: ["Headpiece"],
-  围裙: ["Apron"],
+  围裙: ["Apron", "Sash"],
   刺绣: ["Embroidery"],
   鲸尾: ["Tail"],
 };
@@ -117,7 +117,7 @@ const models = [],
   buttons = document.querySelectorAll("#variants button");
 let active = 0,
   mode = 0,
-  fitted;
+  fitted = [];
 function display() {
   for (const [i, model] of models.entries()) {
     model.root.visible = i === active;
@@ -141,7 +141,10 @@ function register(root) {
     if (m.isMesh) meshes.push(m);
   });
   for (const m of meshes) {
-    m.userData.paint = m.name.startsWith("Gene") ? m.material : color;
+    m.userData.paint =
+      m.name.startsWith("Gene") || m.material.map || ["Lining", "Sash"].includes(m.name)
+        ? m.material
+        : color;
     if (!["Eyes", "GeneEyes", "GeneFace", "Embroidery"].includes(m.name))
       m.add(new T.Mesh(m.geometry, ink));
   }
@@ -150,21 +153,54 @@ function register(root) {
 }
 function use(index) {
   active = index;
-  select("#variants", 1 - index);
+  select("#variants", [1, 0, 2][index]);
+  if (index) adjustFace();
+  const stitch = document.querySelector("#parts input[value=刺绣]");
+  stitch.parentElement.hidden = index === 2;
+  $("#inspect").hidden = index !== 2;
   $("#tune").hidden = !index;
   $("#outfit").hidden = !index;
-  save.textContent = index ? "↓　下载 Gene 试衣 GLB" : "↓　下载初版 GLB";
+  save.textContent =
+    index === 2 ? "↓　下载原稿 UV 模型" : index ? "↓　下载 Gene 试衣 GLB" : "↓　下载初版 GLB";
   save.onclick = index
     ? async (e) => {
         e.preventDefault();
         try {
-          await saveGene(models[1].meshes);
+          await saveGene(models[active].meshes, false, active === 2);
         } catch (error) {
           $("#note").textContent = "导出失败 " + error.message;
         }
       }
     : null;
   display();
+}
+$("#inspect").onclick = () => {
+  const panel = $("#swatches");
+  panel.replaceChildren();
+  const labels = {
+    Hair: "刘海",
+    Waves: "后发",
+    GeneEyes: "眼睛",
+    GeneFace: "脸部",
+    Bodice: "衣身",
+    Sleeves: "袖子",
+    Apron: "围裙",
+    Skirt: "裙摆",
+  };
+  for (const [name, label] of Object.entries(labels)) {
+    const tex = fitted[2].root.getObjectByName(name).userData.paint.map.image;
+    const card = document.createElement("div"),
+      preview = document.createElement("canvas");
+    preview.width = tex.width;
+    preview.height = tex.height;
+    preview.getContext("2d").drawImage(tex, 0, 0);
+    card.append(preview, label + " · " + tex.width + " × " + tex.height);
+    panel.append(card);
+  }
+  $("#atlas").showModal();
+};
+function adjustFace() {
+  fitted[active].adjust(+$("#size").value, +$("#smile").value, $("#iris").checked);
 }
 async function start() {
   const { scene: original } = await new GLTFLoader().loadAsync("astra.glb");
@@ -189,23 +225,38 @@ async function start() {
   );
   use(0);
   $("#status").textContent = "正在适配 Gene 素体…";
-  let preferred = 1;
+  let preferred = 2;
   buttons[1].onclick = () => {
     preferred = 0;
     use(0);
   };
   try {
-    fitted = await fitGene(models[0].meshes);
-    register(fitted.root);
+    fitted[1] = await fitGene(models[0].meshes);
+    register(fitted[1].root);
     buttons[0].disabled = false;
     $("#outfit").onclick = () =>
-      saveGene(models[1].meshes, true).catch((e) => ($("#note").textContent = e.message));
-    buttons[0].onclick = () => use(1);
+      saveGene(models[active].meshes, true, active === 2).catch(
+        (e) => ($("#note").textContent = e.message)
+      );
+    buttons[0].onclick = () => {
+      preferred = 1;
+      use(1);
+    };
     $("#tune").oninput = () => {
-      fitted.adjust(+$("#size").value, +$("#smile").value, $("#iris").checked);
+      adjustFace();
       render();
     };
-    use(preferred);
+    try {
+      await sheet.decode();
+      fitted[2] = await fitGene(models[0].meshes, sheet);
+      register(fitted[2].root);
+      buttons[2].disabled = false;
+      buttons[2].onclick = () => use(2);
+    } catch (e) {
+      console.error(e);
+      $("#note").textContent = "原稿 UV 不可用，需匹配的 sheet.jpg。";
+    }
+    use(Math.min(preferred, models.length - 1));
   } catch (e) {
     console.error(e);
     $("#note").textContent = "Gene 加载失败，请检查本地模型和贴图。";
