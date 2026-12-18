@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>鲸蓝 · 三视图建模 | 小圣杯角色实验室</title
+  ><link rel="icon" href="data:," />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.min.js",
+        "three/addons/": "./node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #121c32;
+      color: #ecf2ff;
+      font:
+        14px/1.55 system-ui,
+        sans-serif;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 332px;
+      min-height: 100dvh;
+    }
+    section {
+      position: sticky;
+      top: 0;
+      height: 100dvh;
+      overflow: hidden;
+      background: radial-gradient(ellipse at center, #fff 12%, #e1ebff 100%);
+      color: #243963;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    header,
+    footer {
+      position: absolute;
+      left: 24px;
+      right: 24px;
+      display: flex;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+    header {
+      top: 20px;
+      font-weight: 650;
+    }
+    footer {
+      bottom: 18px;
+      color: #607398;
+      font-size: 12px;
+    }
+    aside {
+      padding: 28px 24px;
+      align-self: center;
+    }
+    a {
+      color: inherit;
+      text-decoration: none;
+      pointer-events: auto;
+    }
+    small {
+      font: 600 11px monospace;
+      letter-spacing: 2px;
+      color: #8cbbff;
+    }
+    h1 {
+      font-size: 26px;
+      margin: 4px 0;
+    }
+    p {
+      color: #a8bbd7;
+      font-size: 13px;
+      margin: 5px 0 16px;
+    }
+    h2 {
+      font-size: 13px;
+      margin: 18px 0 8px;
+      color: #bdccea;
+      font-weight: 500;
+    }
+    nav {
+      display: flex;
+      gap: 5px;
+    }
+    button,
+    .save {
+      cursor: pointer;
+      flex: 1;
+      font: inherit;
+      font-size: 13px;
+      padding: 8px 0;
+      background: #202e4a;
+      border: 1px solid #344665;
+      color: inherit;
+      border-radius: 7px;
+      text-align: center;
+    }
+    button:hover,
+    .save:hover {
+      border-color: #8dbafa;
+    }
+    .on,
+    .save {
+      background: #a8cbff;
+      color: #112341;
+      font-weight: 600;
+    }
+    .save {
+      display: block;
+      margin-top: 20px;
+      padding: 11px;
+    }
+    #parts {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px 0;
+      font-size: 13px;
+    }
+    input {
+      accent-color: #90bbff;
+      vertical-align: middle;
+    }
+    img {
+      display: block;
+      width: 100%;
+      border-radius: 9px;
+    }
+    #sheet {
+      display: block;
+      cursor: zoom-in;
+    }
+    #status {
+      position: absolute;
+      top: 45%;
+      left: 0;
+      right: 0;
+      text-align: center;
+      background: #fff;
+    }
+    @media (max-width: 740px) {
+      main {
+        display: block;
+      }
+      section {
+        height: 72dvh;
+        position: relative;
+      }
+      header,
+      footer {
+        font-size: 11px;
+        left: 10px;
+        right: 10px;
+      }
+      aside {
+        padding: 18px;
+      }
+      #sheet {
+        max-width: 320px;
+      }
+    }
+  </style>
+  <main>
+    <section>
+      <canvas></canvas>
+      <header><a href="./">‹　小圣杯角色实验室</a><a href="mesh.html">单图建模 ↗</a></header>
+      <footer><span id="hint">拖动旋转 · 滚轮缩放 · 右键平移</span><span id="stats"></span></footer>
+      <div id="status">正在载入模型…</div>
+    </section>
+    <aside>
+      <small>ASTRA　/　STUDY 01</small>
+      <h1>鲸蓝　<span style="font-size: 15px; color: #b8caea">三视图建模</span></h1>
+      <p>静态网格 · 顶点着色 · 正交相机</p>
+      <a id="sheet" href="sheet.jpg" target="_blank" title="点击查看原始三视图"
+        ><img src="sheet.jpg" alt="原始三视图"
+      /></a>
+      <h2>观察角度</h2>
+      <nav id="views">
+        <button>正面</button><button>侧面</button><button>背面</button><button>斜视</button
+        ><button>特写</button><button style="flex: 1.45">三视图</button>
+      </nav>
+      <h2>渲染方式</h2>
+      <nav id="modes">
+        <button class="on">彩色</button><button>白模</button><button>线框</button>
+      </nav>
+      <h2>部件显示</h2>
+      <div id="parts"></div>
+      <a class="save" download="Astra-Tide.glb" href="astra.glb">↓　下载完整 GLB</a>
+    </aside>
+  </main>
+  <script type="module" src="astra.js"></script>
+</html>

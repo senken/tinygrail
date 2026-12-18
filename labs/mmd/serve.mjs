@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { api } from "./jobs.mjs";
 import { reference } from "./reference.mjs";
 import { createServer } from "node:http";
@@ -10,15 +11,19 @@ createServer(async (req, res) => {
   const path = req.url.split("?")[0].slice(1) || "index.html";
   if (path.startsWith("jobs/")) return api(path, req, res);
   if (path.startsWith("ref/")) return reference(path, req, res);
+  const asset = path === "astra.glb" || path === "sheet.jpg";
   if (
-    !/^(index\.html|mesh\.(?:html|js)|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
-      path
-    ) ||
+    (!asset &&
+      !/^(index\.html|(?:mesh|astra)\.(?:html|js)|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
+        path
+      )) ||
     path.includes("..")
   )
     return res.writeHead(404).end();
   try {
-    const data = await readFile(path);
+    const data = await readFile(
+      asset ? join(process.env.TG3D_ROOT || "G:/models/tg3d", "astra", path) : path
+    );
     res.setHeader(
       "Content-Type",
       {
@@ -27,6 +32,8 @@ createServer(async (req, res) => {
         css: "text/css",
         mjs: "text/javascript",
         wasm: "application/wasm",
+        glb: "model/gltf-binary",
+        jpg: "image/jpeg",
         png: "image/png",
       }[path.split(".").pop()] || "application/octet-stream"
     );
