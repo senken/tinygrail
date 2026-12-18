@@ -11,10 +11,13 @@ createServer(async (req, res) => {
   const path = req.url.split("?")[0].slice(1) || "index.html";
   if (path.startsWith("jobs/")) return api(path, req, res);
   if (path.startsWith("ref/")) return reference(path, req, res);
-  const asset = path === "astra.glb" || path === "sheet.jpg";
+  const asset =
+    path === "astra.glb" ||
+    path === "sheet.jpg" ||
+    /^bases\/(base-female|hair-sample-female|base-male)\.vrm$/.test(path);
   if (
     (!asset &&
-      !/^(index\.html|(?:mesh|astra)\.(?:html|js)|(?:gene-fit|sheet-uv)\.js|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
+      !/^(index\.html|(?:mesh|astra|fit)\.(?:html|js)|(?:gene-fit|sheet-uv)\.js|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
         path
       )) ||
     path.includes("..")

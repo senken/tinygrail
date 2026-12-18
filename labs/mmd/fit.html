@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>脸型对齐 · 小圣杯</title
+  ><link rel="icon" href="data:," />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.min.js",
+        "three/addons/": "./node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #121c32;
+      color: #e3ebfc;
+      font:
+        14px/1.55 system-ui,
+        sans-serif;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 356px;
+    }
+    section {
+      background: radial-gradient(#fff, #dde9ff);
+      color: #213960;
+      height: 100dvh;
+      position: sticky;
+      top: 0;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    header,
+    footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 22px;
+      font-weight: 600;
+    }
+    footer {
+      font-size: 12px;
+      font-weight: 400;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+    #stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+    }
+    canvas {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #guide {
+      pointer-events: none;
+    }
+    #status {
+      position: absolute;
+      inset: 45% 0 auto;
+      text-align: center;
+      background: white;
+    }
+    aside {
+      padding: 22px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 23px;
+    }
+    small {
+      color: #82baff;
+      letter-spacing: 2px;
+      font-weight: 650;
+    }
+    h2 {
+      font-size: 13px;
+      margin: 16px 0 7px;
+      color: #bdd1f1;
+    }
+    nav {
+      display: flex;
+      gap: 5px;
+    }
+    button,
+    select {
+      background: #263655;
+      border: 1px solid #405577;
+      border-radius: 7px;
+      color: inherit;
+      font: inherit;
+      font-size: 13px;
+      padding: 8px 4px;
+      cursor: pointer;
+      flex: 1;
+    }
+    select {
+      width: 100%;
+      margin: 8px 0;
+    }
+    .on,
+    .primary {
+      background: #a6ccff;
+      color: #102346;
+      font-weight: 600;
+    }
+    button:hover {
+      border-color: #91cdff;
+    }
+    label {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      margin: 6px 0;
+    }
+    input {
+      accent-color: #89bfff;
+      min-width: 0;
+    }
+    input[type="range"] {
+      flex: 1;
+    }
+    output {
+      width: 36px;
+      text-align: right;
+      color: #a7c9ff;
+      font-variant-numeric: tabular-nums;
+    }
+    #metrics {
+      background: #1e3050;
+      border-radius: 10px;
+      padding: 11px 14px;
+      margin: 12px 0;
+    }
+    #metric {
+      font-size: 21px;
+      color: #b7daff;
+      font-variant-numeric: tabular-nums;
+    }
+    #chart {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 3px;
+      color: #c3d6f2;
+      font-size: 12px;
+    }
+    p {
+      font-size: 12px;
+      color: #abc0dc;
+      margin: 6px 0;
+    }
+    #ref {
+      width: 92px;
+      height: 92px;
+      position: absolute;
+      top: 5px;
+      left: 15px;
+      object-fit: contain;
+      border-radius: 10px;
+    }
+    #ref[hidden] {
+      display: none;
+    }
+    section button {
+      color: #18315a;
+      background: #f9fbff;
+      border-color: #bfcee8;
+      padding-inline: 14px;
+      flex: none;
+    }
+    #fit {
+      flex: 1.7;
+    }
+    summary {
+      cursor: pointer;
+      margin: 10px 0;
+    }
+    #clip {
+      background: #82baff;
+      padding: 4px;
+      border-radius: 50%;
+      width: 10px;
+      height: 10px;
+    }
+    @media (max-width: 800px) {
+      main {
+        display: block;
+      }
+      section {
+        height: 58dvh;
+        z-index: 1;
+      }
+      header,
+      footer {
+        padding: 8px;
+        font-size: 11px;
+      }
+      aside {
+        padding: 14px;
+      }
+      #ref {
+        width: 62px;
+        height: 62px;
+      }
+      section button {
+        padding: 4px;
+      }
+      #help {
+        display: none;
+      }
+    }
+  </style>
+  <main>
+    <section>
+      <header><a href="./">‹　小圣杯角色实验室</a><a href="astra.html">鲸蓝 · 原稿 UV ↗</a></header>
+      <div id="stage">
+        <canvas id="gl"></canvas><canvas id="guide"></canvas><canvas id="ref"></canvas>
+        <div id="status">正在读取 VRM…</div>
+      </div>
+      <footer>
+        <span id="help">拖动旋转 · 滚轮缩放 · 双击回正</span
+        ><span id="legend">● 青色为模型　＋ 橙色为原稿</span><button id="before">按住看原脸</button>
+      </footer>
+    </section>
+    <aside>
+      <small>ASTRA　/　STUDY 04</small>
+      <h1>素体与脸型对齐</h1>
+      <select id="base" aria-label="素体">
+        <option value="base-female">VRoid · 女性基础</option>
+        <option value="hair-sample-female" selected>VRoid · 女性发型样例</option>
+        <option value="base-male">VRoid · 男性基础</option>
+      </select>
+      <nav id="views">
+        <button>正脸</button><button>侧脸</button><button>斜视</button><button>全身</button>
+      </nav>
+      <nav id="pose" style="margin-top: 6px">
+        <button>中性</button><button>闭眼</button><button>微笑</button><button>口型 A</button>
+      </nav>
+      <h2>鲸蓝 · 原稿对照</h2>
+      <label
+        >叠图<input type="range" id="opacity" min="0" max="100" value="0" /><output
+          >0%</output
+        ></label
+      >
+      <nav>
+        <button id="fit" class="primary">自动对齐五官</button><button id="reset">复原</button
+        ><button id="marks">关键点</button>
+      </nav>
+      <div id="metrics">
+        正面 15 点平均距离 · 原稿像素
+        <div id="metric"></div>
+        <div id="chart"></div>
+        <p id="outline"></p>
+        <p>按中性表情测量，青点取自网格。橙色目标为人工标注，可在正脸视图拖动。</p>
+      </div>
+      <nav>
+        <label><input type="checkbox" id="palette" checked />鲸蓝虹膜与发色</label
+        ><label><input type="checkbox" id="nohair" />隐藏头发</label>
+      </nav>
+      <h2>脸型预设 · 选好后重新对齐</h2>
+      <nav id="preset">
+        <button>原生</button><button>圆脸</button><button>椭圆</button><button>窄颌</button>
+      </nav>
+      <details open>
+        <summary>五官参数</summary>
+        <div id="sliders"></div>
+        <p>鼻深、颏深仅在侧面或斜视下观察。叠图支持正脸和侧脸。</p>
+      </details>
+      <details>
+        <summary>身材与比例</summary>
+        <div id="body"></div>
+      </details>
+
+      <p id="info"></p>
+      <nav><button id="save">保存参数与测量数据</button><button id="restore">导入参数</button></nav>
+      <input type="file" hidden id="file" accept=".json" />
+      <p>VRoid Project · CC0 样例 · 静态试验。复原会重置标注和滑块。脸型预设为本地变形。</p>
+    </aside>
+  </main>
+  <script type="module" src="fit.js"></script>
+</html>
