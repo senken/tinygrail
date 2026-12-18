@@ -78,10 +78,10 @@ function view(i) {
     render();
     return;
   }
-  const a = ([0, 90, 180, 33, 0][i] * Math.PI) / 180;
-  camera.zoom = i === 4 ? 2.95 : 1;
-  orbit.target.set(0, i === 4 ? 1.802 : 1.058, 0);
-  camera.position.set(5 * Math.sin(a), orbit.target.y, 5 * Math.cos(a));
+  const a = ([0, 90, 180, 33, 0, 0, 12][i] * Math.PI) / 180;
+  camera.zoom = i === 6 ? 6 : i === 4 ? 2.95 : 1;
+  orbit.target.set(i === 6 ? 0.35 : 0, i === 6 ? 1.075 : i === 4 ? 1.802 : 1.058, 0);
+  camera.position.set(orbit.target.x + 5 * Math.sin(a), orbit.target.y, 5 * Math.cos(a));
   camera.updateProjectionMatrix();
   orbit.update();
   select("#views", i);
@@ -111,50 +111,109 @@ const groups = {
 const sheet = $("#sheet img");
 sheet.onerror = () => ($("#sheet").style.display = "none");
 if (sheet.complete && !sheet.naturalWidth) sheet.onerror();
-new GLTFLoader().load(
-  "astra.glb",
-  ({ scene: model }) => {
-    const meshes = [];
-    model.traverse((m) => {
-      if (m.isMesh) meshes.push(m);
-    });
+import { fitGene, saveGene } from "./gene-fit.js";
+const models = [],
+  save = $(".save"),
+  buttons = document.querySelectorAll("#variants button");
+let active = 0,
+  mode = 0,
+  fitted;
+function display() {
+  for (const [i, model] of models.entries()) {
+    model.root.visible = i === active;
+    if (!model.root.visible) continue;
     let count = 0;
-    for (const m of meshes) {
-      count += m.geometry.index.count / 3;
-      m.material = color;
-      if (!["Eyes", "Embroidery"].includes(m.name)) m.add(new T.Mesh(m.geometry, ink));
+    for (const m of model.meshes) {
+      m.material = [m.userData.paint, clay, wire][mode];
+      m.children.forEach((o) => (o.visible = mode === 0));
+      m.visible = ![...document.querySelectorAll("#parts input")].some(
+        (b) => !b.checked && groups[b.value].includes(m.name)
+      );
+      if (m.visible) count += m.geometry.index.count / 3;
     }
-    scene.add(model);
     $("#stats").textContent = count.toLocaleString() + " 三角面";
-    $("#status").hidden = true;
-    document.querySelectorAll("#modes button").forEach(
-      (b, i) =>
-        (b.onclick = () => {
-          select("#modes", i);
-          for (const m of meshes) {
-            m.material = [color, clay, wire][i];
-            for (const c of m.children) c.visible = i === 0;
-          }
-          render();
-        })
-    );
-    for (const [label, names] of Object.entries(groups)) {
-      const el = document.createElement("label"),
-        box = document.createElement("input");
-      box.type = "checkbox";
-      box.checked = true;
-      box.onchange = () => {
-        for (const m of meshes) if (names.includes(m.name)) m.visible = box.checked;
-        render();
-      };
-      el.append(box, label);
-      $("#parts").append(el);
-    }
-    render();
-  },
-  undefined,
-  () => {
-    $(".save").style.display = "none";
-    $("#status").textContent = "模型未加载，请在 labs/mmd 运行 node astra-build.mjs 后刷新。";
   }
-);
+  render();
+}
+function register(root) {
+  const meshes = [];
+  root.traverse((m) => {
+    if (m.isMesh) meshes.push(m);
+  });
+  for (const m of meshes) {
+    m.userData.paint = m.name.startsWith("Gene") ? m.material : color;
+    if (!["Eyes", "GeneEyes", "GeneFace", "Embroidery"].includes(m.name))
+      m.add(new T.Mesh(m.geometry, ink));
+  }
+  models.push({ root, meshes });
+  scene.add(root);
+}
+function use(index) {
+  active = index;
+  select("#variants", 1 - index);
+  $("#tune").hidden = !index;
+  $("#outfit").hidden = !index;
+  save.textContent = index ? "↓　下载 Gene 试衣 GLB" : "↓　下载初版 GLB";
+  save.onclick = index
+    ? async (e) => {
+        e.preventDefault();
+        try {
+          await saveGene(models[1].meshes);
+        } catch (error) {
+          $("#note").textContent = "导出失败 " + error.message;
+        }
+      }
+    : null;
+  display();
+}
+async function start() {
+  const { scene: original } = await new GLTFLoader().loadAsync("astra.glb");
+  register(original);
+  for (const [label, names] of Object.entries(groups)) {
+    const el = document.createElement("label"),
+      box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = label;
+    box.checked = true;
+    box.onchange = display;
+    el.append(box, label);
+    $("#parts").append(el);
+  }
+  document.querySelectorAll("#modes button").forEach(
+    (b, i) =>
+      (b.onclick = () => {
+        select("#modes", i);
+        mode = i;
+        display();
+      })
+  );
+  use(0);
+  $("#status").textContent = "正在适配 Gene 素体…";
+  let preferred = 1;
+  buttons[1].onclick = () => {
+    preferred = 0;
+    use(0);
+  };
+  try {
+    fitted = await fitGene(models[0].meshes);
+    register(fitted.root);
+    buttons[0].disabled = false;
+    $("#outfit").onclick = () =>
+      saveGene(models[1].meshes, true).catch((e) => ($("#note").textContent = e.message));
+    buttons[0].onclick = () => use(1);
+    $("#tune").oninput = () => {
+      fitted.adjust(+$("#size").value, +$("#smile").value, $("#iris").checked);
+      render();
+    };
+    use(preferred);
+  } catch (e) {
+    console.error(e);
+    $("#note").textContent = "Gene 加载失败，请检查本地模型和贴图。";
+  }
+  $("#status").hidden = true;
+}
+start().catch((e) => {
+  console.error(e);
+  save.style.display = "none";
+  $("#status").textContent = "请在 labs/mmd 运行 node astra-build.mjs 后刷新。";
+});

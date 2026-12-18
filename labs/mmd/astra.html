@@ -168,6 +168,31 @@
         max-width: 320px;
       }
     }
+    #tune label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      margin: 6px 0;
+    }
+    input[type="range"] {
+      flex: 1;
+      min-width: 0;
+    }
+    #sheet img {
+      max-height: 148px;
+      object-fit: contain;
+      background: white;
+    }
+    aside {
+      padding: 16px 22px;
+    }
+    h2 {
+      margin-top: 12px;
+    }
+    #note {
+      margin: 6px 0;
+    }
   </style>
   <main>
     <section>
@@ -177,16 +202,23 @@
       <div id="status">正在载入模型…</div>
     </section>
     <aside>
-      <small>ASTRA　/　STUDY 01</small>
+      <small>ASTRA　/　STUDY 02</small>
       <h1>鲸蓝　<span style="font-size: 15px; color: #b8caea">三视图建模</span></h1>
-      <p>静态网格 · 顶点着色 · 正交相机</p>
+      <nav id="variants"><button disabled>Gene 试衣</button><button>初版对照</button></nav>
+      <div id="tune" hidden>
+        <h2>面部微调</h2>
+        <label>眼型 <input type="range" id="size" min="-35" max="65" value="26" /></label>
+        <label>微笑 <input type="range" id="smile" min="0" max="100" value="18" /></label>
+        <label><input type="checkbox" checked id="iris" /> 鲸蓝虹膜贴图</label>
+      </div>
+      <p id="note"></p>
       <a id="sheet" href="sheet.jpg" target="_blank" title="点击查看原始三视图"
         ><img src="sheet.jpg" alt="原始三视图"
       /></a>
       <h2>观察角度</h2>
       <nav id="views">
         <button>正面</button><button>侧面</button><button>背面</button><button>斜视</button
-        ><button>特写</button><button style="flex: 1.45">三视图</button>
+        ><button>特写</button><button style="flex: 1.45">三视图</button> <button>手部</button>
       </nav>
       <h2>渲染方式</h2>
       <nav id="modes">
@@ -195,6 +227,12 @@
       <h2>部件显示</h2>
       <div id="parts"></div>
       <a class="save" download="Astra-Tide.glb" href="astra.glb">↓　下载完整 GLB</a>
+      <button hidden id="outfit" style="width: 100%; margin-top: 6px">↓　仅下载服装与头饰</button>
+      <p style="margin-top: 12px; font-size: 11px">
+        <a href="https://github.com/mmdagent-ex/gene">CG-CA Gene</a> © 2023 Nagoya Institute of
+        Technology · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> ·
+        已修改外观和服装
+      </p>
     </aside>
   </main>
   <script type="module" src="astra.js"></script>
