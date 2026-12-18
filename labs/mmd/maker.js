@@ -1,3 +1,4 @@
+import { identify } from "./identify.js";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { avatar, styles } from "./avatar.js";
@@ -414,6 +415,11 @@ async function main() {
   } catch {}
   choose(valid(cached) ? { name: "上次编辑", params: cached } : presets[0]);
   gallery(presets);
+  identify(neutral, (item) => {
+    choose(item);
+    setView(1);
+  });
+  $("#generate").disabled = false;
   $("#loading").remove();
   new ResizeObserver(() => resize()).observe(canvas);
 }

@@ -14,6 +14,21 @@
     }
   </script>
   <header><b>✦　小圣杯　 /　角色实验室</b><a href="./">动作预览 ↗</a></header>
+  <form id="identify">
+    <label for="character">从图片捏人</label>
+    <input
+      id="character"
+      inputmode="numeric"
+      maxlength="9"
+      placeholder="小圣杯 / Bangumi 角色 ID"
+      required
+    />
+    <button id="generate" disabled>识别并生成</button>
+    <div id="references"></div>
+    <span role="status" id="result"
+      >使用公开头像和圣殿封面，本机识别。未识别的特征使用默认值。</span
+    >
+  </form>
   <main>
     <section>
       <canvas id="stage"></canvas>

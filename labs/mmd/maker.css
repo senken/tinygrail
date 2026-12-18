@@ -287,3 +287,78 @@ select {
     padding: 8px 6px;
   }
 }
+#identify {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 14px 18px;
+  margin-bottom: 14px;
+  border-radius: 18px;
+  background: white;
+}
+#identify label {
+  font-weight: 650;
+}
+#character {
+  cursor: text;
+  min-width: 0;
+  flex: 1;
+  max-width: 290px;
+  border: 1px solid #cfddd7;
+  font: inherit;
+  border-radius: 10px;
+  padding: 9px 12px;
+  background: #f9fbfa;
+}
+#generate {
+  background: #17695d;
+  color: white;
+}
+#generate:disabled {
+  opacity: 0.55;
+}
+#result {
+  font-size: 13px;
+  color: #536f67;
+  flex: 1 1 260px;
+}
+#references {
+  display: flex;
+  gap: 6px;
+  max-width: 100%;
+  overflow: auto;
+}
+#references:empty {
+  display: none;
+}
+#references button {
+  font-size: 11px;
+  padding: 3px 3px 4px;
+  min-width: 56px;
+}
+#references img {
+  display: block;
+  width: 52px;
+  height: 55px;
+  object-fit: cover;
+  object-position: 50% 25%;
+  margin-bottom: 2px;
+  border-radius: 7px;
+}
+@media (max-width: 650px) {
+  #identify label {
+    display: none;
+  }
+  #identify {
+    padding: 12px;
+    gap: 8px;
+  }
+  #character {
+    font-size: 12px;
+    padding: 10px 6px;
+  }
+  #generate {
+    font-size: 12px;
+  }
+}

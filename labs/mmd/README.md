@@ -35,3 +35,15 @@ CG-CA Gene (c) 2023 by Nagoya Institute of Technology, Moonshot R&D Goal 1 Avata
 - avatar.js 将站姿烘焙为静态网格，按材质区域变形，并叠加部分原生形态键和程序生成的发束。坐标、材质顺序与 Gene 绑定。头发尚无碰撞，极端组合可能穿模。编辑参数未连接原动作页，不能直接导出带骨骼的人物。
 
 回归检查时轮流切换三个对照模式和五个编辑分组，检查正面、侧面与全身。导出后随机生成并重新导入，确认数值和轮廓还原，再刷新页面验证本地保存。导入空对象应提示失败且不改变当前人物。
+
+## 从小圣杯或 Bangumi 角色 ID 生成静态外观
+
+首次在 labs/mmd 下运行 `node setup.mjs --vision`，再运行 `node serve.mjs`。附加资源约 186 MB，按固定版本下载并校验 SHA-256，只留在本地 node_modules/vision。普通安装仍可手动捏人。建议使用支持 WebGL 2、WebAssembly SIMD 和模块 Worker 的新版浏览器。
+
+在 [人物塑造](http://127.0.0.1:4178/maker.html) 顶部输入数字角色 ID。reference.mjs 匿名读取小圣杯角色和圣殿、Bangumi 角色资料，按可用性返回至多 5 张静态图片。支持 JPEG、PNG 和 WebP。仅允许预设站点与路径，不接收任意远程地址。获取图片需要联网，不发送登录信息，不上传参考图或外观配置到推理服务。
+
+tagger.js 在浏览器 Worker 中运行 [WD SwinV2 v3 Q8](https://huggingface.co/Th3ro/wd-swinv2-tagger-v3-Q8)（[原模型](https://huggingface.co/SmilingWolf/wd-swinv2-tagger-v3)）和 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime/tree/v1.22.0/js/web)。448 方形白底补边，BGR 浮点输入。识别完成前显示初步结果。点击缩略图可加入或排除该图，重算会替换手动编辑，请先导出需要保留的参数。
+
+identify.js 按头像权重 2、圣殿图权重 1 汇总标签。疑似多人图默认不选，较高风险的图片会跳过。发色使用标签与画面中上部颜色分布估计，瞳色对应色板，发型就近匹配 6 种预设。问号表示标签较弱或接近，不是校准概率。五官和比例只按有限标签调整，没有检测面部关键点、重建服装或训练特定角色。没有证据的参数保持中性。角色名与 ID 不参与参数计算。
+
+检查时可输入 10452 和 1，对比主色、发型和参考图；切换缩略图后应立即重算，无需再次推理。无效 ID 和没有可用图片时应保留当前模型。只供本地预研，发布前需另行核对模型与图片使用条款。

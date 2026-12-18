@@ -21,7 +21,16 @@ async function fetchFile(path, hash, urls) {
   for (const url of urls) {
     try {
       console.log("Downloading", path);
-      await run("curl", ["-fsSL", "--max-time", "60", url, "-o", tmp]);
+      const options = ["-fsSL", "--max-time", "240", url, "-o", tmp];
+      if (process.platform === "win32" && url.startsWith("https://huggingface.co/")) {
+        const { stdout } = await run("powershell.exe", [
+          "-NoProfile",
+          "-Command",
+          "[System.Net.WebRequest]::DefaultWebProxy.GetProxy('https://huggingface.co').AbsoluteUri",
+        ]);
+        if (stdout.trim() !== "https://huggingface.co/") options.push("--proxy", stdout.trim());
+      }
+      await run("curl", options);
       if ((await digest(tmp)) !== hash) throw Error("SHA-256 mismatch");
       await rename(tmp, path);
       return;
@@ -50,4 +59,25 @@ async function worker() {
   }
 }
 await Promise.all(Array.from({ length: 5 }, worker));
+if (process.argv.includes("--vision")) {
+  const model =
+    "https://huggingface.co/Th3ro/wd-swinv2-tagger-v3-Q8/resolve/a475b3621c8ea40b5cc2fd798ff16dca69c44d7e/";
+  const ort = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/";
+  const files = {
+    "model.onnx": "D91E54A7A0097014AEED5C41410747531E262D25EE5C2F6E946B7647F0B5878C",
+    "ort-wasm-simd-threaded.mjs":
+      "30DD851D9C00622940500F71DDD2FF8820C5CB65270816080175B958705385A8",
+    "ort-wasm-simd-threaded.wasm":
+      "71AEF04959C5C1B6DE461B6538E2058E306610034A85AAD2742D0C7FD4533FE4",
+    "ort.wasm.min.mjs": "6EF726F355B791129F7DDF3F62E7877A16B9B777ABE87004B8AB306E6B9CF265",
+    "selected_tags.csv": "298633D94D0031D2081C0893F29C82EAB7F0DF00B08483BA8F29D1E979441217",
+  };
+  await Promise.all(
+    Object.entries(files).map(([name, hash]) =>
+      fetchFile("node_modules/vision/" + name, hash, [
+        (name.startsWith("ort") ? ort : model) + name,
+      ])
+    )
+  );
+}
 console.log("Ready. Run node serve.mjs");

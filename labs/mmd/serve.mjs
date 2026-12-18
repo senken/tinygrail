@@ -1,11 +1,15 @@
+import { reference } from "./reference.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 createServer(async (req, res) => {
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
   const path = req.url.split("?")[0].slice(1) || "index.html";
+  if (path.startsWith("ref/")) return reference(path, req, res);
   if (
-    !/^(index\.html|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
+    !/^(index\.html|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
       path
     ) ||
     path.includes("..")
@@ -19,6 +23,8 @@ createServer(async (req, res) => {
         html: "text/html; charset=utf-8",
         js: "text/javascript",
         css: "text/css",
+        mjs: "text/javascript",
+        wasm: "application/wasm",
         png: "image/png",
       }[path.split(".").pop()] || "application/octet-stream"
     );
