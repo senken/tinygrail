@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>单图建模 · 小圣杯角色实验室</title>
+  <link rel="icon" href="data:," />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.min.js",
+        "three/addons/": "./node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #f3f5f6;
+      color: #202c3e;
+      margin: auto;
+      max-width: 1500px;
+      font: 14px system-ui;
+      padding: 0 3vw;
+    }
+    header,
+    .row,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    header {
+      height: 68px;
+      justify-content: space-between;
+    }
+    header b {
+      font-size: 17px;
+    }
+    aside,
+    main {
+      border-radius: 20px;
+      background: white;
+      min-width: 0;
+      padding: 18px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 292px 1fr;
+      gap: 15px;
+    }
+    button,
+    select,
+    input,
+    .upload {
+      font: inherit;
+      border: 0;
+      padding: 10px;
+      background: #eff2f6;
+      color: inherit;
+      border-radius: 10px;
+      min-width: 0;
+      cursor: pointer;
+    }
+    a {
+      color: #475caf;
+      text-decoration: none;
+    }
+    button:hover,
+    .upload:hover {
+      background: #e3eafa;
+    }
+    button.active,
+    #go,
+    #search {
+      color: white;
+      background: #3658c9;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    input {
+      width: 0;
+      flex: 1;
+      cursor: text;
+    }
+    h2 {
+      font-size: 15px;
+      margin: 0 0 12px;
+    }
+    #source {
+      width: 100%;
+      height: 220px;
+      object-fit: contain;
+      background: #e8ecf1;
+      border-radius: 14px;
+      margin: 10px 0;
+    }
+    #thumbs {
+      display: flex;
+      gap: 4px;
+      margin-top: 8px;
+    }
+    #thumbs button {
+      padding: 3px;
+      flex: 1;
+    }
+    #thumbs img {
+      display: block;
+      width: 100%;
+      height: 54px;
+      object-fit: cover;
+      object-position: 50% 20%;
+      border-radius: 7px;
+    }
+    aside select,
+    #go {
+      width: 100%;
+      margin-top: 8px;
+    }
+    p,
+    small {
+      color: #586b7f;
+      font-size: 12px;
+      line-height: 1.65;
+    }
+    #history {
+      max-width: 100%;
+      flex: 1;
+    }
+    nav {
+      margin-bottom: 14px;
+    }
+    #views {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    article {
+      background: radial-gradient(ellipse at 45% 42%, #fafbfd, #dee5ee);
+      border-radius: 14px;
+      position: relative;
+      overflow: hidden;
+    }
+    canvas {
+      width: 100%;
+      height: clamp(440px, 63vh, 880px);
+      display: block;
+      touch-action: none;
+      cursor: grab;
+    }
+    article .row {
+      justify-content: space-between;
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      font-size: 13px;
+    }
+    article a {
+      font-weight: 600;
+    }
+    #status {
+      font-size: 14px;
+      color: #2744a2;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 850px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+      canvas {
+        height: 340px;
+      }
+      header b {
+        font-size: 14px;
+      }
+      article .row {
+        font-size: 11px;
+      }
+      #source {
+        height: 145px;
+      }
+      main {
+        padding: 10px;
+      }
+    }
+  </style>
+  <header><b>✦　小圣杯　 /　单图建模</b><a href="maker.html">参数化捏人 ↗</a></header>
+  <div class="layout">
+    <aside>
+      <h2>01　选择一张参考图</h2>
+      <form class="row">
+        <input
+          id="cid"
+          inputmode="numeric"
+          placeholder="小圣杯 / BGM 人物 ID"
+          maxlength="9"
+          required
+        /><button id="search">取图</button>
+      </form>
+      <div id="thumbs"></div>
+      <p id="who"></p>
+      <img id="source" alt="输入参考图" hidden />
+      <div class="row">
+        <label class="upload"
+          >本地图片<input
+            id="file"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            hidden /></label
+        ><button id="sample">Gene 示例</button>
+      </div>
+      <p>优先选择单人全身图，手臂与身体分开。透明 PNG 可跳过自动抠图。</p>
+      <h2>02　生成与减面</h2>
+      <select id="engine">
+        <option value="hy">混元 3D 2 Mini Turbo</option>
+        <option value="sf">Stable Fast 3D</option>
+      </select>
+      <select id="target">
+        <option value="5000">目标 5,000 面</option>
+        <option value="10000">目标 10,000 面</option>
+        <option value="25000" selected>目标 25,000 面</option>
+        <option value="50000">目标 50,000 面</option>
+      </select>
+      <button id="go" disabled>开始建模</button>
+      <p id="hint"></p>
+      <div id="status" role="status"></div>
+    </aside>
+    <main>
+      <nav>
+        <select id="history">
+          <option>暂无生成记录</option></select
+        ><button id="wire">线框</button><button id="home">回正</button>
+      </nav>
+      <div id="views">
+        <article>
+          <canvas></canvas>
+          <div class="row"><b>原始网格</b><a download="original.glb"></a></div>
+        </article>
+        <article>
+          <canvas></canvas>
+          <div class="row"><b>减面网格</b><a download="reduced.glb"></a></div>
+        </article>
+      </div>
+      <p id="metrics">拖动任一窗口同步旋转，滚轮缩放。两侧使用相同光照与比例。</p>
+      <div class="row">
+        <a id="inputLink" target="_blank"></a><a id="cut" target="_blank"></a
+        ><button id="reuse" hidden>复用这张输入图</button>
+      </div>
+    </main>
+  </div>
+  <p>
+    本机静态网格预研 · 混元仅生成几何。对照窗口统一显示白模，减面仅保留几何。Gene 示例基于
+    <a href="https://github.com/mmdagent-ex/gene">CG-CA Gene</a> (c) 2023 by Nagoya Institute of
+    Technology, Moonshot R&amp;D Goal 1 Avatar Symbiotic Society ·
+    <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>，经外观调整与重建。
+  </p>
+  <script type="module" src="./mesh.js"></script>
+</html>

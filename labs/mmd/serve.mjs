@@ -1,3 +1,4 @@
+import { api } from "./jobs.mjs";
 import { reference } from "./reference.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -7,9 +8,10 @@ createServer(async (req, res) => {
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
   const path = req.url.split("?")[0].slice(1) || "index.html";
+  if (path.startsWith("jobs/")) return api(path, req, res);
   if (path.startsWith("ref/")) return reference(path, req, res);
   if (
-    !/^(index\.html|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
+    !/^(index\.html|mesh\.(?:html|js)|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
       path
     ) ||
     path.includes("..")
