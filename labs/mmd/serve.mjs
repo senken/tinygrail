@@ -5,7 +5,9 @@ process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 createServer(async (req, res) => {
   const path = req.url.split("?")[0].slice(1) || "index.html";
   if (
-    !/^(index\.html|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(path) ||
+    !/^(index\.html|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
+      path
+    ) ||
     path.includes("..")
   )
     return res.writeHead(404).end();
@@ -13,9 +15,12 @@ createServer(async (req, res) => {
     const data = await readFile(path);
     res.setHeader(
       "Content-Type",
-      { html: "text/html; charset=utf-8", js: "text/javascript", png: "image/png" }[
-        path.split(".").pop()
-      ] || "application/octet-stream"
+      {
+        html: "text/html; charset=utf-8",
+        js: "text/javascript",
+        css: "text/css",
+        png: "image/png",
+      }[path.split(".").pop()] || "application/octet-stream"
     );
     res.end(data);
   } catch {

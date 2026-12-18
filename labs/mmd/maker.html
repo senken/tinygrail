@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>千面 · 小圣杯角色实验室</title>
+  <link rel="stylesheet" href="./maker.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.min.js",
+        "three/addons/": "./node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+  <header><b>✦　小圣杯　 /　角色实验室</b><a href="./">动作预览 ↗</a></header>
+  <main>
+    <section>
+      <canvas id="stage"></canvas>
+      <div class="badge">GENE　 /　 <strong id="name">载入中</strong></div>
+      <button id="angle">回正</button>
+      <nav><button>全身</button><button class="active">肖像</button><button>五官</button></nav>
+      <div id="loading">正在准备人物网格…</div>
+    </section>
+    <aside>
+      <div class="row">
+        <h1>人物塑造</h1>
+        <button id="random">✦ 随机生成</button>
+      </div>
+      <div id="tabs"></div>
+      <div id="fields"></div>
+      <div class="row tools">
+        <button id="reset">恢复预设</button><button id="load">导入</button
+        ><button id="save">导出参数 ↓</button>
+      </div>
+      <input type="file" hidden id="file" accept=".json" />
+    </aside>
+  </main>
+  <div class="row">
+    <h2>人物对照 <small> /　8 组</small></h2>
+    <select id="mode" aria-label="对照方式">
+      <option>肖像对照</option>
+      <option>统一发型与配色</option>
+      <option>全身对照</option></select
+    ><button id="batch">换一批</button><button id="original">初始组</button>
+  </div>
+  <div id="gallery"></div>
+  <p id="note" role="status">点击头像套用参数，拖动旋转，滚轮缩放。编辑结果自动保存在本机。</p>
+  <footer>
+    基于 <a href="https://github.com/mmdagent-ex/gene">CG-CA Gene</a> (c) 2023 by Nagoya Institute
+    of Technology, Moonshot R&amp;D Goal 1 Avatar Symbiotic Society ·
+    <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · 网格变形与程序化发束实验
+  </footer>
+  <script type="module" src="./maker.js"></script>
+</html>
