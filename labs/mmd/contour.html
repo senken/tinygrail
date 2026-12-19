@@ -256,6 +256,15 @@
       >
       <label><input type="checkbox" id="overlay" disabled /> 叠加设定图</label>
     </div>
+    <div class="row" style="margin-top: 12px">
+      <label><input type="checkbox" id="cheeks" checked /> 耳前脸型独立拟合</label
+      ><label
+        >强度 <input type="range" id="cheekAmount" min="0" max="100" value="100" /><output
+          id="cheekValue"
+        ></output></label
+      ><b id="cheekError"></b
+      ><small>勾选「参考边缘」查看正面耳前脸线，紫色为标注，青色为模型。</small>
+    </div>
     <fieldset id="tuning" disabled>
       <div class="row"><b>下脸 · 多视角拟合</b><span id="fitState" role="status"></span></div>
       <div id="controls">

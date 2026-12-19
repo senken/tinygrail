@@ -512,6 +512,80 @@ function updateTuning() {
         ? "已拟合，形变为 0%"
         : "已拟合");
 }
+// The ear hides the external silhouette of the cheek. Trace the *inner*
+// ink line separately in the registered front cell (left/right radii).
+const cheekMarks = [
+  [260, 139, 138],
+  [270, 134, 132],
+  [280, 130, 128],
+  [290, 125, 123],
+  [300, 120, 119],
+  [310, 116, 115],
+  [320, 112, 111],
+  [330, 107, 106],
+  [340, 101, 100],
+  [350, 93, 93],
+];
+const cheekTarget = sequence(H).map((y) => {
+  const k = cheekMarks.findIndex(([h]) => h >= y);
+  if (k < 0 || y < cheekMarks[0][0]) return [null, null];
+  const a = cheekMarks[Math.max(0, k - 1)],
+    b = cheekMarks[k];
+  return [-1, 1].map((sign, i) => ({
+    x: sign * T.MathUtils.lerp(a[i + 1], b[i + 1], (y - a[0]) / (b[0] - a[0] || 1)),
+  }));
+});
+let cheekEdges;
+function cheekOutline(vertices) {
+  cheekEdges ??= edges.filter(([i]) => i >= head.offset && i < head.offset + head.uv.count);
+  return outline(vertices, views[0], cheekEdges);
+}
+function fitCheeks(vertices, strength) {
+  const rows = cheekOutline(vertices);
+  const ease = T.MathUtils.smoothstep;
+  // Symmetric, smoothed width residual. Extend through the temple and
+  // fade out below the jaw; never use the ear rim as a cheek landmark.
+  const shifts = sequence(H).map((y) => {
+    if (y < 202 || y > 362) return 0;
+    let sum = 0,
+      n = 0;
+    const center = T.MathUtils.clamp(y, 260, 350);
+    for (let h = Math.max(260, center - 9); h <= Math.min(350, center + 9); h++) {
+      const [l, r] = rows[h],
+        [a, b] = cheekTarget[h];
+      if (!l || !r) continue;
+      sum += (r.x - l.x - b.x + a.x) / 2;
+      n++;
+    }
+    return (sum / Math.max(1, n)) * ease(y, 218, 279) * (1 - ease(y, 340, 362));
+  });
+  return vertices.map(([x, y, z], i) => {
+    const Z = points[i][2];
+    const d = shifts[Math.round(y)];
+    if (!d) return vertices[i];
+    // The ear root shares positions with the face. Use a continuous field
+    // through that seam, leaving the back of the skull and eye sockets fixed.
+    const rim = T.MathUtils.lerp(130, 100, ease(y, 265, 345));
+    const blend = ease(Z, -18, 6) * (1 - ease(Z, 80, 108)) * ease(Math.abs(x), rim - 24, rim);
+    const root = ease(Math.abs(x), 94, 118);
+
+    return [x - Math.sign(x) * d * blend * Math.max(root, ease(Z, 10, 44)) * strength, y, z];
+  });
+}
+function reportCheeks(rows) {
+  let sum = 0,
+    n = 0;
+  for (let y = 0; y < H; y++)
+    for (let k = 0; k < 2; k++) {
+      const a = rows[y][k],
+        b = cheekTarget[y][k];
+      if (a && b) {
+        sum += Math.abs(a.x - b.x);
+        n++;
+      }
+    }
+  $("cheekError").textContent = "正面耳前脸线平均偏差 " + (sum / n).toFixed(2) + " px";
+}
 function draw() {
   updateTuning();
   const activePolicy = $("fair").checked && !$("holdout").checked;
@@ -521,6 +595,11 @@ function draw() {
     : activePolicy && $("balance").checked
       ? study
       : study.legacy;
+  const strength = Number($("cheekAmount").value) / 100;
+  $("cheekAmount").disabled = !$("cheeks").checked;
+  $("cheekValue").value = $("cheekAmount").value + "%";
+  const shape = (v) => ($("cheeks").checked ? fitCheeks(v, strength) : v);
+  const mapped = shape(current.xyz);
   const painted = mode === 4;
   $("net").disabled = mode !== 1 || !$("surface").checked;
   const active = $("surface").checked && mode !== 2 && mode !== 3;
@@ -530,12 +609,12 @@ function draw() {
   if (painted && !active) {
     const p = parts.find((p) => p.face);
     for (let i = 0; i < p.uv.count; i++) {
-      const [x, y] = current.xyz[p.offset + i];
+      const [x, y] = mapped[p.offset + i];
       p.paintUV.setXY(i, 0.5 + x / 512, y / 512);
     }
     p.paintUV.needsUpdate = true;
   }
-  fitted = $("features").checked ? current.xyz : current.base;
+  fitted = $("features").checked ? mapped : shape(current.base);
   const t = Number($("mix").value) / 100;
   $("value").textContent = Math.round(t * 100) + "%";
   const xyz = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, fitted[i][k], t)));
@@ -548,7 +627,7 @@ function draw() {
   $("sections").ontoggle = $("slice").oninput = section;
   section();
   if (active) {
-    const face = patch.update(xyz, current.xyz, radius);
+    const face = patch.update(xyz, mapped, radius);
     for (let i = 0; i < face.length; i++) xyz[faceIndex(i)] = face[i];
   }
   if (mode === 1 || mode === 2 || painted) {
@@ -577,6 +656,8 @@ function draw() {
     smoothSeams();
   }
   $("grid").classList.toggle("pair", painted && $("pair").checked);
+  const cheeks = cheekOutline(xyz);
+  reportCheeks(cheeks);
   const errors = [],
     irisErrors = [];
   let before = 0,
@@ -634,6 +715,15 @@ function draw() {
       if ($("base").checked) stroke(v, v.base, "#e58921", true);
       if ($("target").checked) stroke(v, v.ref, "#9849dc");
       if (mode === 0) stroke(v, rows, "#008d91");
+      if (v.angle === 0 && $("target").checked) {
+        stroke(v, cheekTarget, "#9849dc");
+        stroke(
+          v,
+          cheeks.map((r, y) => (cheekTarget[y][0] ? r : [null, null])),
+          "#008d91",
+          true
+        );
+      }
     }
   }
   $("irisMetric").textContent =
@@ -803,6 +893,8 @@ async function run() {
     "radius",
     "fair",
     "balance",
+    "cheeks",
+    "cheekAmount",
   ])
     $(id).oninput = draw;
   $("inspect").onchange = $("crop").onchange = inspect;
@@ -820,6 +912,8 @@ async function run() {
     $("inspect").checked = $("crop").checked = false;
     $("fair").checked = true;
     $("balance").checked = true;
+    $("cheeks").checked = true;
+    $("cheekAmount").value = 100;
     $("slice").value = 360;
     $("overlay").checked = false;
     $("angle").value = 0;
