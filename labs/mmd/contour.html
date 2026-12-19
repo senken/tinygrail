@@ -199,6 +199,47 @@
     #fitState {
       font-size: 14px;
     }
+    #hairPanel {
+      margin: 14px 0;
+      padding: 12px 16px;
+      background: #1b2a44;
+      border-radius: 14px;
+    }
+    #hairLayout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(285px, 32%);
+      gap: 20px;
+      max-width: 1080px;
+      margin: 12px auto;
+      align-items: center;
+    }
+    #hairCanvas {
+      touch-action: none;
+      cursor: grab;
+      border-radius: 12px;
+    }
+    #hairRef {
+      max-width: 250px;
+      cursor: default;
+      margin: auto;
+      border-radius: 10px;
+    }
+    #hairLayout .row {
+      margin: 10px 0;
+      gap: 6px;
+    }
+    #hairInfo {
+      margin: 10px 0;
+      text-align: center;
+    }
+    @media (max-width: 760px) {
+      #hairLayout {
+        grid-template-columns: 1fr;
+      }
+      #hairRef {
+        max-width: 170px;
+      }
+    }
   </style>
   <main>
     <header>
@@ -224,6 +265,59 @@
       <label><input type="checkbox" id="holdout" /> 留出 ±45° 验证</label
       ><button id="reset">复位</button>
     </nav>
+    <details id="hairPanel" open>
+      <summary>鲸蓝 · 发型试戴</summary>
+      <div id="hairLayout">
+        <canvas
+          id="hairCanvas"
+          width="1024"
+          height="1024"
+          aria-label="试戴头发，左右拖动转头"
+        ></canvas>
+        <div>
+          <div class="row"><b>拖动转头</b><output id="hairDegrees"></output></div>
+          <input
+            id="hairAngle"
+            type="range"
+            aria-label="发型角度"
+            min="-180"
+            max="180"
+            value="0"
+            style="width: 100%"
+          />
+          <div class="row">
+            <button data-yaw="0">正面</button><button data-yaw="45">45°</button
+            ><button data-yaw="90">侧面</button><button data-yaw="180">背面</button>
+          </div>
+          <div class="row">
+            <label><input type="checkbox" id="hairClose" checked /> 放大头部</label
+            ><label>后发长度 <output id="hairValue"></output></label>
+          </div>
+          <input
+            type="range"
+            min="70"
+            max="110"
+            value="100"
+            id="hairLength"
+            style="width: 100%"
+            aria-label="后发长度"
+          />
+          <div class="row">
+            <label><input type="checkbox" id="crown" checked />发帽</label
+            ><label><input type="checkbox" id="bangs" checked />刘海</label
+            ><label><input type="checkbox" id="tuft" checked />呆毛</label
+            ><label><input type="checkbox" id="sides" checked />鬓发</label
+            ><label><input type="checkbox" id="waves" checked />卷发</label
+            ><label><input type="checkbox" id="wisps" checked />散发</label
+            ><label><input type="checkbox" id="stand" checked />展示台</label>
+          </div>
+          <label><input type="checkbox" id="alignHair" checked /> 侧面与背面轮廓拟合</label>
+          <p id="hairInfo">正在读取三视图…</p>
+          <canvas id="hairRef" width="512" height="512" aria-label="鲸蓝三视图发型参考"></canvas>
+          <small>发型只在试戴区显示，不参与下方六视图测量。</small>
+        </div>
+      </div>
+    </details>
     <div class="row" style="margin-top: 12px">
       <label><input type="checkbox" id="surface" checked /> 眼白球面</label
       ><label><input id="fitEyes" type="checkbox" checked /> 眼眶跟随贴图</label>

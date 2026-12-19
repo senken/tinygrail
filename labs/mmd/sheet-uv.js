@@ -702,6 +702,535 @@ export function facePatch(sheet, mesh) {
   mesh.material.map = texture(atlas, "Complexion");
 }
 
+// Read the back width and profile depth from the calibrated blue
+// silhouette. Compare to the outermost strand edges at the same height.
+function hairEnvelope(sheet, tails, blue) {
+  const ctx = canvas(1536, 540);
+  ctx.drawImage(sheet, 0, 0);
+  const rgb = ctx.getImageData(0, 0, 1536, 540).data;
+  function extent(start, end, y) {
+    const sign = Math.sign(end - start);
+    for (let x = end; x !== start; x -= sign) {
+      const i = (y * 1536 + x) * 4;
+      if (blue(x, y, rgb[i], rgb[i + 1], rgb[i + 2])) return abs(x - start);
+    }
+    return 0;
+  }
+  const rows = [];
+  for (let y = 230; y <= 480; y += 10) {
+    const h = (y - 90) * 2.36 - 30;
+    let width = 0,
+      depth = 0;
+    for (const { mesh, rest: p } of tails) {
+      const idx = mesh.geometry.index.array;
+      for (let j = 0; j < idx.length; j++) {
+        const a = idx[j],
+          b = idx[j % 3 === 2 ? j - 2 : j + 1];
+        const v = 226 - p.getY(a),
+          w = 226 - p.getY(b);
+        if (v < h === w < h) continue;
+        const t = (h - v) / (w - v);
+        width = max(width, abs(T.MathUtils.lerp(p.getX(a), p.getX(b), t)));
+        depth = max(depth, -T.MathUtils.lerp(p.getZ(a), p.getZ(b), t));
+      }
+    }
+    const target = (extent(1234, 1430, y) + extent(1234, 1038, y)) * 1.18;
+    const profile = extent(770, 989, y) * 2.36;
+    rows.push([h, width, depth, target, profile]);
+  }
+  const ratios = rows.map(([h], i) => {
+    const nearby = rows.slice(max(0, i - 2), i + 3);
+    return [
+      h,
+      ...[1, 2].map((k) => {
+        const sum = (j) => nearby.reduce((s, r) => s + r[j], 0);
+        return clamp(sum(k + 2) / sum(k), 0.82, 1.3);
+      }),
+    ];
+  });
+  return tails.map(({ rest: p }) => {
+    const fitted = p.clone();
+    for (let i = 0; i < p.count; i++) {
+      const y = 226 - p.getY(i),
+        v = clamp((y - rows[0][0]) / 23.6, 0, rows.length - 1);
+      const weight = smoothstep(y, 257, 465);
+      const scale = (k) =>
+        1 +
+        weight * (T.MathUtils.lerp(ratios[Math.floor(v)][k], ratios[Math.ceil(v)][k], v % 1) - 1);
+      fitted.setXYZ(i, p.getX(i) * scale(1), p.getY(i), p.getZ(i) * scale(2));
+    }
+    return fitted;
+  });
+}
+
+// Head-space hair study. Control points are in the 396-unit crown frame,
+// with positive depth towards the face. Textures use the original sheet.
+export function hairStudy(sheet) {
+  const root = new T.Group();
+  const blue = (x, y, r, g, b) => b > r + 25 && b > g + 20 && b > 88 && g < 156 && r < 142;
+  const bangsMap = isolate(sheet, [212, 85, 180, 180], (x, y, r, g, b) => {
+    const d = abs(x - 301);
+    return (
+      blue(x, y, r, g, b) &&
+      y > 90 + d * d * 0.005 &&
+      d < 78 &&
+      (y < 162 || d < max(0, (208 - y) * 0.31) || d > min(59, (y - 158) * 0.85 + 5)) &&
+      !(d > 69 && y > 152 && y < 200)
+    );
+  });
+  // Keep painted highlights in the reliable swatch and blend out the
+  // headband/face boundary before mapping along the outer locks.
+  const pixels = bangsMap.getImageData(0, 0, 180, 180);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const x = ((i / 4) % 180) - 89,
+      y = Math.floor(i / 720);
+    const w =
+      smoothstep(y, 28, 43) * (1 - smoothstep(y, 66, 84)) * (1 - smoothstep(abs(x), 49, 64));
+    const ramp = smoothstep(y, 0, 95);
+    const tone = [49 + 21 * ramp, 65 + 24 * ramp, 126 + 39 * ramp];
+    for (let j = 0; j < 3; j++)
+      pixels.data[i + j] = T.MathUtils.lerp(tone[j], pixels.data[i + j], w);
+  }
+  bangsMap.putImageData(pixels, 0, 0);
+  const fringe = texture(bangsMap, "Crown");
+  const waves = texture(
+    isolate(
+      sheet,
+      [1050, 80, 368, 448],
+      (x, y, r, g, b) =>
+        blue(x, y, r, g, b) && abs(x - 1234) < min(145, 62 + max(0, y - 190) * 0.32) && y >= 90
+    ),
+    "Indigo curls"
+  );
+  const groups = {};
+  function grid(name, rows, cols, map, point) {
+    const verts = [],
+      uv = [],
+      colors = [],
+      idx = [];
+    for (let j = 0; j <= rows; j++)
+      for (let i = 0; i <= cols; i++) {
+        const [x, y, z, u, v, l] = point(j / rows, i / cols, j);
+        verts.push(x, 226 - y, z);
+        uv.push(u, v);
+        colors.push(l, l, l);
+        const k = j * (cols + 1) + i;
+        if (j && i) idx.push(k - cols - 2, k - 1, k, k - cols - 2, k, k - cols - 1);
+      }
+    const geo = new T.BufferGeometry();
+    for (const [attr, data, n] of [
+      ["position", verts, 3],
+      ["uv", uv, 2],
+      ["color", colors, 3],
+    ])
+      geo.setAttribute(attr, new T.Float32BufferAttribute(data, n));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mesh = new T.Mesh(
+      geo,
+      new T.MeshBasicMaterial({ map, vertexColors: true, side: T.DoubleSide })
+    );
+    mesh.userData.paint = mesh.material;
+    if (!groups[name]) {
+      groups[name] = new T.Group();
+      root.add(groups[name]);
+    }
+    groups[name].add(mesh);
+  }
+  const frontUV = (x, y) => {
+    // Fade into the clean crown swatch away from the painted bangs.
+    const v = clamp((y + 32) / 2.43 + 2, 2, 125);
+    return [(89 + clamp(x / 2.45, -80, 80)) / 180, v / 180];
+  };
+  // Extend the rear of the cap to the nape while leaving the eyes free.
+  grid("crown", 42, 100, waves, (t, u) => {
+    const a = (u - 0.5) * 2 * PI,
+      b = t * (1.06 + 1.41 * smoothstep(abs(a), 0.51, 1.73));
+    const x = 185 * sin(b) * sin(a),
+      y = 177 - 205 * cos(b),
+      z = 202 * sin(b) * cos(a) - 48 * smoothstep(t, 0.78, 1) * (1 - smoothstep(abs(a), 0.5, 1.26));
+    return [
+      x,
+      y,
+      z,
+      (184 + x * 0.32) / 368,
+      max(12, (y + 26) * 0.41 + 8) / 448,
+      0.83 + 0.12 * cos(21 * a),
+    ];
+  });
+  // Elliptical sections in a frame perpendicular to the guide spline.
+  function lock(name, keys, angle, thickness, offset, light = 1) {
+    const path = new T.CatmullRomCurve3(keys.map(([x, y, z]) => new T.Vector3(x, y, z)));
+    const widths = new T.CatmullRomCurve3(
+      keys.map((p, i) => new T.Vector3(i, p[3], 0)),
+      false,
+      "catmullrom"
+    );
+    const front = name === "bangs" || name === "tuft";
+    let p, w, right, normal;
+    const facing = new T.Vector3(sin(angle), 0, cos(angle));
+    grid(name, keys.length * 7, 16, front ? fringe : waves, (t, u) => {
+      if (!u) {
+        p = path.getPoint(t);
+        w = max(0.18, widths.getPoint(t).y);
+        const tangent = path.getTangent(t);
+        right = tangent.clone().cross(facing).normalize();
+        normal = right.clone().cross(tangent).normalize();
+      }
+      const a = 2 * PI * u,
+        d = sin(a) * w;
+      const { x, y, z } = p
+        .clone()
+        .addScaledVector(right, d)
+        .addScaledVector(normal, cos(a) * w * thickness);
+      const shade =
+        (0.1 + 0.9 * abs(cos(a)) ** 0.52) *
+        light *
+        (0.92 + 0.065 * cos(18 * sin(a) + offset) + 0.025 * sin(39 * sin(a) + offset)) *
+        (front ? 1 : 1 + 0.35 * smoothstep(t, 0.72, 1));
+      const [s, v] =
+        name === "tuft"
+          ? [0.5, 0.26 + t * 0.25]
+          : front
+            ? frontUV(x, y)
+            : [
+                (184 +
+                  offset * (0.38 + 0.62 * smoothstep(t, 0.19, 0.64)) +
+                  d * 0.36 +
+                  sin(8 * t + offset) * 4) /
+                  368,
+                clamp(22 + t * 403, 22, 425) / 448,
+              ];
+      return [x, y, z, s, v, shade];
+    });
+  }
+  // Central swept fringe and a smaller split tip.
+  lock(
+    "bangs",
+    [
+      [-8, -12, 68, 5],
+      [-15, 24, 148, 36],
+      [-20, 90, 198, 49],
+      [-13, 165, 213, 40],
+      [-2, 223, 208, 22],
+      [13, 247, 204, 10],
+      [31, 256, 199, 0.3],
+    ],
+    0,
+    0.44,
+    0
+  );
+  lock(
+    "bangs",
+    [
+      [2, 0, 102, 5],
+      [24, 61, 188, 33],
+      [30, 145, 212, 34],
+      [25, 204, 209, 18],
+      [3, 248, 201, 0.2],
+    ],
+    0,
+    0.43,
+    4
+  );
+  lock(
+    "tuft",
+    [
+      [15, -11, 38, 5],
+      [30, -73, 22, 12],
+      [4, -129, 10, 12],
+      [-62, -138, 5, 10],
+      [-114, -100, 0, 7],
+      [-125, -52, 0, 0.15],
+    ],
+    0,
+    0.6,
+    6,
+    1.2
+  );
+  for (const s of [-1, 1]) {
+    const strand = (name, keys, a, h, o, l) =>
+      lock(
+        name,
+        keys.map(([x, ...rest]) => [s * x, ...rest]),
+        s * a,
+        h,
+        o * s,
+        l
+      );
+    strand(
+      "bangs",
+      [
+        [5, -12, 67, 6],
+        [54, 16, 136, 36],
+        [83, 78, 175, 50],
+        [101, 149, 188, 41],
+        [122, 204, 171, 19],
+        [144, 237, 147, 0.2],
+      ],
+      0.45,
+      0.5,
+      3
+    );
+    strand(
+      "bangs",
+      [
+        [25, -9, 48, 3],
+        [99, 24, 111, 45],
+        [137, 101, 133, 53],
+        [156, 189, 118, 43],
+        [164, 257, 86, 32],
+        [137, 302, 101, 19],
+        [98, 318, 118, 0.2],
+      ],
+      0.66,
+      0.62,
+      1
+    );
+    strand(
+      "bangs",
+      [
+        [63, -1, 20, 4],
+        [136, 55, 68, 38],
+        [176, 135, 77, 39],
+        [185, 220, 64, 38],
+        [169, 292, 71, 31],
+        [135, 344, 92, 0.2],
+      ],
+      1.01,
+      0.6,
+      3
+    );
+    strand(
+      "bangs",
+      [
+        [63, 52, 154, 1],
+        [110, 118, 182, 12],
+        [133, 165, 169, 10],
+        [128, 214, 165, 5],
+        [115, 241, 156, 0.2],
+      ],
+      0.59,
+      0.41,
+      11,
+      1.02
+    );
+    strand(
+      "bangs",
+      [
+        [115, 112, 159, 1],
+        [144, 183, 158, 14],
+        [155, 245, 109, 12],
+        [138, 293, 107, 8],
+        [105, 304, 128, 0.2],
+      ],
+      0.51,
+      0.61,
+      9,
+      1.09
+    );
+    strand(
+      "bangs",
+      [
+        [144, 154, 138, 1],
+        [174, 233, 97, 18],
+        [166, 285, 93, 17],
+        [147, 323, 112, 8],
+        [121, 333, 100, 0.2],
+      ],
+      0.69,
+      0.57,
+      11,
+      0.89
+    );
+    strand(
+      "sides",
+      [
+        [136, 108, 52, 8],
+        [166, 207, 43, 35],
+        [160, 307, 55, 43],
+        [125, 380, 84, 34],
+        [111, 434, 98, 22],
+        [136, 465, 106, 11],
+        [158, 452, 106, 0.3],
+      ],
+      0.52,
+      0.57,
+      42,
+      1.17
+    );
+    strand(
+      "sides",
+      [
+        [151, 152, 96, 6],
+        [177, 231, 82, 20],
+        [157, 322, 86, 20],
+        [119, 364, 121, 12],
+        [100, 406, 121, 0.2],
+      ],
+      0.32,
+      0.46,
+      12
+    );
+    for (let i = 0; i < 6; i++) {
+      const f = i / 5,
+        a = f * 1.38;
+      const x = sin(a) * 191,
+        z = -cos(a) * 195;
+      const end = 981 - 94 * f + 45 * sin(i * 3.6 + s);
+      const X = 24 + f * 300,
+        Z = -286 + 181 * f * f;
+      strand(
+        "waves",
+        [
+          [x * 0.15, 3, z * 0.25, 3],
+          [x * 0.65, 52, z * 0.72, 38],
+          [x, 156, z, 49],
+          [x, 280, z - 8, 60],
+          [x * 1.09, 438, z - 19, 67],
+          [X * 0.81 + 23, 572, Z + 10, 72],
+          [X + 40, 692, Z, 69],
+          [X - 16, 790, Z - 4, 58],
+          [X + 9, end - 60, Z - 4, 43],
+          [X + 2, end, Z, 23],
+          [X - 45, end + 21, Z + 18, 0.3],
+        ],
+        PI - a,
+        0.72,
+        9 + f * 93,
+        0.89
+      );
+    }
+    for (let i = 0; i < 4; i++) {
+      const f = i / 3,
+        X = 30 + f * 260,
+        Z = -341 + 129 * f * f,
+        Y = 930 - 45 * f + 55 * sin(i * 4 + s);
+      strand(
+        "waves",
+        [
+          [8 + 10 * f, -16, -70, 3],
+          [17 + 88 * f, 36, -165 + 25 * f, 34],
+          [22 + 130 * f, 157, -238 + 42 * f * f, 44],
+          [27 + 152 * f, 347, -261 + 48 * f * f, 50],
+          [X * 0.68 + 25, 503, Z + 48, 55],
+          [X + 38, 617, Z, 62],
+          [X - 11, 757, Z - 8, 45],
+          [X + 17, Y - 63, Z, 38],
+          [X + 11, Y, Z, 19],
+          [X - 35, Y + 22, Z + 8, 0.3],
+        ],
+        PI - 0.65 * f,
+        0.5,
+        13 + f * 94,
+        1.15
+      );
+    }
+    strand(
+      "waves",
+      [
+        [163, 147, 1, 2],
+        [178, 314, -6, 37],
+        [218, 447, 1, 47],
+        [285, 581, 17, 48],
+        [257, 695, 31, 41],
+        [309, 801, 36, 34],
+        [303, 872, 38, 22],
+        [269, 908, 38, 0.2],
+      ],
+      0.93,
+      0.7,
+      97,
+      1.2
+    );
+    strand(
+      "wisps",
+      [
+        [172, 248, 4, 1],
+        [222, 347, -22, 10],
+        [307, 445, -34, 13],
+        [284, 554, -52, 13],
+        [374, 687, -67, 17],
+        [390, 758, -53, 15],
+        [351, 806, -28, 11],
+        [380, 831, -18, 6],
+        [405, 808, -10, 0.1],
+      ],
+      0.2,
+      0.66,
+      65,
+      1.3
+    );
+    strand(
+      "wisps",
+      [
+        [181, 190, -37, 0.4],
+        [206, 324, -78, 11],
+        [298, 497, -128, 19],
+        [370, 605, -151, 9],
+        [308, 720, -131, 1],
+      ],
+      0.45,
+      0.6,
+      21
+    );
+  }
+
+  // A simple display bust conceals the cropped neck in full-length views.
+  const profile = [
+    [0, 410],
+    [73, 410],
+    [77, 433],
+    [138, 454],
+    [190, 480],
+    [208, 533],
+    [215, 634],
+    [196, 688],
+    [126, 716],
+    [0, 724],
+  ];
+  grid("stand", profile.length - 1, 64, null, (t, u, j) => {
+    const [r, y] = profile[j],
+      a = u * 2 * PI;
+    const l = (0.044 + 0.024 * cos(a - 0.6)) * (j === 1 ? 2.2 : 1);
+    return [r * sin(a), y, r * cos(a) * (j < 3 ? 1.05 : 0.8), u, t, l];
+  });
+  groups.stand.children[0].material.color.set("#9aafe6");
+  const tails = [...groups.waves.children, ...groups.wisps.children].map((mesh) => ({
+    mesh,
+    rest: mesh.geometry.attributes.position.clone(),
+  }));
+  const aligned = hairEnvelope(sheet, tails, blue);
+  let previous;
+  function resize(length, align) {
+    const state = length + ":" + align;
+    if (previous === state) return;
+    for (const [i, { mesh, rest }] of tails.entries()) {
+      const pos = mesh.geometry.attributes.position;
+      pos.copyArray((align ? aligned[i] : rest).array);
+      for (let i = 0; i < rest.count; i++) {
+        const y = rest.getY(i);
+        pos.setY(i, y + (length - 1) * min(0, y + 126));
+      }
+      pos.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+      mesh.geometry.computeBoundingSphere();
+    }
+    previous = state;
+  }
+  function conform(fit) {
+    const sx = fit ? (fit.rx + 25) / 185 : 1,
+      sy = fit ? (fit.ry + 32) / 205 : 1,
+      sz = fit ? (fit.rz + 30) / 202 : 1;
+    for (const [id, g] of Object.entries(groups)) {
+      if (id === "stand") continue;
+      g.scale.set(sx, sy, sz);
+      g.position.y = 49 - 49 * sy + (177 - (fit?.cy ?? 177));
+    }
+  }
+  return { root, groups, resize, conform };
+}
+
 export function keepTriangles(geo, kept) {
   const ids = [...new Set(kept)];
   const remap = new Map(ids.map((id, i) => [id, i]));

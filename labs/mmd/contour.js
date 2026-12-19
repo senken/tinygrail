@@ -1,4 +1,5 @@
 import * as T from "three";
+import { hairStudy } from "./sheet-uv.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
   adapt,
@@ -571,6 +572,126 @@ function buildPatch() {
     seen.add(key);
   }
 }
+let refreshHair = () => {},
+  currentSkull;
+async function startHair() {
+  const { sin, cos, abs, PI } = Math;
+  const sheet = new Image();
+  sheet.src = "sheet.jpg";
+  await sheet.decode();
+  const { root, groups, resize, conform } = hairStudy(sheet);
+  const cam = new T.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
+  const hairClay = new T.MeshStandardMaterial({
+    color: 0xaaaec2,
+    side: T.DoubleSide,
+    roughness: 0.87,
+  });
+  const box = $("hairCanvas"),
+    ctx = box.getContext("2d");
+  scene.add(root);
+  root.visible = false;
+  root.traverse((o) => o.layers.set(1));
+  cam.layers.set(1);
+  const fill = new T.HemisphereLight(0xffffff, 0x909dc1, 1.5);
+  const key = new T.DirectionalLight(0xffffff, 2);
+  key.position.set(-3, 6, 3);
+  root.add(fill, key);
+  fill.layers.set(1);
+  key.layers.set(1);
+  function preview() {
+    const active = mode === 1 || mode === 4;
+    $("hairPanel").hidden = !active;
+    if (!active || !$("hairPanel").open) return;
+    const deg = Number($("hairAngle").value),
+      a = (deg * PI) / 180;
+    $("hairDegrees").value = deg + "°";
+    const close = $("hairClose").checked;
+    const maxExtra = Math.max(0, +$("hairLength").value - 100) * 7;
+    const size = close ? 740 : 1300 + maxExtra;
+    const y = 226 - (close ? 181 : 475 + maxExtra / 2);
+    cam.left = cam.bottom = -size / 2;
+    cam.right = cam.top = size / 2;
+    cam.position.set(1500 * sin(a), y, 1500 * cos(a));
+    cam.lookAt(0, y, 0);
+    cam.updateProjectionMatrix();
+    const length = +$("hairLength").value / 100;
+    $("hairValue").value = Math.round(length * 100) + "%";
+    for (const [id, g] of Object.entries(groups)) {
+      g.visible = $(id).checked;
+    }
+    resize(length, $("alignHair").checked);
+    conform(currentSkull);
+    root.traverse((o) => {
+      if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;
+    });
+    const bg = scene.background,
+      planes = renderer.clippingPlanes;
+    try {
+      scene.background = null;
+      if (mode === 4) turnPaint({ s: -sin(a), c: cos(a) });
+      cam.layers.set(0);
+      renderer.render(scene, cam);
+      renderer.autoClear = false;
+      renderer.clippingPlanes = [];
+      root.visible = true;
+      cam.layers.set(1);
+      renderer.render(scene, cam);
+      ctx.fillStyle = "#f1f5fc";
+      ctx.fillRect(0, 0, 1024, 1024);
+      ctx.drawImage(renderer.domElement, 0, 0);
+    } finally {
+      root.visible = false;
+      renderer.autoClear = true;
+      renderer.clippingPlanes = planes;
+      scene.background = bg;
+    }
+    const ref = $("hairRef").getContext("2d");
+    const index = abs(deg) <= 45 ? 0 : abs(deg) < 135 ? 1 : 2;
+    ref.save();
+    ref.fillStyle = "white";
+    ref.fillRect(0, 0, 512, 512);
+    if (index === 1 && deg < 0) {
+      ref.translate(512, 0);
+      ref.scale(-1, 1);
+    }
+    const span = close ? 300 : 516;
+    ref.drawImage(
+      sheet,
+      [301, 772, 1234][index] - span / 2,
+      (close ? 168 : 280) - span / 2,
+      span,
+      span,
+      0,
+      0,
+      512,
+      512
+    );
+    ref.restore();
+    $("hairInfo").textContent =
+      ["正面", "侧面", "背面"][index] + "原稿 · " + (mode === 1 ? "白模" : "原稿纹理");
+  }
+  refreshHair = preview;
+  $("hairPanel").oninput = $("hairPanel").ontoggle = preview;
+  $("hairPanel").onclick = (e) => {
+    if (e.target.dataset.yaw !== undefined) {
+      $("hairAngle").value = e.target.dataset.yaw;
+      preview();
+    }
+  };
+  let drag;
+  box.onpointerdown = (e) => {
+    box.setPointerCapture(e.pointerId);
+    drag = [e.clientX, +$("hairAngle").value];
+  };
+  box.onlostpointercapture = () => (drag = null);
+  box.onpointermove = (e) => {
+    if (!drag) return;
+    $("hairAngle").value =
+      ((drag[1] + ((drag[0] - e.clientX) * 360) / box.clientWidth + 1980) % 360) - 180;
+    preview();
+  };
+  preview();
+}
 function inspect() {
   const open = $("inspect").checked && (mode === 1 || mode === 4);
   $("preview").hidden = !open;
@@ -878,6 +999,8 @@ function draw() {
       ? "虹膜重心平均偏差 " + (irisErrors.reduce((a, b) => a + b, 0) / 8).toFixed(2) + " px"
       : "";
   inspect();
+  currentSkull = fit;
+  refreshHair();
   errors.sort((a, b) => a - b);
   $("tail").textContent =
     "95% 的采样点偏差 ≤ " +
@@ -1147,6 +1270,10 @@ async function run() {
     $("pair").checked = false;
     $("target").checked = false;
     $("mix").value = 100;
+    for (const el of $("hairPanel").querySelectorAll("input")) {
+      if (el.type === "checkbox") el.checked = el.defaultChecked;
+      else el.value = el.defaultValue;
+    }
     $("frontSource").checked = true;
     $("showRim").checked = true;
     for (const el of switches) el.checked = true;
@@ -1157,6 +1284,9 @@ async function run() {
     select($("modes").lastElementChild.disabled ? 0 : 4);
   };
   select(mode);
+  startHair().catch((e) => {
+    $("hairInfo").textContent = "发型加载失败，请检查 sheet.jpg。" + e.message;
+  });
 }
 run().catch((e) => {
   $("metric").textContent = "加载失败";
