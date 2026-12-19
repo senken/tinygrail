@@ -173,6 +173,7 @@
       object-fit: contain;
       border-radius: 10px;
     }
+    #rasterOption[hidden],
     #ref[hidden] {
       display: none;
     }
@@ -288,11 +289,51 @@
           ><button id="refit">提取并拟合双眼</button>
         </nav>
         <div id="enhance">
-          <nav>
-            <label><input type="checkbox" id="super" checked />4× 超分</label
-            ><label><input type="checkbox" id="vector" checked />矢量睫毛</label>
-          </nav>
-          <p id="bakeNote"></p>
+          <label><input type="checkbox" id="art" checked />独立矢量贴图 · 鲸蓝</label
+          ><label id="rasterOption"
+            ><input type="checkbox" id="rasterBase" />沿用 4× 虹膜底色</label
+          >
+          <details id="artTools">
+            <summary>组件贴图 · 预览与替换</summary>
+            <nav>
+              <select id="artSide" aria-label="贴图侧别">
+                <option>画面左眼</option>
+                <option>画面右眼</option></select
+              ><select id="artLayer" aria-label="贴图组件"></select>
+            </nav>
+            <canvas
+              id="artCanvas"
+              width="520"
+              height="260"
+              style="position: static; height: auto; background: #93a4bd; border-radius: 8px"
+            ></canvas>
+            <p id="artInfo"></p>
+            <nav>
+              <button id="artExport">导出 SVG</button><button id="artImport">替换 SVG</button
+              ><button id="artReset">恢复贴图</button>
+            </nav>
+            <nav>
+              <button id="exportPack">导出双眼贴图包</button
+              ><button id="importPack">载入贴图包</button>
+            </nav>
+            <input type="file" hidden id="packFile" accept=".json" /><input
+              id="artFile"
+              type="file"
+              accept=".svg"
+              hidden
+            />
+            <p>
+              预览为变形前的单层，按局部坐标居中放大。支持导出格式的绝对 M、L、Q、C、Z
+              路径、十六进制颜色与等距渐变。仅替换选中侧，保存参数时一并记录。
+            </p>
+          </details>
+          <div id="legacyArt">
+            <nav>
+              <label><input type="checkbox" id="super" checked />4× 超分</label
+              ><label><input type="checkbox" id="vector" checked />矢量睫毛</label>
+            </nav>
+            <p id="bakeNote"></p>
+          </div>
           <details id="detail">
             <summary>放大检查 · 眼部纹理</summary>
             <p>上为原稿，下为当前脸部贴图。点击图像切换左右眼。</p>

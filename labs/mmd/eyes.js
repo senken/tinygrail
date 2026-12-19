@@ -1,3 +1,4 @@
+import { artEditor, drawArt } from "./eye-art.js";
 import { readAtlas, reconstruct, traceLash, vectorLash } from "./eye-hd.js";
 import { extractEye, sourceIris, sourceLash } from "./eye-source.js";
 import * as T from "three";
@@ -126,11 +127,18 @@ diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(eyePaint,coord).rgb,fade);
 export function eyeEditor(update) {
   let eyes = [fresh(), fresh()],
     sources;
+  const art = artEditor(() => {
+    $("fitReport").textContent = "";
+    update();
+  });
   let atlas,
     sheet,
     detailIndex = 1;
   function enhance() {
     $("enhance").hidden = !sources || !$("source").checked;
+    art.refresh();
+    $("legacyArt").hidden = $("art").checked;
+    $("masks").hidden = !sources || $("art").checked;
     $("super").disabled = !atlas;
     $("vector").disabled = !sources?.every((s) => s.trace);
     $("bakeNote").textContent = atlas
@@ -208,7 +216,7 @@ export function eyeEditor(update) {
     sync();
     update();
   };
-  $("source").onchange = () => {
+  $("art").onchange = $("source").onchange = () => {
     enhance();
     $("fitReport").textContent = "";
     update();
@@ -236,6 +244,7 @@ export function eyeEditor(update) {
         s.trace = traceLash(s.maps[4], i ? 1 : -1);
         s.rebuilt = atlas && reconstruct(s, atlas, i);
       });
+      art.scan(sources);
       enhance();
     },
     refit(points, iris) {
@@ -254,6 +263,7 @@ export function eyeEditor(update) {
         eyes.map((e) => e.foldAngle + "° / " + e.foldLength + " px").join("、");
     },
     save: () => ({
+      artwork: art.save(),
       enabled: $("layered").checked,
       source: $("source").checked,
       super: $("super").checked,
@@ -261,6 +271,7 @@ export function eyeEditor(update) {
       eyes,
     }),
     valid: (d, version) =>
+      (version < 6 || art.valid(d?.artwork)) &&
       (version === 2 || typeof d?.source === "boolean") &&
       (version < 4 || (typeof d.super === "boolean" && typeof d.vector === "boolean")) &&
       typeof d?.enabled === "boolean" &&
@@ -288,6 +299,7 @@ export function eyeEditor(update) {
         )
       ),
     reset(d) {
+      art.reset(d ? d.artwork || { enabled: false } : null);
       eyes = d?.eyes?.map((e) => ({ ...fresh(), ...e })) || [fresh(), fresh()];
       $("source").checked = !!sources && (!d || !!d.source);
       $("fitReport").textContent = sources ? "" : "未识别到鲸蓝原稿，使用参数绘制。";
@@ -396,6 +408,25 @@ function drawEye(e, pts, i, iris, closed, src, lashOnly = false) {
   c.save();
   c.scale(side, 1);
   haze(cx + 4, bottom + 6, 21, 8, "#ffac9b66");
+  if (src?.art) {
+    drawArt(c, src.art, e, side, {
+      bx,
+      by,
+      inner,
+      outer,
+      top,
+      bottom,
+      iy,
+      oy,
+      cx,
+      cy,
+      iris,
+      closed,
+      lashOnly,
+    });
+    c.restore();
+    return;
+  }
   c.save();
   c.translate(bx + e.bx, by - e.by);
   c.rotate(rad(e.browAngle));
@@ -589,7 +620,7 @@ function fitContours(src, side, e, renderPatch) {
     [1, 1, 0.6, 0.3, 0.15],
     true
   );
-  if (src.vector)
+  if (src.vector || src.art)
     solve(
       { crest: 0.8, innerThin: 0.22, lash: 0.65, lashAngle: 0.9, inner: 0.6 },
       (data) =>
@@ -623,7 +654,7 @@ function fitContours(src, side, e, renderPatch) {
 function refine(src, i, points, iris) {
   const saved = c,
     probe = document.createElement("canvas");
-  const factor = src.hd || src.vector ? 4 : 1;
+  const factor = src.art || src.hd || src.vector ? 4 : 1;
   const target = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   target.canvas.width = target.canvas.height = 48;
   target.imageSmoothingQuality = "high";
@@ -666,9 +697,9 @@ function refine(src, i, points, iris) {
       ix: (301 + side * 30 + ell.x - x) * side,
       iy: 210 + ell.y - y,
       rx: ell.rx / scale,
-      ry: ell.ry / scale,
+      ry: (src.art ? 17 : ell.ry) / scale,
       shadow: 0.15,
-      spark: 0,
+      spark: src.art ? 1 : 0,
       foldAngle: src.foldAngle,
       ink: 0,
       lower: 0,
