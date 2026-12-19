@@ -295,7 +295,8 @@
                 <option value="solid">旧版厚发束</option>
                 <option value="flat">平薄片</option>
                 <option value="curved">双边曲面</option>
-                <option value="layered" selected>分层曲面</option>
+                <option value="layered">分层曲面</option>
+                <option value="split" selected>拆件 · 三片贴额</option>
               </select></label
             >
             <label
@@ -303,6 +304,20 @@
                 id="bendValue"
               ></output
             ></label>
+          </div>
+          <div class="row">
+            <label
+              >贴额间距 <input id="hairGap" type="range" min="2" max="24" value="5" /><output
+                id="gapValue"
+              ></output></label
+            ><a href="gene/study/locks.png" target="_blank">九片拆件图 ↗</a>
+          </div>
+          <div id="fringeLeaves">
+            <div class="row">
+              <b>中央刘海</b><label><input type="checkbox" id="leftLock" checked />左片</label
+              ><label><input type="checkbox" id="centerLock" checked />主片</label
+              ><label><input type="checkbox" id="rightLock" checked />右片</label>
+            </div>
           </div>
           <div class="row"><b>拖动转头</b><output id="hairDegrees"></output></div>
           <input

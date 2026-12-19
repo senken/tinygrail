@@ -1,4 +1,5 @@
 import * as T from "three";
+import { splitHair } from "./gene/study/split-hair.js";
 import { hairCards } from "./gene/study/hair-cards.js";
 import { hairStudy } from "./sheet-uv.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -581,9 +582,13 @@ async function startHair() {
   sheet.src = "sheet.jpg";
   const six = new Image();
   six.src = "gene/study/whale-hair-six.png";
-  await Promise.all([sheet.decode(), six.decode()]);
+  const atlas = new Image();
+  atlas.src = "gene/study/locks.png";
+  await Promise.all([sheet.decode(), six.decode(), atlas.decode()]);
   const { root, groups, resize, conform } = hairStudy(sheet);
   const applyCards = hairCards(six, groups);
+  const split = splitHair(atlas, groups);
+  let revision = 0;
   const cam = new T.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
   const hairClay = new T.MeshStandardMaterial({
     color: 0xaaaec2,
@@ -628,7 +633,19 @@ async function startHair() {
     const method = $("hairMethod").value;
     $("hairBend").disabled = method === "flat" || method === "solid";
     $("bendValue").value = $("hairBend").disabled ? "—" : $("hairBend").value + "%";
-    applyCards(method, +$("hairBend").value / 100);
+    const bend = +$("hairBend").value / 100;
+    applyCards(method, bend);
+    $("hairGap").disabled = method !== "split";
+    $("gapValue").value = method === "split" ? $("hairGap").value + " px" : "—";
+    $("fringeLeaves").hidden = method !== "split";
+    split(
+      method === "split",
+      head.mesh,
+      bend,
+      +$("hairGap").value,
+      revision,
+      ["leftLock", "centerLock", "rightLock"].map((id) => $(id).checked)
+    );
     root.traverse((o) => {
       if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;
     });
@@ -690,7 +707,10 @@ async function startHair() {
     $("hairInfo").textContent =
       ["正面", "侧面", "背面"][index] + "原稿 · " + (mode === 1 ? "白模" : "原稿纹理");
   }
-  refreshHair = preview;
+  refreshHair = () => {
+    revision++;
+    preview();
+  };
   $("hairPanel").oninput = $("hairPanel").ontoggle = preview;
   $("hairPanel").onclick = (e) => {
     if (e.target.dataset.yaw !== undefined) {
@@ -1290,7 +1310,7 @@ async function run() {
     $("pair").checked = false;
     $("target").checked = false;
     $("mix").value = 100;
-    $("hairMethod").value = "layered";
+    $("hairMethod").value = "split";
     for (const el of $("hairPanel").querySelectorAll("input")) {
       if (el.type === "checkbox") el.checked = el.defaultChecked;
       else el.value = el.defaultValue;
@@ -1306,7 +1326,7 @@ async function run() {
   };
   select(mode);
   startHair().catch((e) => {
-    $("hairInfo").textContent = "发型加载失败，请检查三视图和带发六视图。" + e.message;
+    $("hairInfo").textContent = "发型加载失败，请检查三视图、六视图和拆件贴图。" + e.message;
   });
 }
 run().catch((e) => {

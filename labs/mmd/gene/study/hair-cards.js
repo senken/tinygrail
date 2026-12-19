@@ -258,7 +258,7 @@ export function hairCards(image, groups) {
     last = key;
     for (const m of old) m.visible = mode === "solid";
     for (const { mesh, flat, curved, detail } of pieces) {
-      mesh.visible = mode !== "solid" && (!detail || mode === "layered");
+      mesh.visible = mode !== "split" && mode !== "solid" && (!detail || mode === "layered");
       if (!mesh.visible) continue;
       const geo = mesh.geometry,
         p = geo.attributes.position;
