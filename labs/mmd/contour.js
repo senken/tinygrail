@@ -444,8 +444,18 @@ function buildPatch() {
 function inspect() {
   const open = $("inspect").checked && (mode === 1 || mode === 4);
   $("preview").hidden = !open;
-  $("angle").disabled = !open;
+  $("angle").disabled = $("crop").disabled = !open;
   $("degrees").value = $("angle").value + "°";
+  const angle = Number($("angle").value);
+  const oblique = views.find((v) => v.estimate === angle);
+  const ref = oblique || views.find((v) => v.angle === angle);
+  $("refNote").textContent = oblique
+    ? "估算角度 · 对照" + ref.name + "设定图"
+    : ref
+      ? "可叠加" + ref.name + "设定图"
+      : "该角度无参考图";
+  $("overlay").disabled = !open || !ref;
+  $("quick").hidden = !open;
   if (!open) return;
   const a = T.MathUtils.degToRad(Number($("angle").value)),
     v = { s: -Math.sin(a), c: Math.cos(a) };
@@ -454,11 +464,24 @@ function inspect() {
   camera.lookAt(0, 0, 0);
   renderer.render(scene, camera);
   const ctx = $("preview").getContext("2d");
+  const crop = $("crop").checked;
+  ctx.canvas.classList.toggle("crop", crop);
+  const height = crop ? 360 : 880;
+  if (ctx.canvas.height !== height) ctx.canvas.height = height;
   ctx.fillStyle = "white";
-  ctx.fillRect(0, 0, 880, 360);
-  ctx.drawImage(renderer.domElement, 72, 380, 880, 360, 0, 0, 880, 360);
+  ctx.fillRect(0, 0, 880, height);
+  if (crop) ctx.drawImage(renderer.domElement, 72, 380, 880, 360, 0, 0, 880, 360);
+  else ctx.drawImage(renderer.domElement, 0, 0, 880, 880);
+  if (ref && $("overlay").checked) {
+    ctx.save();
+    ctx.globalAlpha = 0.42;
+    if (crop) ctx.drawImage(ref.bg, 36, 190, 440, 180, 0, 0, 880, 360);
+    else ctx.drawImage(ref.bg, 0, 0, 880, 880);
+    ctx.restore();
+  }
 }
 function draw() {
+  const current = $("fair").checked ? study : study.prior;
   const painted = mode === 4;
   $("net").disabled = mode !== 1 || !$("surface").checked;
   const active = $("surface").checked && mode !== 2 && mode !== 3;
@@ -468,17 +491,17 @@ function draw() {
   if (painted && !active) {
     const p = parts.find((p) => p.face);
     for (let i = 0; i < p.uv.count; i++) {
-      const [x, y] = study.xyz[p.offset + i];
+      const [x, y] = current.xyz[p.offset + i];
       p.paintUV.setXY(i, 0.5 + x / 512, y / 512);
     }
     p.paintUV.needsUpdate = true;
   }
-  fitted = $("features").checked ? study.xyz : study.base;
+  fitted = $("features").checked ? current.xyz : current.base;
   const t = Number($("mix").value) / 100;
   $("value").textContent = Math.round(t * 100) + "%";
   const xyz = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, fitted[i][k], t)));
   if (active) {
-    const face = patch.update(xyz, study.xyz, radius);
+    const face = patch.update(xyz, current.xyz, radius);
     for (let i = 0; i < face.length; i++) xyz[faceIndex(i)] = face[i];
   }
   if (mode === 1 || mode === 2 || painted) {
@@ -607,9 +630,62 @@ async function run() {
   }
   function solve(training) {
     const base = fit(training);
-    return { base, ...adapt(base, faceIds, views, training) };
+    const { xyz } = adapt(base, faceIds, views, training);
+    const diagonal = training.filter((v) => Math.abs(v.angle) === 45);
+    const widths = sequence(H + 1).map((y) => {
+      if (y < 170 || y > 392 || !diagonal.length) return Infinity;
+      const samples = diagonal.flatMap((v) =>
+        v.ref.slice(y - 3, y + 4).map((r) => (v.angle > 0 ? -r[0] : r[1]))
+      );
+      return samples.sort((a, b) => a - b)[Math.floor(samples.length / 2)];
+    });
+    // The centreline alone projects to z / sqrt(2) in either oblique view.
+    // Balance that lower bound against the two profiles, without changing camera yaw.
+    const chinOffsets = widths.map((width, y) => {
+      if (!diagonal.length || y < 370 || y > 392) return 0;
+      const profile = (views[4].ref[y][1] - views[2].ref[y][0]) / 2;
+      if (!Number.isFinite(profile)) return 0;
+      return Math.min(5, Math.max(0, (profile - Math.SQRT2 * width) / 5));
+    });
+    chinOffsets.fill(chinOffsets[392], 393);
+    const skin = parts.find((p) => p.face);
+    const s = skin.offset,
+      end = s + skin.uv.count;
+    function refine(a) {
+      const result = a.slice();
+      result.splice(
+        s,
+        end - s,
+        ...refineFace(points.slice(s, end), a.slice(s, end), widths, chinOffsets)
+      );
+      return result;
+    }
+    return { base: refine(base), xyz: refine(xyz), prior: { base, xyz } };
   }
   const full = solve(views);
+  // Measure an alternative yaw from the drawn centreline. It is a comparison
+  // camera only: do not change the six training poses or their metrics.
+  const nose = full.xyz[faceIds.get(1618)][2];
+  const lip = full.xyz[faceIds.get(1719)][2];
+  const tip = Math.max(
+    ...Array.from(faceIds.values(), (i) => full.xyz[i])
+      .filter((p) => p[1] >= 395)
+      .map((p) => p[2])
+  );
+  for (const [i, xs] of [
+    [1, [165, 180, 189]],
+    [3, [347, 332, 317]],
+  ]) {
+    const v = views[i],
+      zs = [nose, lip, tip];
+    const sine =
+      zs.reduce((sum, z, j) => sum + z * (v.x - xs[j]) * v.scale, 0) /
+      zs.reduce((sum, z) => sum + z * z, 0);
+    v.estimate = Math.round(T.MathUtils.radToDeg(Math.asin(T.MathUtils.clamp(sine, -1, 1))));
+    const b = $("estimate" + i);
+    b.dataset.angle = v.estimate;
+    b.textContent = "估算 " + v.estimate + "°";
+  }
   study = full;
   try {
     const { map, skinMap, hd } = await facePaint();
@@ -649,12 +725,24 @@ async function run() {
     "surface",
     "net",
     "radius",
+    "fair",
   ])
     $(id).oninput = draw;
-  $("inspect").onchange = inspect;
+  $("inspect").onchange = $("crop").onchange = inspect;
+  $("overlay").onchange = inspect;
+  $("quick").onclick = (e) => {
+    const angle = e.target.dataset.angle;
+    if (angle !== undefined) {
+      $("angle").value = angle;
+      if (e.target.id.startsWith("estimate")) $("overlay").checked = true;
+      inspect();
+    }
+  };
   $("angle").oninput = inspect;
   $("reset").onclick = () => {
-    $("inspect").checked = false;
+    $("inspect").checked = $("crop").checked = false;
+    $("fair").checked = true;
+    $("overlay").checked = false;
     $("angle").value = 0;
     $("holdout").checked = false;
     study = full;
@@ -679,3 +767,49 @@ run().catch((e) => {
   $("error").textContent = e.message;
   console.error(e);
 });
+function refineFace(source, raw, diagonals, chinOffsets) {
+  const ease = T.MathUtils.smoothstep;
+  // Average the deformation, not vertex positions, so the socket and mouth keep their relief.
+  const smooth = raw.map(([x, y, z], i) => {
+    const [X, Y, Z] = source[i];
+    const jaw = ease(Y, 351, 372) * ease(Z, 77, 109);
+    const side = ease(Math.abs(X), 52, 98);
+    const weight =
+      ease(Y, 175, 225) * ease(Z, 15, 48) * Math.max(side * (1 - 0.65 * jaw), jaw * 0.42);
+    if (!weight) return [x, y, z];
+    const sum = [0, 0, 0];
+    let mass = 0;
+    for (let j = 0; j < raw.length; j++) {
+      const [u, v, w] = source[j];
+      const d = (Math.abs(u) - Math.abs(X)) ** 2 + (v - Y) ** 2 + (w - Z) ** 2;
+      if (d > 6000) continue;
+      const k = Math.exp(-d / 1050);
+      mass += k;
+      sum[0] += k * (Math.abs(raw[j][0]) - Math.abs(u));
+      sum[1] += k * (raw[j][1] - v);
+      sum[2] += k * (raw[j][2] - w);
+    }
+    const t = weight * 0.9;
+    return [
+      x + t * (X + (Math.sign(X) * ease(Math.abs(X), 0, 25) * sum[0]) / mass - x),
+      y + t * (Y + sum[1] / mass - y),
+      z + t * (Z + sum[2] / mass - z),
+    ];
+  });
+  return smooth.map(([x, y, z]) => {
+    const ax = Math.abs(x);
+    const target = diagonals[Math.round(y)] ?? Infinity;
+    // Apply the far edge constraint only after fitting the landmarks.
+    const lateral =
+      ease(ax, 55, 95) * ease(y, 175, 214) * (1 - ease(y, 285, 330)) * ease(z, 50, 91);
+    const push = lateral * Math.max(0, ax + z - target * Math.SQRT2);
+    const jawExcess = ease(y, 357, 372) * Math.min(6, Math.max(0, ax + z - target * Math.SQRT2));
+    const inset = jawExcess * ease(ax, 0, 22) * 0.6;
+    const chin = ease(y, 363, 391) * ease(z, 105, 130);
+    return [
+      x - Math.sign(x) * (push * 0.33 + inset),
+      y,
+      z - push * 0.73 - 0.4 * inset - chin * (chinOffsets[Math.round(y)] ?? 0),
+    ];
+  });
+}
