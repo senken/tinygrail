@@ -284,6 +284,21 @@
       </nav>
       <div id="layers">
         <nav>
+          <label><input type="checkbox" id="source" checked />原稿分层</label
+          ><button id="refit">提取并拟合双眼</button>
+        </nav>
+        <p id="fitReport"></p>
+        <details id="masks">
+          <summary>检查原稿图层</summary>
+          <p>从左到右为虹膜底色、瞳孔、主光、副光与睫毛。上下两行为画面左眼和右眼。</p>
+          <canvas
+            id="atlas"
+            width="480"
+            height="192"
+            style="position: static; height: auto; background: #53617b"
+          ></canvas>
+        </details>
+        <nav>
           <select id="which" aria-label="编辑眼睛">
             <option>双眼联动</option>
             <option>画面左眼</option>

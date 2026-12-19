@@ -365,8 +365,7 @@ const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
 // penalty on large edits. Keep the cranium and body fixed when fitting.
 function fit() {
   const p = { ...params };
-  // A fixed size prior for the 22 × 28 pixel iris swatch, not a centre fit.
-  p.iris = -27;
+  // Keep the current iris scale independent of the socket fit.
   const variables = fields.slice(3, 16).filter(([k]) => k !== "iris");
   const cost = () =>
     mean(errors(p).map((x) => x * x)) +
@@ -570,6 +569,15 @@ $("opacity").oninput = () => {
 $("fit").onclick = () => {
   if (state) fit();
 };
+$("refit").onclick = () => {
+  if (!state) return;
+  editor.scan(image);
+  $("source").checked = !$("source").disabled;
+  setPose(0);
+  setView(0);
+  editor.refit(measured(params), params.iris);
+  update();
+};
 $("marks").onclick = () => {
   frontal();
   show = !show;
@@ -578,7 +586,7 @@ $("marks").onclick = () => {
 };
 $("reset").onclick = () => {
   editor.reset();
-  params = { ...zero };
+  params = { ...zero, iris: -27 };
   goals = structuredClone(reference);
   sync();
   active("preset", 0);
@@ -659,6 +667,7 @@ new ResizeObserver(() => {
 $("nohair").onchange = update;
 $("palette").onchange = update;
 image.onload = () => {
+  editor.scan(image);
   extractIris();
   const ref = $("ref");
   ref.width = ref.height = 214;
@@ -666,6 +675,7 @@ image.onload = () => {
   render();
 };
 image.onerror = () => {
+  editor.scan(null);
   $("ref").hidden = true;
   $("opacity").disabled = true;
 };
@@ -688,7 +698,7 @@ async function load(id, restore) {
     state = cache.get(id);
     scene.add(state.root);
     $("info").textContent = state.neutral.length + " 个脸部顶点 · " + state.targets + " 个变形目标";
-    params = { ...zero, ...(restore?.params || presets[1]) };
+    params = { ...zero, iris: -27, ...(restore?.params || presets[1]) };
     editor.reset(restore?.paint);
     if (restore?.version === 1) $("layered").checked = false;
     $("layers").hidden = !$("layered").checked;
@@ -698,7 +708,11 @@ async function load(id, restore) {
     active("preset", restore ? -1 : 1);
     setPose(0);
     setView(0);
-    if (!restore) fit();
+    if (!restore) {
+      fit();
+      editor.refit(measured(params), params.iris);
+      update();
+    }
     $("save").disabled = false;
     $("status").hidden = true;
   } catch (e) {
@@ -710,7 +724,7 @@ $("base").onchange = () => load($("base").value);
 $("save").onclick = () => {
   if (!state) return;
   const data = {
-    version: 2,
+    version: 3,
     paint: editor.save(),
     base: $("base").value,
     params,
@@ -736,7 +750,7 @@ $("file").onchange = async (e) => {
   try {
     const d = JSON.parse(await e.target.files[0].text());
     if (
-      !(d.version === 1 || (d.version === 2 && editor.valid(d.paint))) ||
+      !(d.version === 1 || ([2, 3].includes(d.version) && editor.valid(d.paint, d.version))) ||
       ![...$("base").options].some((o) => o.value === d.base) ||
       !fields.every(
         ([k, , l, h]) => Number.isFinite(d.params[k]) && d.params[k] >= l && d.params[k] <= h
