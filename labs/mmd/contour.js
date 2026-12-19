@@ -480,7 +480,40 @@ function inspect() {
     ctx.restore();
   }
 }
+const tuningIds = ["mouth", "chin", "depth", "round"];
+function readTuning(reset = false) {
+  return Object.fromEntries(
+    tuningIds.map((id) => {
+      if (reset) $(id).value = $(id).defaultValue;
+      return [id, Number($(id).value)];
+    })
+  );
+}
+function updateTuning() {
+  const draft = readTuning();
+  const signed = (n) => (n > 0 ? "+" : "") + n;
+  for (const id of ["mouth", "chin"])
+    $(id + "Out").value = draft[id] ? signed(draft[id]) + "%" : "自适应";
+  $("depthOut").value = signed(draft.depth) + " px";
+  $("roundOut").value = draft.round + "%";
+  const pause = $("holdout").checked
+    ? "留出验证期间暂停"
+    : !$("fair").checked
+      ? "请开启脸颊与下巴修正"
+      : !$("balance").checked
+        ? "请开启下脸深度修正"
+        : "";
+  $("tuning").disabled = Boolean(pause);
+  $("fitState").textContent =
+    pause ||
+    (tuningIds.some((id) => draft[id] !== study.settings[id])
+      ? "参数已改动，等待重新拟合"
+      : Number($("mix").value) === 0
+        ? "已拟合，形变为 0%"
+        : "已拟合");
+}
 function draw() {
+  updateTuning();
   const activePolicy = $("fair").checked && !$("holdout").checked;
   $("balance").disabled = !activePolicy;
   const current = !$("fair").checked
@@ -675,40 +708,61 @@ async function run() {
       return result;
     }
     const legacy = { base: refine(base), xyz: refine(xyz) };
-    const policy = depthPolicy(training);
+    return applyDepth({ legacy, prior: { base, xyz } }, training, readTuning());
+  }
+  function applyDepth({ legacy, prior }, training, settings) {
+    const policy = depthPolicy(training, settings);
     return {
-      base: roundJaw(legacy.base, policy),
-      xyz: roundJaw(legacy.xyz, policy),
+      base: roundJaw(legacy.base, policy, settings),
+      xyz: roundJaw(legacy.xyz, policy, settings),
       legacy,
       policy,
-      prior: { base, xyz },
+      prior,
+      settings,
     };
   }
-  const full = solve(views);
-  // Measure an alternative yaw from the drawn centreline. It is a comparison
-  // camera only: do not change the six training poses or their metrics.
-  const nose = full.xyz[faceIds.get(1618)][2];
-  const lip = full.xyz[faceIds.get(1719)][2];
-  const tip = Math.max(
-    ...Array.from(faceIds.values(), (i) => full.xyz[i])
-      .filter((p) => p[1] >= 395)
-      .map((p) => p[2])
-  );
-  for (const [i, xs] of [
-    [1, [165, 180, 189]],
-    [3, [347, 332, 317]],
-  ]) {
-    const v = views[i],
-      zs = [nose, lip, tip];
-    const sine =
-      zs.reduce((sum, z, j) => sum + z * (v.x - xs[j]) * v.scale, 0) /
-      zs.reduce((sum, z) => sum + z * z, 0);
-    v.estimate = Math.round(T.MathUtils.radToDeg(Math.asin(T.MathUtils.clamp(sine, -1, 1))));
-    const b = $("estimate" + i);
-    b.dataset.angle = v.estimate;
-    b.textContent = "估算 " + v.estimate + "°";
+  let full = solve(views);
+  function updateEstimates() {
+    // Measure an alternative yaw from the drawn centreline. It is a comparison
+    // camera only: do not change the six training poses or their metrics.
+    const nose = full.xyz[faceIds.get(1618)][2];
+    const lip = full.xyz[faceIds.get(1719)][2];
+    const tip = Math.max(
+      ...Array.from(faceIds.values(), (i) => full.xyz[i])
+        .filter((p) => p[1] >= 395)
+        .map((p) => p[2])
+    );
+    for (const [i, xs] of [
+      [1, [165, 180, 189]],
+      [3, [347, 332, 317]],
+    ]) {
+      const v = views[i],
+        zs = [nose, lip, tip];
+      const sine =
+        zs.reduce((sum, z, j) => sum + z * (v.x - xs[j]) * v.scale, 0) /
+        zs.reduce((sum, z) => sum + z * z, 0);
+      v.estimate = Math.round(T.MathUtils.radToDeg(Math.asin(T.MathUtils.clamp(sine, -1, 1))));
+      const b = $("estimate" + i);
+      b.dataset.angle = v.estimate;
+      b.textContent = "估算 " + v.estimate + "°";
+    }
   }
   study = full;
+  updateEstimates();
+  function refit(reset = false) {
+    // Always rebuild from the same unweighted surface, even after repeated edits.
+    study = full = applyDepth(full, views, readTuning(reset));
+    updateEstimates();
+  }
+  $("controls").oninput = updateTuning;
+  $("refit").onclick = () => {
+    refit();
+    draw();
+  };
+  $("defaults").onclick = () => {
+    refit(true);
+    draw();
+  };
   try {
     const { map, skinMap, hd } = await facePaint();
     preparePaint(map, skinMap);
@@ -770,7 +824,7 @@ async function run() {
     $("overlay").checked = false;
     $("angle").value = 0;
     $("holdout").checked = false;
-    study = full;
+    refit(true);
     $("base").checked = false;
     $("features").checked = true;
     $("blend").value = 0;
@@ -842,7 +896,7 @@ function refineFace(source, raw, diagonals, chinOffsets) {
 // Convert horizontal errors into competing depth displacements of the
 // *same* neutral cross-section. A 45° silhouette includes both X and Z,
 // so comparing raw image columns directly would penalize a rounded jaw.
-function depthPolicy(training) {
+function depthPolicy(training, settings) {
   const shift = (angle, y) => {
     const samples = [];
     for (const v of training) {
@@ -863,11 +917,18 @@ function depthPolicy(training) {
     // Prefer the profile for the nose. Reduce its influence when satisfying
     // it would require stretching the middle of the jaw away from the cheeks.
     const confidence = 1 / (1 + (gap / 10) ** 2);
-    const sideWeight = T.MathUtils.lerp(
+    const adaptive = T.MathUtils.lerp(
       0.88,
       0.36 + 0.39 * confidence,
       T.MathUtils.smoothstep(y, 296, 325)
     );
+    // A signed bias interpolates towards the chosen view, preserving the
+    // per-row confidence at zero. Feather both transitions to avoid seams.
+    const bias =
+      (T.MathUtils.smoothstep(y, 304, 325) *
+        T.MathUtils.lerp(settings.mouth, settings.chin, T.MathUtils.smoothstep(y, 348, 368))) /
+      100;
+    const sideWeight = T.MathUtils.lerp(adaptive, bias > 0 ? 1 : 0, Math.abs(bias));
     const correction = sideWeight * side + (1 - sideWeight) * oblique;
     const mid = (views[4].base[y][1]?.x - views[2].base[y][0]?.x) / 2;
     if (!Number.isFinite(mid)) return null;
@@ -886,7 +947,7 @@ function depthPolicy(training) {
     };
   });
 }
-function roundJaw(vertices, policy) {
+function roundJaw(vertices, policy, settings) {
   const ease = T.MathUtils.smoothstep;
   return vertices.map(([x, y, z], i) => {
     const row = policy[Math.min(H - 1, Math.round(y))];
@@ -898,7 +959,16 @@ function roundJaw(vertices, policy) {
     const target = row.center - (0.016 + 0.004 * ease(y, 356, 387)) * x * x;
     const lip = (1 - ease(Math.abs(y - 341), 4, 13)) * 0.3;
     const relief = Math.max(lip, ease(Y, 369, 390), 1 - ease(Z, 110, 136));
-    return [x, y, T.MathUtils.lerp(z, T.MathUtils.lerp(target, Z + row.correction, relief), w)];
+    const depth = T.MathUtils.lerp(z, T.MathUtils.lerp(target, Z + row.correction, relief), w);
+    // Carry the underside with the front edge. Roll the last few rows
+    // back into the chin instead of moving a single centre vertex.
+    const tip = ease(Y, 365, 393) * (1 - ease(Math.abs(x), 8, 36)) * ease(Z, 80, 115);
+    const roll = (tip * settings.round) / 100;
+    return [
+      x,
+      y - 1.8 * roll * ease(Y, 388, 396) * ease(Z, 122, 131),
+      depth + settings.depth * tip - 4 * roll * ease(Y, 384, 396),
+    ];
   });
 }
 // Sweep the skin triangles with a horizontal plane. Take the front envelope
@@ -935,7 +1005,7 @@ function plotSection(vertices, baseline, policy) {
       "%　斜面 " +
       (100 - Math.round(row.sideWeight * 100)) +
       "%"
-    : "自适应未启用";
+    : "深度修正未启用";
   const series = [points, baseline, vertices].map((v) => crossSection(v, y));
   const peak = Math.max(...series.map((a) => Math.max(...a)));
   ctx.clearRect(0, 0, 820, 240);
@@ -974,5 +1044,10 @@ function plotSection(vertices, baseline, policy) {
     const d = a[80] - (a[60] + a[100]) / 2;
     return Number.isFinite(d) && a[80] > 75 ? d.toFixed(1) : "—";
   };
-  $("rise").textContent = "中线突出量　" + rise(series[1]) + " → " + rise(series[2]);
+  // Very near the tip the section is too narrow for the ±10 comparison.
+  const center = (a) => (Number.isFinite(a[80]) && a[80] > 75 ? a[80].toFixed(1) : "—");
+  $("rise").textContent =
+    rise(series[2]) === "—" || rise(series[1]) === "—"
+      ? "中线深度　" + center(series[1]) + " → " + center(series[2])
+      : "中线突出量　" + rise(series[1]) + " → " + rise(series[2]);
 }
