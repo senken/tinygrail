@@ -219,6 +219,8 @@ export function sourceLash(c, e, src, side, w, y, l, r) {
   c.rotate(rad(e.lashAngle));
   c.scale(w / 35, 1);
   if (src.vector) {
+    // Preserve a soft ink edge at the viewing resolution of the sheet.
+    c.filter = "blur(" + 0.29 * Math.abs(c.getTransform().d) + "px)";
     vectorLash(c, src.vector, e, y, l, r);
     c.restore();
     return;
@@ -258,7 +260,7 @@ export function sourceLash(c, e, src, side, w, y, l, r) {
   c.beginPath();
   c.moveTo(17, corner - 3 * e.join);
   c.quadraticCurveTo(tip - 1, corner, tip + 2, corner);
-  c.quadraticCurveTo(18, corner + 3, 16, corner + 9 * e.join);
+  c.quadraticCurveTo(18, corner + 3, 16 - e.taper, corner + 5 * e.join + e.tail);
   c.quadraticCurveTo(17, corner + 4, 16, corner);
   c.fill();
   c.beginPath();

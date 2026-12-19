@@ -727,7 +727,7 @@ $("base").onchange = () => load($("base").value);
 $("save").onclick = () => {
   if (!state) return;
   const data = {
-    version: 4,
+    version: 5,
     paint: editor.save(),
     base: $("base").value,
     params,
@@ -753,7 +753,10 @@ $("file").onchange = async (e) => {
   try {
     const d = JSON.parse(await e.target.files[0].text());
     if (
-      !(d.version === 1 || ([2, 3, 4].includes(d.version) && editor.valid(d.paint, d.version))) ||
+      !(
+        d.version === 1 ||
+        ([2, 3, 4, 5].includes(d.version) && editor.valid(d.paint, d.version))
+      ) ||
       ![...$("base").options].some((o) => o.value === d.base) ||
       !fields.every(
         ([k, , l, h]) => Number.isFinite(d.params[k]) && d.params[k] >= l && d.params[k] <= h

@@ -134,11 +134,17 @@ export function lashPath(trace, e, y, l, r) {
   for (const [x, a, b] of trace) {
     const t = clamp((x - 9) / 8),
       u = clamp(-x / 16);
-    const mid = (a + b) / 2 + (l - y - 4.5) * u + (r - y - 6.2 + e.sweep) * t;
+    const mid =
+      (a + b) / 2 -
+      e.crest * Math.max(0, 1 - (x / 13) ** 2) +
+      (l - y - 4.5) * u +
+      (r - y - 6.2 + e.sweep) * t;
     const half =
-      ((Math.max(0.1, (b - a) / 2) * e.lash) / 5.8) * (1 + t * (e.join - 1)) * (0.85 - 0.24 * t);
-    high.push([x, mid - half]);
-    low.push([x, mid + half]);
+      ((Math.max(0.1, (b - a) / 2) * e.lash) / 5.8) *
+      (1 + t * (e.join - 1)) *
+      (0.85 - e.taper * 0.68 * t);
+    high.push([x, mid - half * (1 - u * e.innerThin)]);
+    low.push([x, mid + half * (1 - u * e.innerThin)]);
   }
   const start = [-16, l - y];
   high[0][1] = 0.65 * high[0][1] + 0.35 * start[1];
@@ -147,7 +153,9 @@ export function lashPath(trace, e, y, l, r) {
   low.unshift(start);
   const tip = high.at(-1)[1],
     end = low.at(-1)[1];
-  const corner = end + 3.6 * e.join;
+  const corner = end + e.tail;
+  const outer = 19 + e.wing;
+  const turn = 17 + Math.min((outer - 17) * 0.6, 1.6 + 1.15 * e.join);
   return (
     "M" +
     start.join(" ") +
@@ -155,17 +163,10 @@ export function lashPath(trace, e, y, l, r) {
     " Q19 " +
     (tip + 2) +
     " " +
-    (19 + e.wing) +
+    outer +
     " " +
     (tip + 2.2) +
-    " C20 " +
-    (tip + 3.5) +
-    " 20 " +
-    (corner - 4) +
-    " 16 " +
-    corner +
-    " Q17.4 " +
-    (end + 1.1) +
+    ` C${turn} ${tip + 3.1} ${turn + 0.4} ${end + e.tail * 0.22} ${17 - e.taper * 1.4} ${corner} Q${17.35 + e.join * 0.28} ${end + 0.8}` +
     " 17 " +
     end +
     spline(low.reverse()) +
@@ -175,9 +176,9 @@ export function lashPath(trace, e, y, l, r) {
     " Q11 " +
     (high[6][1] + 0.5) +
     " " +
-    (10 + 0.65 * e.tip) +
+    (10 + 0.82 * e.tip) +
     " " +
-    (high[6][1] - 0.68 * e.tip) +
+    (high[6][1] - 0.8 * e.tip) +
     " L11 " +
     (high[7][1] + 1.5) +
     "Z"

@@ -10,17 +10,27 @@ const groups = {
     ["bw", "眉粗", 0, 3, 1],
     ["browAngle", "眉角度 °", -40, 40],
     ["foldAngle", "褶线角度 °", -45, 45],
+    ["foldLength", "褶线长度", 0, 26, 14],
+    ["foldX", "褶线横移", -8, 8],
+    ["foldArc", "褶线弧高", 0, 4, 1],
     ["fold", "褶线距离", 0, 8, 3],
     ["lid", "上睑弧度", -5, 6],
   ],
   "眼角、眼白与睫毛": [
     ["inner", "内角高度", -5, 5],
     ["outer", "外角高度", -6, 6],
+    ["whiteIn", "眼白内收", -3, 6],
+    ["whiteOut", "眼白外收", -3, 6],
+    ["whiteLift", "下缘上提", -3, 9],
     ["white", "下睑开度", -6, 5],
     ["shadow", "眼白阴影", 0, 1, 0.55],
     ["lashAngle", "睫毛角度 °", -20, 20],
     ["join", "眼尾粗细", 0.3, 2.4, 1],
+    ["tail", "尾尖下延", 0, 9, 4],
+    ["taper", "眼尾收窄", 0, 1, 0.45],
     ["sweep", "眼尾垂度", -6, 6],
+    ["crest", "矢量睫毛弧高", -3, 3],
+    ["innerThin", "矢量内侧收细", -0.5, 0.8],
     ["lash", "上睫毛厚", 0.4, 8, 5.8],
     ["tip", "上睫毛长", 0, 7, 2.6],
     ["wing", "眼尾长度", 0, 9, 4],
@@ -238,8 +248,10 @@ export function eyeEditor(update) {
       });
       sync();
       $("fitReport").textContent =
-        "拟合时眼区 RGB 平均绝对误差（贴图，0–255） " +
-        [0, 1].map((k) => ((result[0].score[k] + result[1].score[k]) / 2).toFixed(1)).join(" → ");
+        "中央眼区 RGB 平均绝对误差（贴图，0–255） " +
+        [0, 1].map((k) => ((result[0].score[k] + result[1].score[k]) / 2).toFixed(1)).join(" → ") +
+        "　褶线角度 / 长度（画面左、右） " +
+        eyes.map((e) => e.foldAngle + "° / " + e.foldLength + " px").join("、");
     },
     save: () => ({
       enabled: $("layered").checked,
@@ -257,6 +269,20 @@ export function eyeEditor(update) {
       d.eyes.every((e) =>
         fields.every(
           ([k, , l, h]) =>
+            (version < 5 &&
+              e?.[k] === undefined &&
+              [
+                "crest",
+                "innerThin",
+                "foldLength",
+                "foldX",
+                "foldArc",
+                "whiteIn",
+                "whiteOut",
+                "whiteLift",
+                "tail",
+                "taper",
+              ].includes(k)) ||
             (version === 2 && e?.[k] === undefined && /Angle$|^join$|^sweep$/.test(k)) ||
             (Number.isFinite(e?.[k]) && e[k] >= l && e[k] <= h)
         )
@@ -358,7 +384,7 @@ function drawIris(e, side) {
   c.restore();
   for (const s of [-1, 1]) oval(w * s * 0.91, h * 0.4, e.spark, e.spark * 0.82, "#e5fbff");
 }
-function drawEye(e, pts, i, iris, closed, src) {
+function drawEye(e, pts, i, iris, closed, src, lashOnly = false) {
   const side = i ? 1 : -1;
   const at = (k) => [(pts[k + i][0] - 301) * side, pts[k + i][1]];
   const [inner, iy] = at(0),
@@ -391,13 +417,27 @@ function drawEye(e, pts, i, iris, closed, src) {
     c.restore();
     return;
   }
+  if (lashOnly) {
+    c.clearRect(-60, 120, 130, 180);
+    sourceLash(c, e, src, side, w, y, l, r);
+    c.restore();
+    return;
+  }
   const arc = `M0 ${l} C${w * 0.17} ${y - 1.5} ${w * 0.79} ${y - 1.3} ${w} ${r}`;
-  const upper = src ? `M0 ${l} C${w * 0.17} ${y - 4.2} ${w * 0.79} ${y - 4} ${w} ${r}` : arc;
+  const left = e.whiteIn,
+    right = w - e.whiteOut,
+    span = right - left;
+  const angle = rad(e.lashAngle),
+    startX = src?.vector
+      ? w * 0.48 - ((15 * w) / 35) * Math.cos(angle) - (l - y) * Math.sin(angle)
+      : left,
+    startY = src?.vector ? y - ((15 * w) / 35) * Math.sin(angle) + (l - y) * Math.cos(angle) : l;
+  const upper = `M${startX} ${startY} C${left + span * 0.17} ${y - (src ? 4.2 : 1.5)} ${left + span * 0.79} ${y - (src ? 4 : 1.3)} ${right} ${r}`;
   const opening = new Path2D(
     upper +
       (src
-        ? ` C${w - 1} ${b} ${w * 0.85} ${b} ${w * 0.48} ${b} C${w * 0.12} ${b} 0 ${b} 0 ${l}`
-        : ` C${w - 1} ${b - 4} ${w * 0.72} ${b} ${w * 0.48} ${b} Q0 ${b} 0 ${l}`)
+        ? ` C${right - 1} ${b - e.whiteLift} ${left + span * 0.73} ${b} ${left + span * 0.48} ${b} C${left + span * 0.26} ${b} ${left} ${b - e.whiteLift} ${startX} ${startY}`
+        : ` C${right - 1} ${b - 4 - e.whiteLift} ${left + span * 0.72} ${b} ${left + span * 0.48} ${b} Q${left} ${b - e.whiteLift} ${startX} ${startY}`)
   );
   c.save();
   c.clip(opening);
@@ -424,11 +464,17 @@ function drawEye(e, pts, i, iris, closed, src) {
   const t = e.lash,
     a = y - t - e.fold + 1.4;
   c.save();
-  c.translate(9, a);
+  c.translate(9 + e.foldX, a);
   c.rotate(rad(e.foldAngle));
-  c.translate(-9, -a);
-  fill(`M2 ${a + 1} q6 -3 14 0 q-7 -1 -14 0`, "#aa6b5577");
+  c.filter = `blur(${0.25 * Math.abs(c.getTransform().d)}px)`;
+  const h = e.foldLength / 2,
+    bend = e.foldArc;
+  fill(
+    `M${-h} ${bend} Q0 ${-bend - 1.25} ${h} ${bend} Q0 ${-bend + 1.25} ${-h} ${bend}`,
+    "#99564097"
+  );
   c.restore();
+
   if (src) sourceLash(c, e, src, side, w, y, l, r);
   else {
     c.save();
@@ -442,7 +488,7 @@ function drawEye(e, pts, i, iris, closed, src) {
     ink.addColorStop(1, "#421a25");
     fill(
       arc +
-        ` Q${w + e.join} ${r + 3} ${w - 2} ${r + 9 + e.sweep} L${w + e.wing} ${r + e.sweep} Q${w + 1} ${r} ${w + 1} ${r - t * 0.85 * e.join} L${w} ${r - t * 0.62 * e.join} C${w * 0.82} ${y - t - 1.1} ${w * 0.16} ${y - t - 1.1} 0 ${l}`,
+        ` Q${w + e.join - e.taper} ${r + 3} ${w - 2} ${r + 5 + e.tail + e.sweep} L${w + e.wing} ${r + e.sweep} Q${w + 1} ${r} ${w + 1} ${r - t * 0.85 * e.join} L${w} ${r - t * 0.62 * e.join} C${w * 0.82} ${y - t - 1.1} ${w * 0.16} ${y - t - 1.1} 0 ${l}`,
       ink
     );
     fill(`M${w * 0.74} ${y - 1} l${e.tip} ${-e.tip * 2} l-.6 ${e.tip * 2}Z`, ink);
@@ -459,8 +505,121 @@ function drawEye(e, pts, i, iris, closed, src) {
   c.restore();
 }
 
-// Optimize native-pixel appearance inside the eye, ignoring occluding bangs.
-// Score the composited texture, separate from VRM landmark reprojection.
+// Local image-space terms in native reference coordinates. Ignore cool bangs,
+// but keep dark outer lashes even where they overlap the hair.
+function fitContours(src, side, e, renderPatch) {
+  const fold = [],
+    lash = [],
+    upper = [],
+    white = [];
+  const mask = src.maps[4].getContext("2d").getImageData(0, 0, 48, 48).data;
+  const coverage = (r, g, b) =>
+    Math.max(0, Math.min(1, (b - r + 14) / 10)) * Math.max(0, Math.min(1, (g - 210) / 32));
+  for (const p of src.pixels) {
+    const { x, y, r, g, b } = p,
+      u = x * side,
+      t = p.j * 4;
+    if (y >= -23 && y < -18 && u >= -15 && u < 5 && r >= b && g > 114) fold.push([t, g]);
+    if (y >= -18 && y < -9 && u >= -12 && u < 14) upper.push([t, g]);
+    if (y >= -20 && y < 8 && u >= -16 && u < 24) {
+      const alpha = mask[t + 3] / 255;
+      const atTail = u > 14 && y >= -11;
+      const dark =
+        Math.max(0, Math.min(1, (112 - g) / 75)) * Math.max(0, Math.min(1, (48 - b + r) / 30));
+      lash.push([t, atTail ? Math.max(alpha, dark) : alpha, atTail ? 2 : 1]);
+    }
+    if (y >= -7 && y < 14 && Math.abs(u) > 8 && u >= -19 && u < 19 && g > 179 && b - r < 21) {
+      white.push([t, coverage(r, g, b)]);
+    }
+  }
+  // Coordinate descent on the composited patch with separate terms for the
+  // light crease, lash silhouette and the low-contrast white/skin boundary.
+  function solve(controls, loss, steps, only = false) {
+    let best = loss(renderPatch(only));
+    for (const step of steps)
+      for (const [key, gain] of Object.entries(controls)) {
+        const [, , lo, hi] = fields.find(([k]) => k === key);
+        const base = e[key];
+        let winner = base;
+        for (const sign of [-1, 1]) {
+          e[key] = +Math.min(hi, Math.max(lo, base + sign * gain * step)).toFixed(1);
+          if (e[key] === base) continue;
+          const next = loss(renderPatch(only));
+          if (next < best) {
+            best = next;
+            winner = e[key];
+          }
+        }
+        e[key] = winner;
+      }
+  }
+  const cornerPixels = src.pixels.filter(
+    (p) => p.x * side >= 15 && p.x * side <= 19 && p.y >= -4 && p.y < 5
+  );
+  const tipRow = (filter) => Math.max(-5, ...cornerPixels.filter(filter).map((p) => p.y));
+  const goalTip = tipRow((p) => p.g < 120 && p.r > p.b);
+  const lashLoss = (data) =>
+    0.002 * (tipRow((p) => data[4 * p.j + 3] > 55) - goalTip) ** 2 +
+    lash.reduce((s, [t, a, w]) => s + w * (data[t + 3] / 255 - a) ** 2, 0) / lash.length;
+  const whiteLoss = (data) =>
+    white.reduce((s, [t, v]) => s + Math.abs(v - coverage(data[t], data[t + 1], data[t + 2])), 0) /
+    Math.max(1, white.length);
+  solve(
+    {
+      lash: 1,
+      join: 0.3,
+      taper: 0.25,
+      wing: 1.5,
+      sweep: 1,
+      tail: 1.6,
+      tip: 1,
+      outer: 1,
+      inner: 1,
+      lashAngle: 2,
+      lid: 0.5,
+    },
+    (data) =>
+      lashLoss(data) +
+      0.00065 *
+        ((e.tail - 6) ** 2 +
+          (e.tip - 2.8) ** 2 +
+          (e.wing - 4) ** 2 +
+          6 * (e.join - 1) ** 2 +
+          0.8 * (e.lashAngle / 2) ** 2),
+    [1, 1, 0.6, 0.3, 0.15],
+    true
+  );
+  if (src.vector)
+    solve(
+      { crest: 0.8, innerThin: 0.22, lash: 0.65, lashAngle: 0.9, inner: 0.6 },
+      (data) =>
+        upper.reduce((s, [t, g]) => s + Math.abs(data[t + 1] - g), 0) / upper.length +
+        e.crest ** 2 +
+        e.innerThin ** 2 * 2,
+      [1, 0.7, 0.4, 0.2]
+    );
+  solve(
+    { whiteIn: 1.6, whiteOut: 1.6, whiteLift: 3, white: 0.6, shadow: 0.06 },
+    (data) =>
+      whiteLoss(data) * 100 +
+      0.1 * (e.whiteIn ** 2 + e.whiteOut ** 2) +
+      0.15 * e.white ** 2 +
+      0.03 * (e.whiteLift - 4) ** 2,
+    [1, 1, 0.5, 0.25, 0.12]
+  );
+  if (fold.length > 15) {
+    solve(
+      { fold: 0.8, foldAngle: 6, foldLength: 2, foldX: 1.5, foldArc: 0.6 },
+      (data) =>
+        fold.reduce((sum, [t, g]) => sum + (data[t + 1] - g) ** 2, 0) / fold.length +
+        4 * (e.foldLength - 12) ** 2 +
+        e.foldX ** 2,
+      [1, 1, 0.5, 0.5, 0.25, 0.1]
+    );
+  }
+}
+
+// Match iris appearance first, before fitting the surrounding contours.
 function refine(src, i, points, iris) {
   const saved = c,
     probe = document.createElement("canvas");
@@ -479,13 +638,23 @@ function refine(src, i, points, iris) {
     const keep = src.pixels.filter(
       ({ x, y }) => y >= -18 && y < 13 && x * side >= -12 && x * side < (y < -13 ? 10 : 18)
     );
-    function cost() {
+    function renderPatch(lashOnly = false) {
       c.setTransform(factor, 0, 0, factor, (24 - 30 * side) * factor, -186 * factor);
-      c.fillStyle = "#fff4eb";
+      const skin = c.createLinearGradient(0, 166, 0, 239);
+      skin.addColorStop(0, "#f7ded8");
+      skin.addColorStop(0.48, "#fff7f1");
+      skin.addColorStop(1, "#fff0e6");
+      c.fillStyle = skin;
       c.fillRect(-80, 180, 160, 60);
-      drawEye(e, points, i, iris, false, src);
-      if (factor > 1) target.drawImage(probe, 0, 0, 48, 48);
-      const data = (factor > 1 ? target : c).getImageData(0, 0, 48, 48).data;
+      drawEye(e, points, i, iris, false, src, lashOnly);
+      if (factor > 1) {
+        target.clearRect(0, 0, 48, 48);
+        target.drawImage(probe, 0, 0, 48, 48);
+      }
+      return (factor > 1 ? target : c).getImageData(0, 0, 48, 48).data;
+    }
+    function cost() {
+      const data = renderPatch();
       let sum = 0;
       for (const { j, r, g, b } of keep)
         sum +=
@@ -548,9 +717,9 @@ function refine(src, i, points, iris) {
         e[k] = winner;
       }
     }
-    return best < start
-      ? { eye: e, score: [start, best] }
-      : { eye: fresh(), score: [start, start] };
+    if (best >= start) Object.assign(e, fresh());
+    fitContours(src, side, e, renderPatch);
+    return { eye: e, score: [start, cost()] };
   } finally {
     c = saved;
   }
