@@ -638,14 +638,24 @@ async function startHair() {
     $("hairGap").disabled = method !== "split";
     $("gapValue").value = method === "split" ? $("hairGap").value + " px" : "—";
     $("fringeLeaves").hidden = method !== "split";
-    split(
+    const fringe = split(
       method === "split",
       head.mesh,
       bend,
       +$("hairGap").value,
       revision,
-      ["leftLock", "centerLock", "rightLock"].map((id) => $(id).checked)
+      ["leftLock", "centerLock", "rightLock"].map((id) => $(id).checked),
+      $("searchFringe").checked
     );
+    $("fringeScore").textContent = fringe
+      ? "中央三片 · 轮廓采样平均偏差 " +
+        fringe.before.toFixed(1) +
+        " → " +
+        fringe.after.toFixed(1) +
+        " px · " +
+        fringe.trials +
+        " 次试算"
+      : "使用原贴额曲线";
     root.traverse((o) => {
       if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;
     });

@@ -1,4 +1,5 @@
 import * as T from "three";
+import { fitFringe } from "./fringe-fit.js";
 // The transparent sheet has three unevenly spaced rows. Trace occupied
 // spans so every ribbon samples its own ink, including the tapered ends.
 function lockProfiles(image) {
@@ -272,11 +273,11 @@ export function splitHair(image, groups) {
       true
     );
   }
-  let last;
-  return (active, head, bend, gap, revision, leaves) => {
+  let last, report;
+  return (active, head, bend, gap, revision, leaves, search) => {
     for (const { mesh, id } of pieces) mesh.visible = active && (id > 2 || leaves[id]);
-    const key = [revision, bend, gap].join();
-    if (!active || last === key) return;
+    const key = [revision, bend, gap, search].join();
+    if (!active || last === key) return report;
     last = key;
     const depth = frontDepth(head);
     for (const { mesh, id, params, vertices, layer } of pieces) {
@@ -311,7 +312,8 @@ export function splitHair(image, groups) {
               T.MathUtils.smoothstep(t, 0, 0.12)
             );
         }
-        p.setZ(i, next);
+        // Restore lateral positions too, so each search starts from the original guides.
+        p.setXYZ(i, x, y, next);
       }
       // Smooth depth only, preserving the front contours and UV coordinates.
       for (let pass = 0; pass < 6; pass++) {
@@ -327,9 +329,15 @@ export function splitHair(image, groups) {
           const skin = depth(p.getX(i) * sx, p.getY(i) * sy + group.position.y);
           if (Number.isFinite(skin)) p.setZ(i, Math.max(p.getZ(i), (skin + 2) / sz));
         }
+    }
+    report = search ? fitFringe(pieces, depth, bend, gap) : null;
+    for (const { mesh } of pieces) {
+      const geo = mesh.geometry,
+        p = geo.attributes.position;
       p.needsUpdate = true;
       geo.computeVertexNormals();
       geo.computeBoundingSphere();
     }
+    return report;
   };
 }
