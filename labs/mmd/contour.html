@@ -233,6 +233,7 @@
           >200</output
         ></label
       >
+      <label><input type="checkbox" id="frontSource" checked /> 六视图正面贴图</label>
       <label><input type="checkbox" id="features" checked /> 五官位置拟合</label
       ><label><input type="checkbox" id="turn" /> 视角贴图补偿</label
       ><label><input type="checkbox" id="pair" /> 并排对照（左模型 / 右设定）</label
@@ -309,6 +310,24 @@
       <button id="estimate1"></button> <small id="refNote"></small>
     </div>
     <canvas id="preview" width="880" height="880" hidden></canvas>
+    <details id="atlasPanel">
+      <summary>检查正面五官贴图 · 分层开关</summary>
+      <div class="row" id="layerSwitches">
+        <label><input type="checkbox" value="brows" checked /> 眉毛</label>
+        <label><input type="checkbox" value="eyes" checked /> 双眼与睫毛</label>
+        <label><input type="checkbox" value="nose" checked /> 鼻尖</label>
+        <label><input type="checkbox" value="mouth" checked /> 嘴巴</label>
+        <label><input type="checkbox" value="blush" checked /> 腮红</label>
+        <small>图层开关仅作用于六视图正面贴图。取消「六视图正面贴图」可对照旧版。</small>
+      </div>
+      <canvas
+        id="atlasView"
+        width="640"
+        height="414"
+        style="max-width: 640px; margin: 10px auto"
+        aria-label="五官纹理放大预览"
+      ></canvas>
+    </details>
     <details id="sections">
       <summary>鼻下至下巴 · 横截面与权重</summary>
       <div class="row">

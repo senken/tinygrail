@@ -1,6 +1,13 @@
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { adapt, eyeSurface, facePaint, paintedIndex, irisOffsets } from "./face-study.js";
+import {
+  adapt,
+  eyeSurface,
+  facePaint,
+  frontPaint,
+  paintedIndex,
+  irisOffsets,
+} from "./face-study.js";
 const faceIds = new Map();
 let study;
 const $ = (id) => document.getElementById(id);
@@ -426,6 +433,7 @@ function turnPaint(v) {
     $("turn").checked && !$("holdout").checked ? v.s * (1 - Math.abs(v.c)) ** 3 : 0
   );
 }
+const referencePaint = { value: 1 };
 function preparePaint(map, skinMap) {
   for (const p of parts) {
     if (!p.skin) continue;
@@ -452,6 +460,7 @@ function preparePaint(map, skinMap) {
     p.paint.onBeforeCompile = (s) => {
       if (p.face) {
         s.uniforms.yaw = yaw;
+        s.uniforms.referencePaint = referencePaint;
         if (s.defines?.SPHERICAL_EYE) {
           s.vertexShader =
             "attribute float toRim; varying float interior;\n" +
@@ -462,7 +471,7 @@ function preparePaint(map, skinMap) {
           s.fragmentShader = "varying float interior;\n" + s.fragmentShader;
         }
         s.fragmentShader =
-          "uniform vec2 yaw;\n" +
+          "uniform vec2 yaw; uniform float referencePaint;\n" +
           s.fragmentShader.replace(
             "#include <map_fragment>",
             `
@@ -475,13 +484,13 @@ function preparePaint(map, skinMap) {
     // Keep the eyelids fixed. Fade the optional gaze bias out before the rim.
     shift=(yaw.x*10.+yaw.y*3.)*smoothstep(.03,.91,interior);
     #endif
-    vec2 coord=vMapUv+vec2(-shift,5.)/512.;
+    vec2 coord=vMapUv+vec2(-shift,5.*(1.-referencePaint))/512.;
     // Fade samples outside the eye instead of bending the lower iris toward the nose.
     coord.y=min(coord.y,296./512.);
     vec4 paint=mix(texture2D(map,vMapUv),texture2D(map,coord),eye);
     // Lift blue midtones without brightening the ink or the blush.
     float iris=smoothstep(.07,.33,paint.b-paint.r)*eye;
-    paint.rgb=mix(paint.rgb,min(vec3(1.),paint.rgb*vec3(1.05,1.22,1.4)),iris);
+    paint.rgb=mix(paint.rgb,min(vec3(1.),paint.rgb*vec3(1.05,1.22,1.4)),iris*(1.-referencePaint));
     diffuseColor*=paint;
   `
           );
@@ -880,6 +889,7 @@ function select(i) {
   $("surface").disabled = i === 2 || i === 3;
   $("net").disabled = i !== 1;
   $("pair").disabled = i !== 4;
+  $("frontSource").disabled = i !== 4;
   $("turn").disabled = i !== 4 || $("holdout").checked;
   $("blend").disabled = i !== 4;
   Array.from($("modes").children).forEach((el, j) => el.classList.toggle("active", i === j));
@@ -987,17 +997,52 @@ async function run() {
     refit(true);
     draw();
   };
-  try {
-    const { map, skinMap, hd } = await facePaint();
-    preparePaint(map, skinMap);
-    $("info").textContent = hd
-      ? "原稿 4× 虹膜 · 矢量眼部 · 重绘眉鼻口"
-      : "原稿虹膜 · 未找到 4× 缓存";
-    mode = 4;
-  } catch (e) {
-    $("error").textContent = "重建贴图不可用，请检查 sheet.jpg。" + e.message;
-    $("modes").lastElementChild.disabled = true;
+  const front = frontPaint(views[0].bg, top);
+  const switches = Array.from($("layerSwitches").querySelectorAll("input"));
+  function compose() {
+    front.compose(new Set(switches.filter((el) => el.checked).map((el) => el.value)));
+    const ctx = $("atlasView").getContext("2d");
+    ctx.drawImage(front.atlas, 96, 150, 320, 207, 0, 0, 640, 414);
   }
+  compose();
+  preparePaint(front.map, front.skinMap);
+  mode = 4;
+  let oldPaint;
+  function usePaint(source) {
+    const face = parts.find((p) => p.face);
+    face.paint.map = face.cap.map = source.map;
+    face.lids.map = source.skinMap;
+    referencePaint.value = source === front ? 1 : 0;
+    $("info").textContent =
+      source === front
+        ? "六视图正面 · 原色分层"
+        : source.hd
+          ? "三视图 · 4× 虹膜与矢量眼部"
+          : "三视图 · 矢量眼部";
+  }
+  usePaint(front);
+  $("layerSwitches").onchange = () => {
+    compose();
+    draw();
+  };
+  $("frontSource").onchange = async () => {
+    $("error").textContent = "";
+    if (!$("frontSource").checked) {
+      $("info").textContent = "加载三视图贴图…";
+      try {
+        oldPaint ??= facePaint();
+        const source = await oldPaint;
+        if ($("frontSource").checked) return;
+        usePaint(source);
+      } catch (e) {
+        oldPaint = null;
+        $("frontSource").checked = true;
+        usePaint(front);
+        $("error").textContent = "旧版贴图加载失败。" + e.message;
+      }
+    } else usePaint(front);
+    draw();
+  };
   let partial;
   $("holdout").onchange = () => {
     if ($("holdout").checked) partial ??= solve(views.filter((v) => Math.abs(v.angle) !== 45));
@@ -1067,6 +1112,10 @@ async function run() {
     $("pair").checked = false;
     $("target").checked = false;
     $("mix").value = 100;
+    $("frontSource").checked = true;
+    for (const el of switches) el.checked = true;
+    compose();
+    usePaint(front);
     $("grid").classList.remove("focus");
     for (const el of $("grid").children) el.hidden = false;
     select($("modes").lastElementChild.disabled ? 0 : 4);

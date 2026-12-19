@@ -68,6 +68,67 @@ export function adapt(base, ids, views, training) {
   return { xyz };
 }
 
+// Registered front cell. Paths isolate features from the ear and head
+// outlines. Mirror only the masks, never the sampled artwork.
+export function frontPaint(cell, crown) {
+  const size = 512;
+  const layers = [];
+  function add(group, path, blur, both = true) {
+    const layer = document.createElement("canvas");
+    layer.width = layer.height = size;
+    const ctx = layer.getContext("2d");
+    ctx.filter = "blur(" + blur + "px)";
+    for (const sign of both ? [1, -1] : [1]) {
+      ctx.setTransform(sign, 0, 0, 1, sign === 1 ? 0 : size, 0);
+      ctx.fill(new Path2D(path));
+    }
+    ctx.resetTransform();
+    ctx.filter = "none";
+    // Keep the blush feather below the bottom lash, even with eyes hidden.
+    if (group === "blush") {
+      const fade = ctx.createLinearGradient(0, 291, 0, 300);
+      fade.addColorStop(0, "transparent");
+      fade.addColorStop(1, "black");
+      ctx.globalCompositeOperation = "destination-in";
+      ctx.fillStyle = fade;
+      ctx.fillRect(0, 0, size, size);
+    }
+    ctx.globalCompositeOperation = "source-in";
+    ctx.drawImage(cell, 0, -crown);
+    layers.push({ group, layer });
+  }
+  add("blush", "M151 294 Q178 301 210 290 L217 321 Q185 333 163 318Z", 6);
+  add("brows", "M116 189 Q166 147 218 157 L234 180 Q192 167 125 195Z", 3);
+  add(
+    "eyes",
+    "M114 243 L129 225 Q211 182 227 220 L231 251 Q219 299 175 293 Q153 290 138 268 L114 249Z",
+    1.4
+  );
+  add("nose", "M246 292 H268 V311 H246Z", 2, false);
+  add("mouth", "M236 330 H278 V350 H236Z", 2, false);
+  const atlas = document.createElement("canvas");
+  atlas.width = atlas.height = size;
+  const ctx = atlas.getContext("2d");
+  // Resample once at the renderer's 2x resolution to reduce softening
+  // of the one-pixel strokes when sampling the UVs on the GPU.
+  const sampled = document.createElement("canvas");
+  sampled.width = sampled.height = size * 2;
+  const output = sampled.getContext("2d");
+  output.imageSmoothingQuality = "high";
+  const map = new T.CanvasTexture(sampled);
+  map.colorSpace = T.SRGBColorSpace;
+  map.flipY = false;
+  map.anisotropy = 8;
+  function compose(enabled) {
+    ctx.fillStyle = "#ffede8";
+    ctx.fillRect(0, 0, size, size);
+    for (const { group, layer } of layers) if (enabled.has(group)) ctx.drawImage(layer, 0, 0);
+    output.drawImage(atlas, 0, 0, size * 2, size * 2);
+    map.needsUpdate = true;
+  }
+  // Identical UVs on the lids and cap keep the painted rim continuous.
+  return { map, skinMap: map, compose, atlas };
+}
 export async function facePaint() {
   const img = new Image();
   img.src = "sheet.jpg";
