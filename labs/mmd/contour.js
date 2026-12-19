@@ -1,4 +1,5 @@
 import * as T from "three";
+import { hairCards } from "./gene/study/hair-cards.js";
 import { hairStudy } from "./sheet-uv.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
@@ -578,8 +579,11 @@ async function startHair() {
   const { sin, cos, abs, PI } = Math;
   const sheet = new Image();
   sheet.src = "sheet.jpg";
-  await sheet.decode();
+  const six = new Image();
+  six.src = "gene/study/whale-hair-six.png";
+  await Promise.all([sheet.decode(), six.decode()]);
   const { root, groups, resize, conform } = hairStudy(sheet);
+  const applyCards = hairCards(six, groups);
   const cam = new T.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
   const hairClay = new T.MeshStandardMaterial({
     color: 0xaaaec2,
@@ -621,6 +625,10 @@ async function startHair() {
     }
     resize(length, $("alignHair").checked);
     conform(currentSkull);
+    const method = $("hairMethod").value;
+    $("hairBend").disabled = method === "flat" || method === "solid";
+    $("bendValue").value = $("hairBend").disabled ? "—" : $("hairBend").value + "%";
+    applyCards(method, +$("hairBend").value / 100);
     root.traverse((o) => {
       if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;
     });
@@ -646,6 +654,18 @@ async function startHair() {
       scene.background = bg;
     }
     const ref = $("hairRef").getContext("2d");
+    if (close) {
+      const angles = [0, 45, 90, -45, -90, 180];
+      const distance = (angle) => 1 - cos(((deg - angle) * PI) / 180);
+      const index = angles.reduce(
+        (best, angle, i) => (distance(angle) < distance(angles[best]) ? i : best),
+        0
+      );
+      const angle = angles[index];
+      ref.drawImage(six, (index % 3) * 512, Math.floor(index / 3) * 512, 512, 512, 0, 0, 512, 512);
+      $("hairInfo").textContent = "六视图 · " + angle + "° 参考";
+      return;
+    }
     const index = abs(deg) <= 45 ? 0 : abs(deg) < 135 ? 1 : 2;
     ref.save();
     ref.fillStyle = "white";
@@ -654,11 +674,11 @@ async function startHair() {
       ref.translate(512, 0);
       ref.scale(-1, 1);
     }
-    const span = close ? 300 : 516;
+    const span = 516;
     ref.drawImage(
       sheet,
       [301, 772, 1234][index] - span / 2,
-      (close ? 168 : 280) - span / 2,
+      280 - span / 2,
       span,
       span,
       0,
@@ -1270,6 +1290,7 @@ async function run() {
     $("pair").checked = false;
     $("target").checked = false;
     $("mix").value = 100;
+    $("hairMethod").value = "layered";
     for (const el of $("hairPanel").querySelectorAll("input")) {
       if (el.type === "checkbox") el.checked = el.defaultChecked;
       else el.value = el.defaultValue;
@@ -1285,7 +1306,7 @@ async function run() {
   };
   select(mode);
   startHair().catch((e) => {
-    $("hairInfo").textContent = "发型加载失败，请检查 sheet.jpg。" + e.message;
+    $("hairInfo").textContent = "发型加载失败，请检查三视图和带发六视图。" + e.message;
   });
 }
 run().catch((e) => {

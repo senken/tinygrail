@@ -240,6 +240,19 @@
         max-width: 170px;
       }
     }
+    #hairPanel button {
+      padding: 6px 7px;
+    }
+    #hairMethod {
+      padding: 6px;
+      border-radius: 6px;
+      background: #283f62;
+      color: white;
+      border: 1px solid #48638c;
+    }
+    #hairBend {
+      width: 100px;
+    }
   </style>
   <main>
     <header>
@@ -275,6 +288,22 @@
           aria-label="试戴头发，左右拖动转头"
         ></canvas>
         <div>
+          <div class="row">
+            <label
+              >前发与侧发
+              <select id="hairMethod">
+                <option value="solid">旧版厚发束</option>
+                <option value="flat">平薄片</option>
+                <option value="curved">双边曲面</option>
+                <option value="layered" selected>分层曲面</option>
+              </select></label
+            >
+            <label
+              >弯曲 <input type="range" min="50" max="125" value="100" id="hairBend" /><output
+                id="bendValue"
+              ></output
+            ></label>
+          </div>
           <div class="row"><b>拖动转头</b><output id="hairDegrees"></output></div>
           <input
             id="hairAngle"
@@ -286,8 +315,9 @@
             style="width: 100%"
           />
           <div class="row">
-            <button data-yaw="0">正面</button><button data-yaw="45">45°</button
-            ><button data-yaw="90">侧面</button><button data-yaw="180">背面</button>
+            <button data-yaw="-90">-90°</button><button data-yaw="-45">-45°</button
+            ><button data-yaw="0">正面</button><button data-yaw="45">45°</button
+            ><button data-yaw="90">90°</button><button data-yaw="180">背面</button>
           </div>
           <div class="row">
             <label><input type="checkbox" id="hairClose" checked /> 放大头部</label
@@ -312,8 +342,9 @@
             ><label><input type="checkbox" id="stand" checked />展示台</label>
           </div>
           <label><input type="checkbox" id="alignHair" checked /> 侧面与背面轮廓拟合</label>
-          <p id="hairInfo">正在读取三视图…</p>
-          <canvas id="hairRef" width="512" height="512" aria-label="鲸蓝三视图发型参考"></canvas>
+          <p><a href="gene/study/whale-hair-six.png" target="_blank">查看带发六视图 ↗</a></p>
+          <p id="hairInfo">正在加载发型参考…</p>
+          <canvas id="hairRef" width="512" height="512" aria-label="鲸蓝发型参考"></canvas>
           <small>发型只在试戴区显示，不参与下方六视图测量。</small>
         </div>
       </div>
