@@ -434,6 +434,8 @@ function turnPaint(v) {
   );
 }
 const referencePaint = { value: 1 };
+let eyeTargets;
+let inspectRim;
 function preparePaint(map, skinMap) {
   for (const p of parts) {
     if (!p.skin) continue;
@@ -733,10 +735,12 @@ function draw() {
     ? skullFit($("holdout").checked ? views.filter((v) => Math.abs(v.angle) !== 45) : views, inset)
     : null;
   const shape = (v) => dome($("cheeks").checked ? fitCheeks(v, strength) : v, fit);
-  const mapped = shape(current.xyz);
+  let mapped = shape(current.xyz);
   const painted = mode === 4;
   $("net").disabled = mode !== 1 || !$("surface").checked;
   const active = $("surface").checked && mode !== 2 && mode !== 3;
+  $("fitEyes").disabled = !active || !eyeTargets || !$("features").checked;
+  if (!$("fitEyes").disabled && $("fitEyes").checked) mapped = patch.fit(mapped, eyeTargets);
   const radius = Number($("radius").value);
   $("radius").disabled = !active;
   $("radiusValue").value = radius;
@@ -764,6 +768,7 @@ function draw() {
     const face = patch.update(xyz, mapped, radius);
     for (let i = 0; i < face.length; i++) xyz[faceIndex(i)] = face[i];
   }
+  if ($("atlasPanel").open) inspectRim(active);
   if (mode === 1 || mode === 2 || painted) {
     for (const p of parts) {
       const { mesh, offset, mat, skin } = p;
@@ -1001,15 +1006,43 @@ async function run() {
   const switches = Array.from($("layerSwitches").querySelectorAll("input"));
   function compose() {
     front.compose(new Set(switches.filter((el) => el.checked).map((el) => el.value)));
+  }
+  inspectRim = function (active) {
     const ctx = $("atlasView").getContext("2d");
     ctx.drawImage(front.atlas, 96, 150, 320, 207, 0, 0, 640, 414);
-  }
+    const enabled = active && eyeTargets;
+    $("showRim").disabled = !enabled;
+    if (!enabled) {
+      $("eyeCoverage").textContent = "请选用六视图正面贴图并启用眼白球面";
+      return;
+    }
+    const uv = patch.geo.attributes.uv;
+    const results = patch.loops.map((ids, i) => {
+      const ring = ids.map((id) => [uv.getX(id) * 512 - 256, uv.getY(id) * 512]);
+      const poly = new Path2D();
+      ring.forEach(([x, y]) => poly.lineTo((x + 160) * 2, (y - 150) * 2));
+      poly.closePath();
+      if ($("showRim").checked) {
+        ctx.strokeStyle = "#008677";
+        ctx.lineWidth = 2;
+        ctx.stroke(poly);
+      }
+      const { samples } = eyeTargets[i];
+      const count = samples.filter(([x, y]) =>
+        ctx.isPointInPath(poly, (x + 160) * 2, (y - 150) * 2)
+      ).length;
+      return ((100 * count) / samples.length).toFixed(1) + "%";
+    });
+    $("eyeCoverage").textContent = "眼内采样点覆盖率（左 / 右） " + results.join(" / ");
+  };
+  $("atlasPanel").ontoggle = $("showRim").onchange = draw;
   compose();
   preparePaint(front.map, front.skinMap);
   mode = 4;
   let oldPaint;
   function usePaint(source) {
     const face = parts.find((p) => p.face);
+    eyeTargets = source.targets;
     face.paint.map = face.cap.map = source.map;
     face.lids.map = source.skinMap;
     referencePaint.value = source === front ? 1 : 0;
@@ -1068,6 +1101,7 @@ async function run() {
     "turn",
     "pair",
     "surface",
+    "fitEyes",
     "net",
     "radius",
     "fair",
@@ -1107,12 +1141,14 @@ async function run() {
     $("blend").value = 0;
     $("turn").checked = false;
     $("surface").checked = true;
+    $("fitEyes").checked = true;
     $("radius").value = 200;
     $("net").checked = false;
     $("pair").checked = false;
     $("target").checked = false;
     $("mix").value = 100;
     $("frontSource").checked = true;
+    $("showRim").checked = true;
     for (const el of switches) el.checked = true;
     compose();
     usePaint(front);

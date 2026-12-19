@@ -225,7 +225,8 @@
       ><button id="reset">复位</button>
     </nav>
     <div class="row" style="margin-top: 12px">
-      <label><input type="checkbox" id="surface" checked /> 眼白球面</label>
+      <label><input type="checkbox" id="surface" checked /> 眼白球面</label
+      ><label><input id="fitEyes" type="checkbox" checked /> 眼眶跟随贴图</label>
       <label><input type="checkbox" id="net" /> 白模 UV 网格</label>
       <label
         >球面半径 <input type="range" min="150" max="330" value="200" step="5" id="radius" /><output
@@ -319,6 +320,10 @@
         <label><input type="checkbox" value="mouth" checked /> 嘴巴</label>
         <label><input type="checkbox" value="blush" checked /> 腮红</label>
         <small>图层开关仅作用于六视图正面贴图。取消「六视图正面贴图」可对照旧版。</small>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="showRim" checked /> 叠加眼白球面 UV 边界</label
+        ><b id="eyeCoverage"></b>
       </div>
       <canvas
         id="atlasView"

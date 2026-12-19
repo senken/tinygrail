@@ -68,6 +68,102 @@ export function adapt(base, ids, views, training) {
   return { xyz };
 }
 
+// Detect the cool white and blue eye interior on this registered sheet.
+// Reject isolated highlights outside the eye and bridge warm pupil glints
+// with convex support lines. Coordinates are in the head's front UV plane.
+function traceOpening(canvas, side) {
+  const data = canvas.getContext("2d").getImageData(0, 0, 512, 512).data;
+  const samples = [];
+  for (let y = 228; y <= 289; y++) {
+    const row = [];
+    for (let x = 33; x <= 119; x++) {
+      const u = 256 + (side > 0 ? x : -x - 1);
+      const j = (y * 512 + u) * 4;
+      const r = data[j],
+        g = data[j + 1],
+        b = data[j + 2];
+      if (
+        data[j + 3] > 160 &&
+        ((b - r > 14 && b > 50) ||
+          (b > 175 && b >= r - 2 && b > g + 1) ||
+          (b > 244 && g > 244 && r > 244))
+      )
+        row.push(x);
+    }
+    if (row.length < 15) continue;
+    for (const x of row)
+      if (row.filter((u) => Math.abs(u - x) <= 5).length >= 5)
+        samples.push([side * (x + 0.5), y + 0.5]);
+  }
+  if (samples.length < 1000) return null;
+  const center = [0, 1].map((k) => samples.reduce((sum, p) => sum + p[k], 0) / samples.length);
+  const planes = Array.from({ length: 96 }, (_, i) => {
+    const a = (i * Math.PI) / 48,
+      u = Math.cos(a),
+      v = Math.sin(a);
+    let h = 0;
+    for (const [x, y] of samples) h = Math.max(h, (x - center[0]) * u + (y - center[1]) * v);
+    return [u, v, h + 3.2];
+  });
+  return { center, planes, samples };
+}
+
+// Carry the existing rim vertices along rays in cyclic order, keeping
+// their connectivity and spreading displacement into adjacent lid rings.
+function fitOpening(vertices, points, offset, count, loops, targets) {
+  const out = vertices.slice();
+  for (const [eye, ids] of loops.entries()) {
+    const {
+      center: [cx, cy],
+      planes,
+    } = targets[eye];
+    const rim = ids.map((id) => vertices[offset + id]);
+    const {
+      x: ox,
+      y: oy,
+      normal,
+    } = socketPlane(
+      ids.map((id) => id + offset),
+      vertices
+    );
+    const moves = rim.map(([x, y]) => {
+      const dx = x - ox,
+        dy = y - oy;
+      const scale = 1 / Math.max(...planes.map(([u, v, h]) => (dx * u + dy * v) / h));
+      return [cx + scale * dx - x, cy + scale * dy - y];
+    });
+    for (let i = offset; i < offset + count; i++) {
+      const [x, y, z] = vertices[i];
+      if (x * cx <= 0 || z < 70 || y < 170 || y > 330) continue;
+      let total = 0,
+        dx = 0,
+        dy = 0,
+        dist = Infinity;
+      for (let j = 0; j < rim.length; j++) {
+        const [u, v, w] = rim[j];
+        const d = (x - u) ** 2 + (y - v) ** 2 + (z - w) ** 2;
+        dist = Math.min(dist, d);
+        const weight = Math.exp(-d / 80);
+        total += weight;
+        dx += weight * moves[j][0];
+        dy += weight * moves[j][1];
+      }
+      if (dist >= 32 ** 2) continue;
+      const weight =
+        (T.MathUtils.smoothstep(points[i][2], 92, 108) *
+          (1 - T.MathUtils.smoothstep(Math.sqrt(dist), 4, 32))) /
+        total;
+      // Slide along the tilted socket instead of pulling out the far cheek.
+      out[i] = [
+        x + dx * weight,
+        y + dy * weight,
+        z - (weight * (normal.x * dx + normal.y * dy)) / normal.z,
+      ];
+    }
+  }
+  return out;
+}
+
 // Registered front cell. Paths isolate features from the ear and head
 // outlines. Mirror only the masks, never the sampled artwork.
 export function frontPaint(cell, crown) {
@@ -127,7 +223,9 @@ export function frontPaint(cell, crown) {
     map.needsUpdate = true;
   }
   // Identical UVs on the lids and cap keep the painted rim continuous.
-  return { map, skinMap: map, compose, atlas };
+  const eyes = layers.find((l) => l.group === "eyes").layer;
+  const targets = [-1, 1].map((side) => traceOpening(eyes, side));
+  return { map, skinMap: map, compose, atlas, targets: targets.every(Boolean) ? targets : null };
 }
 export async function facePaint() {
   const img = new Image();
@@ -295,7 +393,7 @@ export function irisOffsets(view) {
 
 // Fit a shallow spherical cap to a tilted opening. Find its normal by
 // regressing rim depth on x,y, then align the sphere to the mean rim depth.
-function cap(loop, list, radius) {
+function socketPlane(loop, list) {
   const avg = (fn) => loop.reduce((s, i) => s + fn(list[i]), 0) / loop.length;
   const x = avg((p) => p[0]),
     y = avg((p) => p[1]),
@@ -307,11 +405,16 @@ function cap(loop, list, radius) {
     yz = avg((p) => (p[1] - y) * (p[2] - z));
   const det = xx * yy - xy * xy;
   const normal = new T.Vector3((xy * yz - yy * xz) / det, (xy * xz - xx * yz) / det, 1).normalize();
+  return { x, y, z, normal };
+}
+function cap(loop, list, radius) {
+  const { x, y, z, normal } = socketPlane(loop, list);
   const cx = x - radius * normal.x,
     cy = y - radius * normal.y;
   const root = (u, v) => Math.sqrt(radius * radius - (u - cx) ** 2 - (v - cy) ** 2);
   // One unit of clearance at the lid plane (head height is 396).
-  const cz = z - avg((p) => root(p[0], p[1])) + 1;
+  const cz =
+    z - loop.reduce((sum, id) => sum + root(list[id][0], list[id][1]), 0) / loop.length + 1;
   return { x, y, depth: (u, v) => cz + root(u, v) };
 }
 
@@ -394,5 +497,11 @@ export function eyeSurface(part, points) {
     geo.computeVertexNormals();
     return local;
   }
-  return { geo, update, patchStart };
+  return {
+    geo,
+    update,
+    patchStart,
+    loops,
+    fit: (vertices, targets) => fitOpening(vertices, points, offset, n, loops, targets),
+  };
 }
