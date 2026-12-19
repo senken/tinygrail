@@ -63,13 +63,7 @@ export function adapt(base, ids, views, training) {
     const X = x + Math.sign(x) * d[0] * f * T.MathUtils.smoothstep(ax, 0, 13),
       Y = y + d[1] * f;
     const Z = z + d[2] * f * (0.12 + 0.43 * T.MathUtils.smoothstep(ax, 20, 48));
-    // Blend the eyelid rims onto a curved patch to avoid kinks at the filled socket.
-    const w =
-      T.MathUtils.smoothstep(z, 65, 104) *
-      (1 - T.MathUtils.smoothstep(Math.abs(Y - 253), 28, 59)) *
-      T.MathUtils.smoothstep(ax, 14, 39) *
-      (1 - T.MathUtils.smoothstep(ax, 102, 128));
-    return [X, Y, T.MathUtils.lerp(Z, 151 - 0.0047 * X * X, w * 0.86)];
+    return [X, Y, Z];
   });
   return { xyz };
 }
@@ -84,6 +78,7 @@ export async function facePaint() {
   c.setTransform(4, 0, 0, 4, 1024, 0);
   c.fillStyle = "#ffede8";
   c.fillRect(-256, 0, 512, 512);
+  const layers = [];
   for (const i of [0, 1]) {
     const side = i ? 1 : -1;
     const source = extractEye(img, i);
@@ -123,7 +118,7 @@ export async function facePaint() {
       hr: 1.97,
       lower: 0.25,
     };
-    drawArt(c, art, e, side, {
+    const params = {
       inner: 11,
       outer: 50,
       iy: 209,
@@ -135,7 +130,8 @@ export async function facePaint() {
       bx: 32,
       by: 171,
       iris: -27,
-    });
+    };
+    layers.push({ art, e, side, params, transform: c.getTransform() });
     c.restore();
   }
   atlas?.close();
@@ -145,16 +141,28 @@ export async function facePaint() {
   c.fill();
   c.fillStyle = "#542029";
   c.fill(new Path2D("M-10 340 Q-8 335 0 338 Q8 335 10 340 Q0 338 -10 340Z"));
-  const map = new T.CanvasTexture(canvas);
-  map.colorSpace = T.SRGBColorSpace;
-  map.flipY = false;
-  map.anisotropy = 8;
-  map.minFilter = T.LinearFilter;
-  return { map, hd: !!atlas };
+  // The face keeps brows, lashes and folds. Only the cap samples sclera and iris.
+  function texture(white) {
+    const layer = document.createElement("canvas");
+    layer.width = layer.height = canvas.width;
+    const ctx = layer.getContext("2d");
+    ctx.drawImage(canvas, 0, 0);
+    for (const { art, e, side, params, transform } of layers) {
+      ctx.setTransform(transform);
+      drawArt(ctx, white ? art : { ...art, white: [], lower: [], line: [] }, e, side, params);
+    }
+    const map = new T.CanvasTexture(layer);
+    map.colorSpace = T.SRGBColorSpace;
+    map.flipY = false;
+    map.anisotropy = 8;
+    map.minFilter = T.LinearFilter;
+    return map;
+  }
+  return { map: texture(true), skinMap: texture(false), hd: !!atlas };
 }
 
-// Close the two socket boundaries and the lip slit only for the painted surface.
-export function paintedIndex(geo, xyz, offset) {
+// Trace the actual open edges of the compacted VRoid skin.
+function openings(geo, xyz, offset) {
   const idx = geo.index.array,
     edges = new Map();
   for (let i = 0; i < idx.length; i++) {
@@ -163,8 +171,7 @@ export function paintedIndex(geo, xyz, offset) {
       key = Math.min(a, b) * geo.attributes.position.count + Math.max(a, b);
     if (!edges.delete(key)) edges.set(key, [a, b]);
   }
-  const filled = Array.from(idx);
-  for (const side of [-1, 0, 1]) {
+  return [-1, 0, 1].map((side) => {
     const ring = [...edges.values()].filter(([i]) => {
       const [x, y, z] = xyz[offset + i];
       return side
@@ -172,9 +179,16 @@ export function paintedIndex(geo, xyz, offset) {
         : Math.abs(x) < 35 && y > 320 && y < 362 && z > 120;
     });
     if (!ring.length) throw Error("基础脸模边界不匹配");
-    const pivot = ring[0][0];
-    for (const [a, b] of ring) if (a !== pivot && b !== pivot) filled.push(pivot, b, a);
-  }
+    return ring;
+  });
+}
+function seal(filled, ring) {
+  const pivot = ring[0][0];
+  for (const [a, b] of ring) if (a !== pivot && b !== pivot) filled.push(pivot, b, a);
+}
+export function paintedIndex(geo, xyz, offset) {
+  const filled = Array.from(geo.index.array);
+  for (const ring of openings(geo, xyz, offset)) seal(filled, ring);
   return new T.Uint16BufferAttribute(filled, 1);
 }
 // Blue-pixel centroids measured on rendered pixels rather than vertex proxies.
@@ -218,83 +232,62 @@ export function irisOffsets(view) {
   });
 }
 
-// Directed skin loops on base-female.vrm, outside the canthi, crease and lash tips.
-// Triangle removal uses connectivity only, so the holdout fit has identical topology.
-const rims = [
-  [
-    1590, 1593, 1506, 1499, 1492, 1483, 1477, 1475, 1472, 1473, 1268, 1256, 1257, 1260, 1263, 1264,
-    1270, 1283, 1289, 1587, 1589,
-  ],
-  [
-    1638, 1370, 1369, 1388, 1384, 1387, 1389, 1398, 1401, 1410, 1420, 1434, 1436, 1441, 1484, 1490,
-    1504, 1507, 1597, 1610, 1630,
-  ],
-];
+// Fit a shallow spherical cap to a tilted opening. Find its normal by
+// regressing rim depth on x,y, then align the sphere to the mean rim depth.
+function cap(loop, list, radius) {
+  const avg = (fn) => loop.reduce((s, i) => s + fn(list[i]), 0) / loop.length;
+  const x = avg((p) => p[0]),
+    y = avg((p) => p[1]),
+    z = avg((p) => p[2]);
+  const xx = avg((p) => (p[0] - x) ** 2),
+    yy = avg((p) => (p[1] - y) ** 2);
+  const xy = avg((p) => (p[0] - x) * (p[1] - y));
+  const xz = avg((p) => (p[0] - x) * (p[2] - z)),
+    yz = avg((p) => (p[1] - y) * (p[2] - z));
+  const det = xx * yy - xy * xy;
+  const normal = new T.Vector3((xy * yz - yy * xz) / det, (xy * xz - xx * yz) / det, 1).normalize();
+  const cx = x - radius * normal.x,
+    cy = y - radius * normal.y;
+  const root = (u, v) => Math.sqrt(radius * radius - (u - cx) ** 2 - (v - cy) ** 2);
+  // One unit of clearance at the lid plane (head height is 396).
+  const cz = z - avg((p) => root(p[0], p[1])) + 1;
+  return { x, y, depth: (u, v) => cz + root(u, v) };
+}
 
-export function eyeSurface(part, ids, points) {
+export function eyeSurface(part, points) {
   const { offset, mesh } = part,
     n = part.uv.count;
-  const index = paintedIndex(mesh.geometry, points, offset).array;
-  const loops = rims.map((loop) => loop.map((id) => ids.get(id) - offset));
-  const directed = new Map(),
-    cut = new Set();
-  function eachEdge(i, fn) {
-    for (let j = 0; j < 3; j++) fn(index[i + j], index[i + ((j + 1) % 3)]);
-  }
-  for (let i = 0; i < index.length; i += 3) eachEdge(i, (a, b) => directed.set(a * n + b, i));
-  const stack = [];
-  for (const loop of loops)
-    loop.forEach((a, j) => {
-      const b = loop[(j + 1) % loop.length];
-      if (!directed.has(a * n + b) || !directed.has(b * n + a))
-        throw Error("眼区边界与基础模型不匹配");
-      directed.delete(a * n + b);
-      stack.push(directed.get(b * n + a));
-    });
-  while (stack.length) {
-    const i = stack.pop();
-    if (cut.has(i)) continue;
-    cut.add(i);
-    eachEdge(i, (a, b) => {
-      const other = directed.get(b * n + a);
-      if (other !== undefined) stack.push(other);
-    });
-  }
-  if (cut.size < 100 || cut.size > index.length / 4) throw Error("眼区拓扑异常");
-  const triangles = [];
-  for (let i = 0; i < index.length; i += 3)
-    if (!cut.has(i)) triangles.push(index[i], index[i + 1], index[i + 2]);
+  const [left, mouth, right] = openings(mesh.geometry, points, offset);
+  // Every original skin triangle stays in place. Follow each directed rim
+  // exactly once and use its existing vertices for the last ring.
+  const loops = [left, right].map((edges) => {
+    const next = new Map(edges),
+      ids = [];
+    let i = edges[0][0];
+    while (next.has(i)) {
+      ids.push(i);
+      const j = next.get(i);
+      next.delete(i);
+      i = j;
+    }
+    if (i !== ids[0] || ids.length !== edges.length) throw Error("眼眶边界未闭合");
+    return ids;
+  });
+  const triangles = Array.from(mesh.geometry.index.array);
+  seal(triangles, mouth);
   const nodes = [];
-  const add = (a, b, t, r, side) => n + nodes.push({ a, b, t, r, side }) - 1;
-  // Staggered concentric rings share every edge. Reduce segment count at the
-  // pole and reuse the original boundary vertices at the temple and nose.
   const patchStart = triangles.length;
-  for (const loop of loops) {
-    const side = Math.sign(points[offset + loop[0]][0]);
-    const center = add(loop[0], loop[0], 0, 0, side);
-    let prev = [];
-    for (let row = 1; row <= 14; row++) {
-      const div = row <= 3 || row === 14 ? 1 : row <= 7 ? 2 : 3;
-      const next =
-        row === 14
-          ? loop
-          : loop.flatMap((a, i) => {
-              const b = loop[(i + 1) % loop.length];
-              return Array.from({ length: div }, (_, j) => add(a, b, j / div, row / 14, side));
-            });
-      if (!prev.length)
-        next.forEach((a, j) => triangles.push(center, next[(j + 1) % next.length], a));
-      else {
-        let u = 0,
-          v = 0;
-        while (u < prev.length || v < next.length) {
-          const a = prev[u % prev.length],
-            b = next[v % next.length];
-          if ((u + 1) * next.length <= (v + 1) * prev.length)
-            triangles.push(a, prev[++u % prev.length], b);
-          else triangles.push(a, next[++v % next.length], b);
-        }
-      }
+  for (const [eye, loop] of loops.entries()) {
+    const center = n + nodes.push({ eye, a: loop[0], r: 0 }) - 1;
+    let prev;
+    for (let row = 1; row <= 12; row++) {
+      const next = row === 12 ? loop : loop.map((a) => n + nodes.push({ eye, a, r: row / 12 }) - 1);
+      next.forEach((a, j) => {
+        const k = (j + 1) % next.length,
+          b = next[k];
+        if (!prev) triangles.push(center, b, a);
+        else triangles.push(prev[j], prev[k], a, prev[k], b, a);
+      });
       prev = next;
     }
   }
@@ -305,35 +298,31 @@ export function eyeSurface(part, ids, points) {
   const uv = new T.BufferAttribute(new Float32Array(count * 2), 2);
   geo.setAttribute("position", pos);
   geo.setAttribute("uv", uv);
+  const falloff = new Float32Array(count);
+  nodes.forEach(({ r }, i) => (falloff[n + i] = 1 - r));
+  geo.setAttribute("toRim", new T.BufferAttribute(falloff, 1));
   const colors = new Float32Array(3 * count).fill(1);
   if (mesh.geometry.attributes.color) colors.set(mesh.geometry.attributes.color.array);
   geo.setAttribute("color", new T.BufferAttribute(colors, 3));
-  const curve = (x, y) =>
-    126 -
-    0.49 * (Math.abs(x) - 72) -
-    0.00135 * (Math.abs(x) - 72) ** 2 -
-    0.0005 * (y - 254) ** 2 +
-    0.007 * Math.max(0, 206 - y) ** 2;
-  function update(xyz, reference, amount) {
+  geo.addGroup(0, patchStart, 0);
+  geo.addGroup(patchStart, triangles.length - patchStart, 1);
+  function update(xyz, reference, radius) {
     const local = xyz.slice(offset, offset + n),
       tex = reference.slice(offset, offset + n);
-    // The rim is shared with the old skin. Ease depth into forehead and cheek.
-    for (const loop of loops)
-      for (const i of loop) {
-        const [x, y, z] = local[i];
-        const f = 1 - (y < 252 ? 1 : 0.38) * T.MathUtils.smoothstep(Math.abs(y - 252), 39, 66);
-        local[i] = [x, y, T.MathUtils.lerp(z, curve(x, y), amount * f)];
-      }
-    for (const { a, b, t, r, side } of nodes) {
-      const coord = (list, k) =>
-        T.MathUtils.lerp(k === 0 ? side * 75 : 251, T.MathUtils.lerp(list[a][k], list[b][k], t), r);
-      const x = coord(local, 0),
-        y = coord(local, 1);
-      const depth = (i) => local[i][2] - curve(local[i][0], local[i][1]);
-      const z =
-        curve(x, y) + T.MathUtils.smoothstep(r, 0.79, 1) * T.MathUtils.lerp(depth(a), depth(b), t);
-      local.push([x, y, z]);
-      tex.push([coord(tex, 0), coord(tex, 1)]);
+    const caps = loops.map((loop) => cap(loop, local, radius));
+    const centers = loops.map((loop) =>
+      [0, 1].map((k) => loop.reduce((s, i) => s + tex[i][k], 0) / loop.length)
+    );
+    for (const { eye, a, r } of nodes) {
+      const { x, y, depth } = caps[eye];
+      const [u, v, z] = local[a];
+      const px = T.MathUtils.lerp(x, u, r),
+        py = T.MathUtils.lerp(y, v, r);
+      // A noncircular rim cannot lie on one sphere. Preserve the exact cap
+      // centrally, then absorb only the mismatch in the outer rings.
+      const pz = depth(px, py) + Math.pow(Math.max(0, (r - 0.5) / 0.5), 2) * (z - depth(u, v));
+      local.push([px, py, pz]);
+      tex.push(centers[eye].map((c, k) => T.MathUtils.lerp(c, tex[a][k], r)));
     }
     for (let i = 0; i < count; i++) {
       const [x, y, z] = local[i];

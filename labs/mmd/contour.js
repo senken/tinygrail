@@ -307,7 +307,7 @@ function turnPaint(v) {
     $("turn").checked && !$("holdout").checked ? v.s * (1 - Math.abs(v.c)) ** 3 : 0
   );
 }
-function preparePaint(map) {
+function preparePaint(map, skinMap) {
   for (const p of parts) {
     if (!p.skin) continue;
     const geo = p.mesh.geometry;
@@ -333,6 +333,15 @@ function preparePaint(map) {
     p.paint.onBeforeCompile = (s) => {
       if (p.face) {
         s.uniforms.yaw = yaw;
+        if (s.defines?.SPHERICAL_EYE) {
+          s.vertexShader =
+            "attribute float toRim; varying float interior;\n" +
+            s.vertexShader.replace(
+              "#include <begin_vertex>",
+              "#include <begin_vertex>\ninterior=toRim;"
+            );
+          s.fragmentShader = "varying float interior;\n" + s.fragmentShader;
+        }
         s.fragmentShader =
           "uniform vec2 yaw;\n" +
           s.fragmentShader.replace(
@@ -343,7 +352,11 @@ function preparePaint(map) {
     float nearEye=smoothstep(-30.,30.,loc.x*yaw.x);
     float edge=smoothstep(mix(51.,101.,nearEye),mix(140.,156.,nearEye),abs(loc.x));
     float shift=yaw.x*mix(31.,26.,nearEye)*(1.-edge*.83)+yaw.y*7.;
-    vec2 coord=vMapUv+vec2(-shift,5.+abs(yaw.x))/512.;
+    #ifdef SPHERICAL_EYE
+    // Keep the eyelids fixed. Fade the optional gaze bias out before the rim.
+    shift=(yaw.x*10.+yaw.y*3.)*smoothstep(.03,.91,interior);
+    #endif
+    vec2 coord=vMapUv+vec2(-shift,5.)/512.;
     // Fade samples outside the eye instead of bending the lower iris toward the nose.
     coord.y=min(coord.y,296./512.);
     vec4 paint=mix(texture2D(map,vMapUv),texture2D(map,coord),eye);
@@ -373,7 +386,17 @@ function preparePaint(map) {
  `
         );
     };
-    if (p.face) p.closed = paintedIndex(geo, points, p.offset);
+    if (p.face) {
+      p.closed = paintedIndex(geo, points, p.offset);
+      p.lids = p.paint.clone();
+      p.lids.map = skinMap;
+      p.cap = p.paint.clone();
+      for (const material of [p.lids, p.cap]) {
+        material.defines = { ...material.defines, SPHERICAL_EYE: 1 };
+        material.onBeforeCompile = p.paint.onBeforeCompile;
+        material.customProgramCacheKey = () => "eye-cap";
+      }
+    }
   }
 }
 const net = clay.clone();
@@ -393,8 +416,8 @@ net.onBeforeCompile = (s) => {
  vec2 p=vec2(abs(checkUV.x)-75.,checkUV.y-251.);
  vec2 d=abs(fract(p/10.+.5)-.5)*10./max(fwidth(p),vec2(.01));
  float line=1.-smoothstep(.4,1.3,min(d.x,d.y));
- float mask=1.-smoothstep(.94,1.,length(p/vec2(71.,61.)));
- diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.02,.45,.58),mask*line);
+
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.02,.45,.58),line);
  `
     );
 };
@@ -405,7 +428,7 @@ function faceIndex(i) {
 function buildPatch() {
   head = parts.find((p) => p.face);
   head.original = head.mesh.geometry;
-  patch = eyeSurface(head, faceIds, points);
+  patch = eyeSurface(head, points);
 
   patchEdges = edges.filter(([i]) => i < head.offset || i >= head.offset + head.uv.count);
   const idx = patch.geo.index.array,
@@ -439,6 +462,9 @@ function draw() {
   const painted = mode === 4;
   $("net").disabled = mode !== 1 || !$("surface").checked;
   const active = $("surface").checked && mode !== 2 && mode !== 3;
+  const radius = Number($("radius").value);
+  $("radius").disabled = !active;
+  $("radiusValue").value = radius;
   if (painted && !active) {
     const p = parts.find((p) => p.face);
     for (let i = 0; i < p.uv.count; i++) {
@@ -452,7 +478,7 @@ function draw() {
   $("value").textContent = Math.round(t * 100) + "%";
   const xyz = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, fitted[i][k], t)));
   if (active) {
-    const face = patch.update(xyz, study.xyz, t);
+    const face = patch.update(xyz, study.xyz, radius);
     for (let i = 0; i < face.length; i++) xyz[faceIndex(i)] = face[i];
   }
   if (mode === 1 || mode === 2 || painted) {
@@ -466,7 +492,8 @@ function draw() {
       mesh.visible = skin || (!active && !painted && mat.name.includes("EyeWhite")) || mode === 2;
       mesh.material = painted && skin ? p.paint : mode === 1 ? clay : mat;
       if (p.face && active) {
-        if (mode === 1 && $("net").checked) mesh.material = net;
+        if (painted) mesh.material = [p.lids, p.cap];
+        if (mode === 1 && $("net").checked) mesh.material = [clay, net];
         continue;
       }
       const attr = mesh.geometry.attributes.position;
@@ -585,8 +612,8 @@ async function run() {
   const full = solve(views);
   study = full;
   try {
-    const { map, hd } = await facePaint();
-    preparePaint(map);
+    const { map, skinMap, hd } = await facePaint();
+    preparePaint(map, skinMap);
     $("info").textContent = hd
       ? "原稿 4× 虹膜 · 矢量眼部 · 重绘眉鼻口"
       : "原稿虹膜 · 未找到 4× 缓存";
@@ -611,7 +638,18 @@ async function run() {
   key.position.set(-3, 5, 4);
   scene.add(key, new T.HemisphereLight(0xffffff, 0xb9c4da, 1.6));
   Array.from($("modes").children).forEach((el, i) => (el.onclick = () => select(i)));
-  for (const id of ["base", "target", "mix", "features", "blend", "turn", "pair", "surface", "net"])
+  for (const id of [
+    "base",
+    "target",
+    "mix",
+    "features",
+    "blend",
+    "turn",
+    "pair",
+    "surface",
+    "net",
+    "radius",
+  ])
     $(id).oninput = draw;
   $("inspect").onchange = inspect;
   $("angle").oninput = inspect;
@@ -625,6 +663,7 @@ async function run() {
     $("blend").value = 0;
     $("turn").checked = false;
     $("surface").checked = true;
+    $("radius").value = 200;
     $("net").checked = false;
     $("pair").checked = false;
     $("target").checked = false;

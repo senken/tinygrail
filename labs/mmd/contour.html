@@ -177,8 +177,14 @@
       ><button id="reset">复位</button>
     </nav>
     <div class="row" style="margin-top: 12px">
-      <label><input type="checkbox" id="surface" checked /> 连续眼部曲面</label>
+      <label><input type="checkbox" id="surface" checked /> 眼白球面</label>
       <label><input type="checkbox" id="net" /> 白模 UV 网格</label>
+      <label
+        >球面半径 <input type="range" min="150" max="330" value="200" step="5" id="radius" /><output
+          id="radiusValue"
+          >200</output
+        ></label
+      >
       <label><input type="checkbox" id="features" checked /> 五官位置拟合</label
       ><label><input type="checkbox" id="turn" /> 视角贴图补偿</label
       ><label><input type="checkbox" id="pair" /> 并排对照（左模型 / 右设定）</label
@@ -207,7 +213,7 @@
       点击画面放大或返回六视图
     </footer>
     <p>
-      连续曲面覆盖眼白、虹膜、睫毛和上睑褶线。关闭后可对照原眼眶和旧贴图封口。默认关闭视角补偿。<br />VRoid
+      眼白球面仅填充原眼眶开口，半径越小越凸，单位与归一化头高相同。关闭后可对照原眼眶和旧贴图封口。默认关闭视角补偿。<br />VRoid
       女性基础模型 · 六个正交投影共用同一组顶点。按头高 396 px 归一化，数字为基础 →
       当前的逐行外缘平均水平距离，排除颈部遮挡及极端顶底行。默认六视图全部参与拟合。勾选留出验证后，两张斜视图不参与几何求解，视角补偿暂停。耳部高度使用预设修正，五官按手工标注点拟合。重建模式下正脸及斜侧脸卡片显示虹膜蓝色区域重心与设定图的距离，按画面从左到右排列，测量在叠图前进行。
     </p>
