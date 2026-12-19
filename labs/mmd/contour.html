@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>六视图轮廓拟合 · 角色实验室</title
+  ><link rel="icon" href="data:," />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.min.js",
+        "three/addons/": "./node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #10192b;
+      color: #e8efff;
+      font: 14px/1.6 system-ui;
+      margin: 0;
+    }
+    main {
+      max-width: 1440px;
+      margin: auto;
+      padding: 22px 3%;
+    }
+    header,
+    nav,
+    footer,
+    .row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    a,
+    small {
+      color: #96b8f7;
+      text-decoration: none;
+    }
+    h1 {
+      font-size: 24px;
+      margin: 12px 0;
+    }
+    strong {
+      font-size: 21px;
+      color: #66e6d4;
+    }
+    nav {
+      background: #1b2a44;
+      border-radius: 14px;
+      padding: 12px 16px;
+    }
+    button {
+      color: inherit;
+      background: #2b3b5b;
+      border: 0;
+      border-radius: 8px;
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+    button.active {
+      background: #9dc6ff;
+      color: #12274c;
+    }
+    input {
+      accent-color: #65e3d3;
+      vertical-align: middle;
+    }
+    #grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin: 15px 0;
+    }
+    article {
+      background: #1a2942;
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      background: white;
+      cursor: zoom-in;
+    }
+    article .row {
+      padding: 8px 14px;
+    }
+    span,
+    footer,
+    p {
+      color: #bacbe7;
+    }
+    #grid.focus {
+      grid-template-columns: min(100%, 760px);
+      justify-content: center;
+    }
+    #grid.focus canvas {
+      cursor: zoom-out;
+    }
+    b {
+      color: #6debd9;
+    }
+    i {
+      font-style: normal;
+      color: #ffad64;
+    }
+    #error {
+      color: #ffbe91;
+    }
+    @media (max-width: 820px) {
+      #grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      article .row {
+        gap: 2px;
+        font-size: 12px;
+      }
+    }
+    @media (max-width: 480px) {
+      #grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <a href="fit.html">‹ 返回脸型对齐</a><small>ASTRA　/　STUDY 05</small
+      ><a href="whale-six.png" target="_blank">六视图原稿 ↗</a>
+    </header>
+    <div class="row">
+      <h1>鲸蓝 · 六视图轮廓拟合</h1>
+      <small id="tail"></small>
+      <div>平均水平偏差　<strong id="metric">加载中…</strong></div>
+    </div>
+    <nav>
+      <div id="modes">
+        <button class="active">叠图</button> <button>白模</button> <button>基础贴图</button>
+        <button>参考图</button>
+      </div>
+      <label
+        >形变 <input id="mix" type="range" min="0" max="100" value="100" />
+        <output id="value">100%</output></label
+      >
+      <label><input type="checkbox" id="base" checked /> <i>原始轮廓</i></label
+      ><label><input type="checkbox" id="target" /> 参考边缘</label>
+      <label><input type="checkbox" id="holdout" /> 留出 ±45° 验证</label
+      ><button id="reset">复位</button>
+    </nav>
+    <div id="error"></div>
+    <div id="grid"></div>
+    <footer>
+      <div><i>橙色虚线 · 基础模型</i>　<b>青色实线 · 当前模型</b>　紫色 · 参考边缘</div>
+      点击画面放大或返回六视图
+    </footer>
+    <p>
+      VRoid 女性基础模型 · 六个正交投影共用同一组顶点。按头高 396 px 归一化，数字为基础 →
+      当前的逐行外缘平均水平距离，排除颈部遮挡及极端顶底行。默认六视图全部参与拟合。勾选留出验证后，两张斜视图仅用于评估。耳部高度使用预设修正，未评估五官和纹理。
+    </p>
+  </main>
+  <script type="module" src="contour.js"></script>
+</html>

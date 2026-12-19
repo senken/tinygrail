@@ -1,0 +1,394 @@
+import * as T from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+const $ = (id) => document.getElementById(id);
+const H = 396,
+  mid = 256,
+  top = 30;
+const sheet = new Image();
+sheet.src = "whale-six.png";
+// Cell registration: local skull centre, crown and chin. Rear height inferred from front.
+// Last two numbers are the lowest usable left/right silhouette rows below the crown.
+const views = [
+  ["正面", 0, 253, 30, 426, 379, 379],
+  ["左前", 45, 255, 30, 426, 392, 352],
+  ["左侧", 90, 262, 29, 415, 391, 355],
+  ["右前", -45, 255, 30, 426, 352, 392],
+  ["右侧", -90, 250, 30, 416, 355, 391],
+  ["背面", 180, 252, 31, 427, 372, 372],
+].map(([name, angle, x, y, bottom, left, right], i) => {
+  const a = T.MathUtils.degToRad(angle);
+  return {
+    name,
+    angle,
+    x,
+    y,
+    scale: H / (bottom - y),
+    limit: [left, right],
+    c: Math.cos(a),
+    s: -Math.sin(a),
+    i,
+  };
+});
+const sequence = (n) => Array.from({ length: n }, (_, i) => i);
+function reference(v) {
+  const cell = document.createElement("article");
+  cell.innerHTML =
+    '<canvas width="512" height="512"></canvas><div class="row"><div>' +
+    v.name +
+    " · " +
+    Math.abs(v.angle) +
+    "°</div><span></span></div>";
+  $("grid").append(cell);
+  v.ctx = cell.querySelector("canvas").getContext("2d");
+  v.score = cell.querySelector("span");
+  v.ctx.canvas.onclick = () => {
+    const focus = $("grid").classList.toggle("focus");
+    for (const el of $("grid").children) el.hidden = focus && el !== cell;
+  };
+  const bg = document.createElement("canvas");
+  bg.width = bg.height = 512;
+  const ctx = bg.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, 512, 512);
+  ctx.drawImage(
+    sheet,
+    (v.i % 3) * 512,
+    Math.floor(v.i / 3) * 512,
+    512,
+    512,
+    mid - v.x * v.scale,
+    top - v.y * v.scale,
+    512 * v.scale,
+    512 * v.scale
+  );
+  v.bg = bg;
+  const data = ctx.getImageData(0, top, 512, H).data;
+  v.ref = sequence(H).map((y) => {
+    let lo = Infinity,
+      hi = -Infinity;
+    for (let x = 0; x < 512; x++) {
+      const j = (y * 512 + x) * 4;
+      if (data[j + 1] < 215) {
+        lo = Math.min(lo, x - mid);
+        hi = Math.max(hi, x - mid);
+      }
+    }
+    return [lo, hi];
+  });
+}
+const points = [],
+  edges = [],
+  parts = [];
+// Merge normals across duplicated UV seam vertices without merging UVs.
+const seams = [];
+function collectSeams() {
+  const groups = new Map();
+  for (const { mesh, offset, skin } of parts) {
+    if (!skin) continue;
+    const geo = mesh.geometry;
+    for (let i = 0; i < geo.attributes.position.count; i++) {
+      const key = points[offset + i].map((n) => n.toFixed(3)).join();
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push([geo, i]);
+    }
+  }
+  for (const group of groups.values()) if (group.length > 1) seams.push(group);
+}
+function smoothSeams() {
+  const v = new T.Vector3();
+  for (const group of seams) {
+    const sum = new T.Vector3();
+    for (const [g, i] of group) sum.add(v.fromBufferAttribute(g.attributes.normal, i));
+    sum.normalize();
+    for (const [g, i] of group) g.attributes.normal.setXYZ(i, sum.x, sum.y, sum.z);
+  }
+}
+const scene = new T.Scene();
+const clay = new T.MeshStandardMaterial({ color: 0xeae4e1, roughness: 1, side: T.DoubleSide });
+function model(data) {
+  if (data.parser.json.extensions.VRM.meta.licenseName !== "CC0") throw Error("模型许可不符");
+  // Pinned base-female.vrm stores the scalp as a separate body skin primitive.
+  data.scene.traverse((m) => {
+    if (!m.isMesh) return;
+    const g = m.geometry,
+      name = m.material.name;
+    const scalp = name.includes("Body_00_SKIN") && g.index.count === 678;
+    const neck = name.includes("Body_00_SKIN") && g.index.count === 13080;
+    if (!scalp && !neck && !name.startsWith("F00_000_")) return;
+    if (name.includes("HAIR")) return;
+    const skin = scalp || neck || name.includes("Face_00_SKIN");
+    const attr = g.attributes.position;
+    const triangles = [];
+    for (let i = 0; i < g.index.count; i += 3) {
+      const tri = g.index.array.subarray(i, i + 3);
+      if (!neck || tri.every((id) => attr.getY(id) > 1.28)) triangles.push(...tri);
+    }
+    const ids = [...new Set(triangles)];
+    const index = new Map(ids.map((id, i) => [id, i]));
+    const offset = points.length;
+    const geo = new T.BufferGeometry();
+    geo.setIndex(Array.from(triangles, (id) => index.get(id)));
+    geo.setAttribute("position", new T.Float32BufferAttribute(new Float32Array(3 * ids.length), 3));
+    const uv = g.attributes.uv;
+    geo.setAttribute(
+      "uv",
+      new T.Float32BufferAttribute(
+        ids.flatMap((i) => [uv.getX(i), uv.getY(i)]),
+        2
+      )
+    );
+    for (const id of ids) points.push([-attr.getX(id), -attr.getY(id), -attr.getZ(id)]);
+    if (skin) {
+      const seen = new Set(),
+        tri = geo.index.array;
+      for (let i = 0; i < tri.length; i++) {
+        const a = tri[i],
+          b = tri[i % 3 === 2 ? i - 2 : i + 1],
+          key = Math.min(a, b) * ids.length + Math.max(a, b);
+        if (!seen.has(key)) edges.push([offset + a, offset + b, neck]);
+        seen.add(key);
+      }
+    }
+    const mat = m.material.clone();
+    mat.side = T.DoubleSide;
+    const mesh = new T.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    parts.push({ mesh, offset, mat, skin, scalp });
+  });
+  if (!parts.some((p) => p.scalp)) throw Error("缺少后脑网格");
+  const ids = [...new Set(edges.filter((e) => !e[2]).flatMap(([a, b]) => [a, b]))];
+  const axis = (k) => ids.map((i) => points[i][k]);
+  const center = (k) => (Math.min(...axis(k)) + Math.max(...axis(k))) / 2;
+  const origin = [center(0), Math.min(...axis(1)), center(2)];
+  const scale = H / (Math.max(...axis(1)) - origin[1]);
+  for (const p of points) for (let k = 0; k < 3; k++) p[k] = (p[k] - origin[k]) * scale;
+}
+// Intersect projected triangle edges with scanlines, retaining the 3D endpoint
+// indices and barycentric weights so residuals can move the shared mesh.
+function outline(xyz, v) {
+  const rows = sequence(H).map(() => [null, null]);
+  for (const [i, j] of edges) {
+    const a = xyz[i],
+      b = xyz[j],
+      u = a[0] * v.c + a[2] * v.s,
+      w = b[0] * v.c + b[2] * v.s;
+    const end = Math.min(H, Math.max(a[1], b[1]));
+    for (let y = Math.max(0, Math.ceil(Math.min(a[1], b[1]))); y < end; y++) {
+      const t = (y - a[1]) / (b[1] - a[1]),
+        x = u + (w - u) * t,
+        r = rows[y];
+      if (!r[0] || x < r[0].x) r[0] = { x, i, j, t };
+      if (!r[1] || x > r[1].x) r[1] = { x, i, j, t };
+    }
+  }
+  return rows;
+}
+function residuals(rows, v, fn) {
+  let sum = 0,
+    n = 0;
+  for (let y = 4; y < H; y++)
+    for (let k = 0; k < 2; k++) {
+      const p = rows[y][k],
+        target = v.ref[y][k];
+      if (y > v.limit[k] || !p || !Number.isFinite(target)) continue;
+      const d = target - p.x;
+      sum += Math.abs(d);
+      n++;
+      fn?.(p, d);
+    }
+  if (!n) throw Error(v.name + " 无有效轮廓");
+  return { sum, n, mean: sum / n };
+}
+// Symmetric trilinear displacement lattice. Constrain height, solve horizontal
+// width and depth together, with coarse-to-fine updates and clipped residuals.
+function fit(training) {
+  // Ear roots in the sheet lie lower than on the base. Ease the height
+  // correction into the surrounding temple, keeping eyes and neck fixed.
+  const xyz = points.map(([x, y, z]) => [
+    x,
+    y +
+      T.MathUtils.smoothstep(Math.abs(x), 95, 150) *
+        Math.exp(-((z / 105) ** 2) - ((y - 220) / 110) ** 2) *
+        44,
+    z,
+  ]);
+  for (const size of [100, 55, 32, 19]) {
+    const nodes = new Map();
+    const weights = points.map(([x, y, z]) => {
+      const q = [Math.abs(x), y, z].map((n) => n / size);
+      const links = [];
+      for (let mask = 0; mask < 8; mask++) {
+        let w = 1;
+        const key = q.map((n, k) => {
+          const index = Math.floor(n) + ((mask >> k) & 1);
+          w *= 1 - Math.abs(n - index);
+          return index;
+        });
+        const id = key.join();
+        if (!nodes.has(id)) nodes.set(id, { axis: key[0] === 0 });
+        links.push([nodes.get(id), w]);
+      }
+      return links;
+    });
+    for (let iter = 0; iter < 6; iter++) {
+      for (const a of nodes.values()) a.dx = a.dz = a.mass = 0;
+      for (const v of training)
+        residuals(outline(xyz, v), v, ({ i, j, t }, d) => {
+          const delta = T.MathUtils.clamp(d, -size * 0.27, size * 0.27);
+          function add(id, f) {
+            const sign = Math.sign(points[id][0]);
+            for (const [a, w] of weights[id]) {
+              a.dx += delta * sign * v.c * w * f;
+              a.dz += delta * v.s * w * f;
+              a.mass += w * f;
+            }
+          }
+          add(i, 1 - t);
+          add(j, t);
+        });
+      weights.forEach((links, i) => {
+        for (const [a, w] of links) {
+          const step = (w * 1.15) / (a.mass + 3);
+          if (!a.axis) xyz[i][0] += step * Math.sign(points[i][0]) * a.dx;
+          xyz[i][2] += step * a.dz;
+        }
+      });
+    }
+  }
+  return xyz;
+}
+let renderer,
+  mode = 0,
+  fitted;
+const camera = new T.OrthographicCamera(-256, 256, 256, -256, 1, 2000);
+function stroke(v, rows, color, dashed = false) {
+  const ctx = v.ctx;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.4;
+  ctx.setLineDash(dashed ? [7, 5] : []);
+  ctx.beginPath();
+  for (let k = 0; k < 2; k++) {
+    let start = true;
+    for (let y = 0; y <= v.limit[k]; y++) {
+      const x = rows === v.ref ? rows[y][k] : rows[y][k]?.x;
+      if (!Number.isFinite(x)) {
+        start = true;
+        continue;
+      }
+      ctx[start ? "moveTo" : "lineTo"](mid + x, top + y);
+      start = false;
+    }
+  }
+  ctx.stroke();
+}
+function draw() {
+  const t = Number($("mix").value) / 100;
+  $("value").textContent = Math.round(t * 100) + "%";
+  const xyz = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, fitted[i][k], t)));
+  if (mode === 1 || mode === 2) {
+    for (const { mesh, offset, mat, skin } of parts) {
+      mesh.visible = skin || mat.name.includes("EyeWhite") || mode === 2;
+      mesh.material = mode === 1 ? clay : mat;
+      const attr = mesh.geometry.attributes.position;
+      for (let i = 0; i < attr.count; i++) {
+        const [x, y, z] = xyz[offset + i];
+        attr.setXYZ(i, x, mid - top - y, z);
+      }
+      attr.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+    }
+    smoothSeams();
+  }
+  const errors = [];
+  let before = 0,
+    after = 0,
+    count = 0;
+  for (const v of views) {
+    const rows = outline(xyz, v),
+      score = residuals(rows, v, (_, d) => errors.push(Math.abs(d)));
+    before += v.initial.sum;
+    after += score.sum;
+    count += score.n;
+    v.score.textContent =
+      ($("holdout").checked && Math.abs(v.angle) === 45 ? "留出 · " : "") +
+      v.initial.mean.toFixed(2) +
+      " → " +
+      score.mean.toFixed(2) +
+      " px";
+    const ctx = v.ctx;
+    if (mode === 0 || mode === 3) ctx.drawImage(v.bg, 0, 0);
+    else {
+      camera.position.set(-800 * v.s, 0, 800 * v.c);
+      camera.lookAt(0, 0, 0);
+      renderer.render(scene, camera);
+      ctx.drawImage(renderer.domElement, 0, 0);
+    }
+    if (mode !== 3) {
+      if ($("base").checked) stroke(v, v.base, "#e58921", true);
+      if ($("target").checked) stroke(v, v.ref, "#9849dc");
+      if (mode === 0) stroke(v, rows, "#008d91");
+    }
+  }
+  errors.sort((a, b) => a - b);
+  $("tail").textContent =
+    "95% 的采样点偏差 ≤ " +
+    errors[Math.ceil(errors.length * 0.95) - 1].toFixed(2) +
+    " px　最大 " +
+    errors.at(-1).toFixed(2) +
+    " px";
+  $("metric").textContent =
+    (before / count).toFixed(2) + " → " + (after / count).toFixed(2) + " px";
+}
+function select(i) {
+  mode = i;
+  Array.from($("modes").children).forEach((el, j) => el.classList.toggle("active", i === j));
+  draw();
+}
+async function run() {
+  const [data] = await Promise.all([
+    new GLTFLoader().loadAsync("bases/base-female.vrm"),
+    sheet.decode(),
+  ]);
+  if (sheet.naturalWidth !== 1536 || sheet.naturalHeight !== 1024) throw Error("设定图尺寸不符");
+  model(data);
+  collectSeams();
+  for (const v of views) {
+    reference(v);
+    v.base = outline(points, v);
+    v.initial = residuals(v.base, v);
+  }
+  const full = fit(views);
+  fitted = full;
+  let partial;
+  $("holdout").onchange = () => {
+    if ($("holdout").checked) partial ??= fit(views.filter((v) => Math.abs(v.angle) !== 45));
+    fitted = $("holdout").checked ? partial : full;
+    draw();
+  };
+  renderer = new T.WebGLRenderer({ antialias: true });
+  renderer.clippingPlanes = [new T.Plane(new T.Vector3(0, 1, 0), 239)];
+  renderer.setSize(512, 512);
+  scene.background = new T.Color(0xf1f5fc);
+  const key = new T.DirectionalLight(0xfff5ea, 2);
+  key.position.set(-3, 5, 4);
+  scene.add(key, new T.HemisphereLight(0xffffff, 0xb9c4da, 1.6));
+  Array.from($("modes").children).forEach((el, i) => (el.onclick = () => select(i)));
+  for (const id of ["base", "target", "mix"]) $(id).oninput = draw;
+  $("reset").onclick = () => {
+    $("holdout").checked = false;
+    fitted = full;
+    $("base").checked = true;
+    $("target").checked = false;
+    $("mix").value = 100;
+    $("grid").classList.remove("focus");
+    for (const el of $("grid").children) el.hidden = false;
+    select(0);
+  };
+  draw();
+}
+run().catch((e) => {
+  $("metric").textContent = "加载失败";
+  $("error").textContent = e.message;
+  console.error(e);
+});
