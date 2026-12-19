@@ -1,3 +1,4 @@
+import { readAtlas, reconstruct, traceLash, vectorLash } from "./eye-hd.js";
 import { extractEye, sourceIris, sourceLash } from "./eye-source.js";
 import * as T from "three";
 const $ = (id) => document.getElementById(id);
@@ -115,6 +116,50 @@ diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(eyePaint,coord).rgb,fade);
 export function eyeEditor(update) {
   let eyes = [fresh(), fresh()],
     sources;
+  let atlas,
+    sheet,
+    detailIndex = 1;
+  function enhance() {
+    $("enhance").hidden = !sources || !$("source").checked;
+    $("super").disabled = !atlas;
+    $("vector").disabled = !sources?.every((s) => s.trace);
+    $("bakeNote").textContent = atlas
+      ? "Real-ESRGAN 动漫版 · 本地 4× 纹理"
+      : "未找到匹配的 4× 纹理，使用原始图层";
+    if (!sources) return;
+    const g = $("atlas").getContext("2d");
+    g.clearRect(0, 0, g.canvas.width, g.canvas.height);
+    sources.forEach((s, i) => {
+      s.hd = $("super").checked && s.rebuilt;
+      s.vector = $("vector").checked && !$("vector").disabled && s.trace;
+      s.maps.forEach((m, j) => {
+        if (j === 4 && s.vector) {
+          g.save();
+          g.translate(864, 192 * i + 48);
+          g.scale(i ? 4 : -4, 4);
+          vectorLash(g, s.vector, fresh(), 0, 4.5, 6.2);
+          g.restore();
+        } else g.drawImage(s.hd?.[j] || m, j * 192, i * 192, 192, 192);
+      });
+    });
+  }
+  function zoom() {
+    if (!sheet || !$("detail").open) return;
+    const g = $("zoomEye").getContext("2d"),
+      x = detailIndex ? 331 : 271;
+    g.drawImage(sheet, x - 24, 186, 48, 42, 0, 0, 384, 336);
+    g.drawImage(canvas, (x - 24 - 231) * 8, (186 - 145) * 8, 384, 336, 0, 336, 384, 336);
+  }
+  $("detail").ontoggle = zoom;
+  $("switchEye").onclick = () => {
+    detailIndex = 1 - detailIndex;
+    zoom();
+  };
+  $("super").onchange = $("vector").onchange = () => {
+    enhance();
+    $("fitReport").textContent = "";
+    update();
+  };
   const rows = {};
   const selected = () => $("which").selectedIndex;
   function sync() {
@@ -154,13 +199,19 @@ export function eyeEditor(update) {
     update();
   };
   $("source").onchange = () => {
+    enhance();
     $("fitReport").textContent = "";
     update();
   };
   $("which").onchange = sync;
   $("clearEye").onclick = () => edit((e) => Object.assign(e, fresh()));
   return {
+    async prepare(image) {
+      atlas = await readAtlas();
+      this.scan(image);
+    },
     scan(image) {
+      sheet = image;
       sources =
         image?.naturalWidth === 1536 && image.naturalHeight === 1152
           ? [0, 1].map((i) => extractEye(image, i))
@@ -171,11 +222,14 @@ export function eyeEditor(update) {
         $("source").checked = false;
         return;
       }
-      const g = $("atlas").getContext("2d");
-      g.clearRect(0, 0, 480, 192);
-      sources.forEach((s, i) => s.maps.forEach((m, j) => g.drawImage(m, j * 96, i * 96, 96, 96)));
+      sources.forEach((s, i) => {
+        s.trace = traceLash(s.maps[4], i ? 1 : -1);
+        s.rebuilt = atlas && reconstruct(s, atlas, i);
+      });
+      enhance();
     },
     refit(points, iris) {
+      enhance();
       if (!sources || !$("source").checked) return;
       const result = sources.map((src, i) => refine(src, i, points, iris));
       eyes = result.map(({ eye }, i) => {
@@ -187,9 +241,16 @@ export function eyeEditor(update) {
         "拟合时眼区 RGB 平均绝对误差（贴图，0–255） " +
         [0, 1].map((k) => ((result[0].score[k] + result[1].score[k]) / 2).toFixed(1)).join(" → ");
     },
-    save: () => ({ enabled: $("layered").checked, source: $("source").checked, eyes }),
+    save: () => ({
+      enabled: $("layered").checked,
+      source: $("source").checked,
+      super: $("super").checked,
+      vector: $("vector").checked,
+      eyes,
+    }),
     valid: (d, version) =>
       (version === 2 || typeof d?.source === "boolean") &&
+      (version < 4 || (typeof d.super === "boolean" && typeof d.vector === "boolean")) &&
       typeof d?.enabled === "boolean" &&
       Array.isArray(d.eyes) &&
       d.eyes.length === 2 &&
@@ -204,6 +265,9 @@ export function eyeEditor(update) {
       eyes = d?.eyes?.map((e) => ({ ...fresh(), ...e })) || [fresh(), fresh()];
       $("source").checked = !!sources && (!d || !!d.source);
       $("fitReport").textContent = sources ? "" : "未识别到鲸蓝原稿，使用参数绘制。";
+      $("super").checked = !!atlas && (!d || !!d.super);
+      $("vector").checked = !!sources?.every((s) => s.trace) && (!d || !!d.vector);
+      enhance();
       $("layered").checked = d?.enabled ?? true;
       sync();
     },
@@ -218,6 +282,7 @@ export function eyeEditor(update) {
       eyes.forEach((e, i) =>
         drawEye(e, points, i, iris, closed, $("source").checked && sources?.[i])
       );
+      zoom();
       map.needsUpdate = true;
     },
   };
@@ -399,7 +464,11 @@ function drawEye(e, pts, i, iris, closed, src) {
 function refine(src, i, points, iris) {
   const saved = c,
     probe = document.createElement("canvas");
-  probe.width = probe.height = 48;
+  const factor = src.hd || src.vector ? 4 : 1;
+  const target = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  target.canvas.width = target.canvas.height = 48;
+  target.imageSmoothingQuality = "high";
+  probe.width = probe.height = 48 * factor;
   c = probe.getContext("2d", { willReadFrequently: true });
   try {
     const side = i ? 1 : -1,
@@ -411,11 +480,12 @@ function refine(src, i, points, iris) {
       ({ x, y }) => y >= -18 && y < 13 && x * side >= -12 && x * side < (y < -13 ? 10 : 18)
     );
     function cost() {
-      c.setTransform(1, 0, 0, 1, 24 - 30 * side, -186);
+      c.setTransform(factor, 0, 0, factor, (24 - 30 * side) * factor, -186 * factor);
       c.fillStyle = "#fff4eb";
       c.fillRect(-80, 180, 160, 60);
       drawEye(e, points, i, iris, false, src);
-      const data = c.getImageData(0, 0, 48, 48).data;
+      if (factor > 1) target.drawImage(probe, 0, 0, 48, 48);
+      const data = (factor > 1 ? target : c).getImageData(0, 0, 48, 48).data;
       let sum = 0;
       for (const { j, r, g, b } of keep)
         sum +=

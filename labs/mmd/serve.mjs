@@ -14,10 +14,11 @@ createServer(async (req, res) => {
   const asset =
     path === "astra.glb" ||
     path === "sheet.jpg" ||
+    /^eyes-[a-f0-9]{64}\.png$/.test(path) ||
     /^bases\/(base-female|hair-sample-female|base-male)\.vrm$/.test(path);
   if (
     (!asset &&
-      !/^(index\.html|(?:mesh|astra|fit)\.(?:html|js)|(?:gene-fit|sheet-uv|eyes|eye-source)\.js|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
+      !/^(index\.html|(?:mesh|astra|fit)\.(?:html|js)|(?:gene-fit|sheet-uv|eyes|eye-source|eye-hd)\.js|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
         path
       )) ||
     path.includes("..")

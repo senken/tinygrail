@@ -667,7 +667,6 @@ new ResizeObserver(() => {
 $("nohair").onchange = update;
 $("palette").onchange = update;
 image.onload = () => {
-  editor.scan(image);
   extractIris();
   const ref = $("ref");
   ref.width = ref.height = 214;
@@ -680,6 +679,10 @@ image.onerror = () => {
   $("opacity").disabled = true;
 };
 image.src = "sheet.jpg";
+const prepared = image
+  .decode()
+  .then(() => editor.prepare(image))
+  .catch(() => editor.scan(null));
 const cache = new Map();
 async function load(id, restore) {
   const request = ++serial;
@@ -688,7 +691,7 @@ async function load(id, restore) {
   $("status").textContent = "正在读取 VRM…";
   try {
     if (!cache.has(id)) {
-      await image.decode().catch(() => {});
+      await prepared;
       const raw = await new GLTFLoader().loadAsync("bases/" + id + ".vrm");
       if (raw.parser.json.extensions.VRM.meta.licenseName !== "CC0") throw Error("模型许可不符");
       cache.set(id, getModel(raw, id === "base-male"));
@@ -724,7 +727,7 @@ $("base").onchange = () => load($("base").value);
 $("save").onclick = () => {
   if (!state) return;
   const data = {
-    version: 3,
+    version: 4,
     paint: editor.save(),
     base: $("base").value,
     params,
@@ -750,7 +753,7 @@ $("file").onchange = async (e) => {
   try {
     const d = JSON.parse(await e.target.files[0].text());
     if (
-      !(d.version === 1 || ([2, 3].includes(d.version) && editor.valid(d.paint, d.version))) ||
+      !(d.version === 1 || ([2, 3, 4].includes(d.version) && editor.valid(d.paint, d.version))) ||
       ![...$("base").options].some((o) => o.value === d.base) ||
       !fields.every(
         ([k, , l, h]) => Number.isFinite(d.params[k]) && d.params[k] >= l && d.params[k] <= h

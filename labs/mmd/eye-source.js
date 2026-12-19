@@ -1,3 +1,4 @@
+import { vectorLash } from "./eye-hd.js";
 // Native pixels around the two annotated eye centres. Keep image axes for asymmetric lighting.
 const clamp = (x) => Math.max(0, Math.min(1, x));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -158,10 +159,11 @@ export function extractEye(image, i) {
 }
 
 export function sourceIris(c, e, src) {
-  const { maps, iris, spots } = src;
+  const { iris, spots } = src;
+  const maps = src.hd || src.maps;
   c.save();
   c.scale(e.rx / iris.rx, e.ry / iris.ry);
-  c.drawImage(maps[0], -24 - iris.x, -24 - iris.y);
+  c.drawImage(maps[0], -24 - iris.x, -24 - iris.y, 48, 48);
   c.beginPath();
   c.ellipse(0, 0, iris.rx, iris.ry, 0, 0, 2 * Math.PI);
   c.clip();
@@ -203,7 +205,7 @@ export function sourceIris(c, e, src) {
       c.lineTo(-k, 0);
       c.clip();
     }
-    c.drawImage(maps[j + 1], -24 - spots[j].x, -24 - spots[j].y);
+    c.drawImage(maps[j + 1], -24 - spots[j].x, -24 - spots[j].y, 48, 48);
     c.restore();
   }
   c.restore();
@@ -216,6 +218,11 @@ export function sourceLash(c, e, src, side, w, y, l, r) {
   c.translate(w * 0.48, y);
   c.rotate(rad(e.lashAngle));
   c.scale(w / 35, 1);
+  if (src.vector) {
+    vectorLash(c, src.vector, e, y, l, r);
+    c.restore();
+    return;
+  }
   const g = src.stroke;
   // Warp native columns into an integer grid before filtering the full stroke.
   // This avoids antialiased seams on scaled, mirrored and rotated eyes.
