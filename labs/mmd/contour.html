@@ -139,6 +139,18 @@
         grid-template-columns: 1fr;
       }
     }
+    #preview {
+      max-width: 880px;
+      margin: 12px auto;
+      border-radius: 14px;
+      cursor: default;
+    }
+    #preview[hidden] {
+      display: none;
+    }
+    #angle {
+      width: min(44vw, 420px);
+    }
   </style>
   <main>
     <header>
@@ -165,12 +177,29 @@
       ><button id="reset">复位</button>
     </nav>
     <div class="row" style="margin-top: 12px">
+      <label><input type="checkbox" id="surface" checked /> 连续眼部曲面</label>
+      <label><input type="checkbox" id="net" /> 白模 UV 网格</label>
       <label><input type="checkbox" id="features" checked /> 五官位置拟合</label
-      ><label><input type="checkbox" id="turn" checked /> 视角贴图补偿</label
+      ><label><input type="checkbox" id="turn" /> 视角贴图补偿</label
       ><label><input type="checkbox" id="pair" /> 并排对照（左模型 / 右设定）</label
       ><label>叠加设定图 <input type="range" id="blend" min="0" max="100" value="0" /></label
       ><b id="irisMetric"></b><small id="info"></small>
     </div>
+    <div class="row" style="margin-top: 12px">
+      <label><input type="checkbox" id="inspect" /> 放大检查转头</label>
+      <label
+        >右侧　<input
+          type="range"
+          min="-90"
+          max="90"
+          value="0"
+          id="angle"
+          disabled
+        />　左侧　<output id="degrees">0°</output></label
+      >
+      <small>转头预览仅显示模型 · 下方数据取自六视图</small>
+    </div>
+    <canvas id="preview" width="880" height="360" hidden></canvas>
     <div id="error"></div>
     <div id="grid"></div>
     <footer>
@@ -178,7 +207,8 @@
       点击画面放大或返回六视图
     </footer>
     <p>
-      VRoid 女性基础模型 · 六个正交投影共用同一组顶点。按头高 396 px 归一化，数字为基础 →
+      连续曲面覆盖眼白、虹膜、睫毛和上睑褶线。关闭后可对照原眼眶和旧贴图封口。默认关闭视角补偿。<br />VRoid
+      女性基础模型 · 六个正交投影共用同一组顶点。按头高 396 px 归一化，数字为基础 →
       当前的逐行外缘平均水平距离，排除颈部遮挡及极端顶底行。默认六视图全部参与拟合。勾选留出验证后，两张斜视图不参与几何求解，视角补偿暂停。耳部高度使用预设修正，五官按手工标注点拟合。重建模式下正脸及斜侧脸卡片显示虹膜蓝色区域重心与设定图的距离，按画面从左到右排列，测量在叠图前进行。
     </p>
   </main>

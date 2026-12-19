@@ -1,6 +1,6 @@
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { adapt, facePaint, paintedIndex, irisOffsets } from "./face-study.js";
+import { adapt, eyeSurface, facePaint, paintedIndex, irisOffsets } from "./face-study.js";
 const faceIds = new Map();
 let study;
 const $ = (id) => document.getElementById(id);
@@ -99,11 +99,12 @@ function collectSeams() {
 }
 function smoothSeams() {
   const v = new T.Vector3();
+  const normals = (g) => (g === head.original ? head.mesh.geometry : g).attributes.normal;
   for (const group of seams) {
     const sum = new T.Vector3();
-    for (const [g, i] of group) sum.add(v.fromBufferAttribute(g.attributes.normal, i));
+    for (const [g, i] of group) sum.add(v.fromBufferAttribute(normals(g), i));
     sum.normalize();
-    for (const [g, i] of group) g.attributes.normal.setXYZ(i, sum.x, sum.y, sum.z);
+    for (const [g, i] of group) normals(g).setXYZ(i, sum.x, sum.y, sum.z);
   }
 }
 const scene = new T.Scene();
@@ -181,9 +182,9 @@ function model(data) {
 }
 // Intersect projected triangle edges with scanlines, retaining the 3D endpoint
 // indices and barycentric weights so residuals can move the shared mesh.
-function outline(xyz, v) {
+function outline(xyz, v, lines = edges) {
   const rows = sequence(H).map(() => [null, null]);
-  for (const [i, j] of edges) {
+  for (const [i, j] of lines) {
     const a = xyz[i],
       b = xyz[j],
       u = a[0] * v.c + a[2] * v.s,
@@ -338,12 +339,14 @@ function preparePaint(map) {
             "#include <map_fragment>",
             `
     vec2 loc=vMapUv*512.-vec2(256.,0.);
-    float eye=smoothstep(115.,166.,loc.y)*(1.-smoothstep(279.,295.,loc.y));
+    float eye=smoothstep(115.,166.,loc.y)*(1.-smoothstep(292.,296.,loc.y));
     float nearEye=smoothstep(-30.,30.,loc.x*yaw.x);
     float edge=smoothstep(mix(51.,101.,nearEye),mix(140.,156.,nearEye),abs(loc.x));
-    float shift=yaw.x*mix(39.,26.,nearEye)*(1.-edge*.83)+yaw.y*7.;
-    vec2 coord=vMapUv+eye*vec2(-shift,5.+1.*abs(yaw.x))/512.;
-    vec4 paint=texture2D(map,coord);
+    float shift=yaw.x*mix(31.,26.,nearEye)*(1.-edge*.83)+yaw.y*7.;
+    vec2 coord=vMapUv+vec2(-shift,5.+abs(yaw.x))/512.;
+    // Fade samples outside the eye instead of bending the lower iris toward the nose.
+    coord.y=min(coord.y,296./512.);
+    vec4 paint=mix(texture2D(map,vMapUv),texture2D(map,coord),eye);
     // Lift blue midtones without brightening the ink or the blush.
     float iris=smoothstep(.07,.33,paint.b-paint.r)*eye;
     paint.rgb=mix(paint.rgb,min(vec3(1.),paint.rgb*vec3(1.05,1.22,1.4)),iris);
@@ -373,9 +376,70 @@ function preparePaint(map) {
     if (p.face) p.closed = paintedIndex(geo, points, p.offset);
   }
 }
+const net = clay.clone();
+net.onBeforeCompile = (s) => {
+  s.vertexShader =
+    "varying vec2 checkUV;\n" +
+    s.vertexShader.replace(
+      "#include <begin_vertex>",
+      "#include <begin_vertex>\ncheckUV=uv*512.-vec2(256.,0.);"
+    );
+  s.fragmentShader =
+    "varying vec2 checkUV;\n" +
+    s.fragmentShader.replace(
+      "#include <color_fragment>",
+      `
+ #include <color_fragment>
+ vec2 p=vec2(abs(checkUV.x)-75.,checkUV.y-251.);
+ vec2 d=abs(fract(p/10.+.5)-.5)*10./max(fwidth(p),vec2(.01));
+ float line=1.-smoothstep(.4,1.3,min(d.x,d.y));
+ float mask=1.-smoothstep(.94,1.,length(p/vec2(71.,61.)));
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.02,.45,.58),mask*line);
+ `
+    );
+};
+let head, patch, patchEdges;
+function faceIndex(i) {
+  return i < head.uv.count ? i + head.offset : points.length + i - head.uv.count;
+}
+function buildPatch() {
+  head = parts.find((p) => p.face);
+  head.original = head.mesh.geometry;
+  patch = eyeSurface(head, faceIds, points);
+
+  patchEdges = edges.filter(([i]) => i < head.offset || i >= head.offset + head.uv.count);
+  const idx = patch.geo.index.array,
+    seen = new Set();
+  for (let i = 0; i < idx.length; i++) {
+    const a = idx[i],
+      b = idx[i % 3 === 2 ? i - 2 : i + 1],
+      key = Math.min(a, b) * 65536 + Math.max(a, b);
+    if (!seen.has(key)) patchEdges.push([faceIndex(a), faceIndex(b)]);
+    seen.add(key);
+  }
+}
+function inspect() {
+  const open = $("inspect").checked && (mode === 1 || mode === 4);
+  $("preview").hidden = !open;
+  $("angle").disabled = !open;
+  $("degrees").value = $("angle").value + "°";
+  if (!open) return;
+  const a = T.MathUtils.degToRad(Number($("angle").value)),
+    v = { s: -Math.sin(a), c: Math.cos(a) };
+  if (mode === 4) turnPaint(v);
+  camera.position.set(-800 * v.s, 0, 800 * v.c);
+  camera.lookAt(0, 0, 0);
+  renderer.render(scene, camera);
+  const ctx = $("preview").getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, 880, 360);
+  ctx.drawImage(renderer.domElement, 72, 380, 880, 360, 0, 0, 880, 360);
+}
 function draw() {
   const painted = mode === 4;
-  if (painted) {
+  $("net").disabled = mode !== 1 || !$("surface").checked;
+  const active = $("surface").checked && mode !== 2 && mode !== 3;
+  if (painted && !active) {
     const p = parts.find((p) => p.face);
     for (let i = 0; i < p.uv.count; i++) {
       const [x, y] = study.xyz[p.offset + i];
@@ -387,15 +451,24 @@ function draw() {
   const t = Number($("mix").value) / 100;
   $("value").textContent = Math.round(t * 100) + "%";
   const xyz = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, fitted[i][k], t)));
+  if (active) {
+    const face = patch.update(xyz, study.xyz, t);
+    for (let i = 0; i < face.length; i++) xyz[faceIndex(i)] = face[i];
+  }
   if (mode === 1 || mode === 2 || painted) {
     for (const p of parts) {
       const { mesh, offset, mat, skin } = p;
-      if (p.face) {
+      if (p.face) mesh.geometry = active ? patch.geo : head.original;
+      if (p.face && !active) {
         mesh.geometry.setIndex(painted ? p.closed : p.index);
         mesh.geometry.setAttribute("uv", painted ? p.paintUV : p.uv);
       }
-      mesh.visible = skin || (!painted && mat.name.includes("EyeWhite")) || mode === 2;
+      mesh.visible = skin || (!active && !painted && mat.name.includes("EyeWhite")) || mode === 2;
       mesh.material = painted && skin ? p.paint : mode === 1 ? clay : mat;
+      if (p.face && active) {
+        if (mode === 1 && $("net").checked) mesh.material = net;
+        continue;
+      }
       const attr = mesh.geometry.attributes.position;
       for (let i = 0; i < attr.count; i++) {
         const [x, y, z] = xyz[offset + i];
@@ -413,7 +486,7 @@ function draw() {
     after = 0,
     count = 0;
   for (const v of views) {
-    const rows = outline(xyz, v),
+    const rows = outline(xyz, v, active ? patchEdges : edges),
       score = residuals(rows, v, (_, d) => errors.push(Math.abs(d)));
     before += v.initial.sum;
     after += score.sum;
@@ -470,6 +543,7 @@ function draw() {
     painted && irisErrors.length === 8 && irisErrors.every(Number.isFinite)
       ? "虹膜重心平均偏差 " + (irisErrors.reduce((a, b) => a + b, 0) / 8).toFixed(2) + " px"
       : "";
+  inspect();
   errors.sort((a, b) => a - b);
   $("tail").textContent =
     "95% 的采样点偏差 ≤ " +
@@ -482,6 +556,9 @@ function draw() {
 }
 function select(i) {
   mode = i;
+  $("inspect").disabled = i !== 1 && i !== 4;
+  $("surface").disabled = i === 2 || i === 3;
+  $("net").disabled = i !== 1;
   $("pair").disabled = i !== 4;
   $("turn").disabled = i !== 4 || $("holdout").checked;
   $("blend").disabled = i !== 4;
@@ -525,6 +602,7 @@ async function run() {
     study = $("holdout").checked ? partial : full;
     draw();
   };
+  buildPatch();
   renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.clippingPlanes = [new T.Plane(new T.Vector3(0, 1, 0), 239)];
   renderer.setSize(1024, 1024);
@@ -533,15 +611,21 @@ async function run() {
   key.position.set(-3, 5, 4);
   scene.add(key, new T.HemisphereLight(0xffffff, 0xb9c4da, 1.6));
   Array.from($("modes").children).forEach((el, i) => (el.onclick = () => select(i)));
-  for (const id of ["base", "target", "mix", "features", "blend", "turn", "pair"])
+  for (const id of ["base", "target", "mix", "features", "blend", "turn", "pair", "surface", "net"])
     $(id).oninput = draw;
+  $("inspect").onchange = inspect;
+  $("angle").oninput = inspect;
   $("reset").onclick = () => {
+    $("inspect").checked = false;
+    $("angle").value = 0;
     $("holdout").checked = false;
     study = full;
     $("base").checked = false;
     $("features").checked = true;
     $("blend").value = 0;
-    $("turn").checked = true;
+    $("turn").checked = false;
+    $("surface").checked = true;
+    $("net").checked = false;
     $("pair").checked = false;
     $("target").checked = false;
     $("mix").value = 100;

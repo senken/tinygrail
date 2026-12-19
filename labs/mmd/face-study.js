@@ -217,3 +217,132 @@ export function irisOffsets(view) {
     return a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : null;
   });
 }
+
+// Directed skin loops on base-female.vrm, outside the canthi, crease and lash tips.
+// Triangle removal uses connectivity only, so the holdout fit has identical topology.
+const rims = [
+  [
+    1590, 1593, 1506, 1499, 1492, 1483, 1477, 1475, 1472, 1473, 1268, 1256, 1257, 1260, 1263, 1264,
+    1270, 1283, 1289, 1587, 1589,
+  ],
+  [
+    1638, 1370, 1369, 1388, 1384, 1387, 1389, 1398, 1401, 1410, 1420, 1434, 1436, 1441, 1484, 1490,
+    1504, 1507, 1597, 1610, 1630,
+  ],
+];
+
+export function eyeSurface(part, ids, points) {
+  const { offset, mesh } = part,
+    n = part.uv.count;
+  const index = paintedIndex(mesh.geometry, points, offset).array;
+  const loops = rims.map((loop) => loop.map((id) => ids.get(id) - offset));
+  const directed = new Map(),
+    cut = new Set();
+  function eachEdge(i, fn) {
+    for (let j = 0; j < 3; j++) fn(index[i + j], index[i + ((j + 1) % 3)]);
+  }
+  for (let i = 0; i < index.length; i += 3) eachEdge(i, (a, b) => directed.set(a * n + b, i));
+  const stack = [];
+  for (const loop of loops)
+    loop.forEach((a, j) => {
+      const b = loop[(j + 1) % loop.length];
+      if (!directed.has(a * n + b) || !directed.has(b * n + a))
+        throw Error("眼区边界与基础模型不匹配");
+      directed.delete(a * n + b);
+      stack.push(directed.get(b * n + a));
+    });
+  while (stack.length) {
+    const i = stack.pop();
+    if (cut.has(i)) continue;
+    cut.add(i);
+    eachEdge(i, (a, b) => {
+      const other = directed.get(b * n + a);
+      if (other !== undefined) stack.push(other);
+    });
+  }
+  if (cut.size < 100 || cut.size > index.length / 4) throw Error("眼区拓扑异常");
+  const triangles = [];
+  for (let i = 0; i < index.length; i += 3)
+    if (!cut.has(i)) triangles.push(index[i], index[i + 1], index[i + 2]);
+  const nodes = [];
+  const add = (a, b, t, r, side) => n + nodes.push({ a, b, t, r, side }) - 1;
+  // Staggered concentric rings share every edge. Reduce segment count at the
+  // pole and reuse the original boundary vertices at the temple and nose.
+  const patchStart = triangles.length;
+  for (const loop of loops) {
+    const side = Math.sign(points[offset + loop[0]][0]);
+    const center = add(loop[0], loop[0], 0, 0, side);
+    let prev = [];
+    for (let row = 1; row <= 14; row++) {
+      const div = row <= 3 || row === 14 ? 1 : row <= 7 ? 2 : 3;
+      const next =
+        row === 14
+          ? loop
+          : loop.flatMap((a, i) => {
+              const b = loop[(i + 1) % loop.length];
+              return Array.from({ length: div }, (_, j) => add(a, b, j / div, row / 14, side));
+            });
+      if (!prev.length)
+        next.forEach((a, j) => triangles.push(center, next[(j + 1) % next.length], a));
+      else {
+        let u = 0,
+          v = 0;
+        while (u < prev.length || v < next.length) {
+          const a = prev[u % prev.length],
+            b = next[v % next.length];
+          if ((u + 1) * next.length <= (v + 1) * prev.length)
+            triangles.push(a, prev[++u % prev.length], b);
+          else triangles.push(a, next[++v % next.length], b);
+        }
+      }
+      prev = next;
+    }
+  }
+  const geo = new T.BufferGeometry();
+  geo.setIndex(triangles);
+  const count = n + nodes.length;
+  const pos = new T.BufferAttribute(new Float32Array(count * 3), 3);
+  const uv = new T.BufferAttribute(new Float32Array(count * 2), 2);
+  geo.setAttribute("position", pos);
+  geo.setAttribute("uv", uv);
+  const colors = new Float32Array(3 * count).fill(1);
+  if (mesh.geometry.attributes.color) colors.set(mesh.geometry.attributes.color.array);
+  geo.setAttribute("color", new T.BufferAttribute(colors, 3));
+  const curve = (x, y) =>
+    126 -
+    0.49 * (Math.abs(x) - 72) -
+    0.00135 * (Math.abs(x) - 72) ** 2 -
+    0.0005 * (y - 254) ** 2 +
+    0.007 * Math.max(0, 206 - y) ** 2;
+  function update(xyz, reference, amount) {
+    const local = xyz.slice(offset, offset + n),
+      tex = reference.slice(offset, offset + n);
+    // The rim is shared with the old skin. Ease depth into forehead and cheek.
+    for (const loop of loops)
+      for (const i of loop) {
+        const [x, y, z] = local[i];
+        const f = 1 - (y < 252 ? 1 : 0.38) * T.MathUtils.smoothstep(Math.abs(y - 252), 39, 66);
+        local[i] = [x, y, T.MathUtils.lerp(z, curve(x, y), amount * f)];
+      }
+    for (const { a, b, t, r, side } of nodes) {
+      const coord = (list, k) =>
+        T.MathUtils.lerp(k === 0 ? side * 75 : 251, T.MathUtils.lerp(list[a][k], list[b][k], t), r);
+      const x = coord(local, 0),
+        y = coord(local, 1);
+      const depth = (i) => local[i][2] - curve(local[i][0], local[i][1]);
+      const z =
+        curve(x, y) + T.MathUtils.smoothstep(r, 0.79, 1) * T.MathUtils.lerp(depth(a), depth(b), t);
+      local.push([x, y, z]);
+      tex.push([coord(tex, 0), coord(tex, 1)]);
+    }
+    for (let i = 0; i < count; i++) {
+      const [x, y, z] = local[i];
+      pos.setXYZ(i, x, 226 - y, z);
+      uv.setXY(i, 0.5 + tex[i][0] / 512, tex[i][1] / 512);
+    }
+    pos.needsUpdate = uv.needsUpdate = true;
+    geo.computeVertexNormals();
+    return local;
+  }
+  return { geo, update, patchStart };
+}
