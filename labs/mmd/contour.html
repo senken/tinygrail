@@ -213,6 +213,20 @@
       margin: 12px auto;
       align-items: center;
     }
+    @media (min-width: 761px) {
+      #hairCanvas {
+        position: sticky;
+        top: 12px;
+        align-self: start;
+      }
+    }
+    #hairLayout #gpuRounds {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+    }
+    #gpuRounds button:first-child {
+      grid-column: 1 / -1;
+    }
     #hairCanvas {
       touch-action: none;
       cursor: grab;
@@ -315,6 +329,21 @@
           <div id="fringeLeaves">
             <label><input type="checkbox" id="searchFringe" checked /> 多角度搜索刘海弧度</label
             ><br /><small id="fringeScore"></small>
+            <div class="row">
+              <button id="gpuRun">GPU 弹性拟合 · 两组各 3 轮</button><small id="gpuStatus"></small>
+            </div>
+            <div id="gpuResults" hidden>
+              <small>中央三片 · 五视角平均 IoU（越高越好）</small>
+              <div class="row" id="gpuRounds"></div>
+              <canvas
+                id="gpuMask"
+                style="width: 100%; max-width: 440px"
+                aria-label="五视角刘海投影对比"
+              ></canvas>
+              <br /><small>0° / 45° / 90° / −45° / −90° · 蓝重合，橙多出，绿缺失</small><br /><small
+                id="gpuDetail"
+              ></small>
+            </div>
             <div class="row">
               <b>中央刘海</b><label><input type="checkbox" id="leftLock" checked />左片</label
               ><label><input type="checkbox" id="centerLock" checked />主片</label

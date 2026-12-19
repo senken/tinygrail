@@ -607,6 +607,91 @@ async function startHair() {
   root.add(fill, key);
   fill.layers.set(1);
   key.layers.set(1);
+  let session,
+    job,
+    rounds = [];
+  function choose(i) {
+    const result = rounds[i];
+    session.locks.forEach(({ mesh }, l) => {
+      const g = mesh.geometry,
+        p = g.attributes.position;
+      p.array.set(result.p.subarray(l * p.array.length, (l + 1) * p.array.length));
+      p.needsUpdate = true;
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+    });
+    $("gpuMask").getContext("2d").putImageData(result.mask, 0, 0);
+    $("gpuDetail").textContent =
+      "逐视角 IoU · " + result.iou.map((v) => (v * 100).toFixed(1) + "%").join(" / ");
+    Array.from($("gpuRounds").children).forEach((el, k) => el.classList.toggle("active", k === i));
+    preview();
+  }
+  function resetGPU(next) {
+    job = null;
+    session = next;
+    rounds = [];
+    $("gpuRounds").replaceChildren();
+    $("gpuResults").hidden = true;
+    $("gpuRun").textContent = "GPU 弹性拟合 · 两组各 3 轮";
+    $("gpuStatus").textContent = "";
+  }
+  $("gpuRun").onclick = async () => {
+    if (job) {
+      job = null;
+      $("gpuRun").textContent = "重新拟合 · 两组各 3 轮";
+      $("gpuStatus").textContent = "已停止";
+      return;
+    }
+    if (!session) return;
+    if (rounds.length) choose(0);
+    resetGPU(session);
+    const token = (job = {});
+    $("gpuRun").textContent = "停止拟合";
+    $("gpuStatus").textContent = "准备五视角遮罩…";
+    try {
+      const { solve } = await import("./gene/study/fringe-elastic.js");
+      if (job !== token) return;
+      const canvas = $("gpuMask");
+      for (const splitTips of [false, true]) {
+        if (splitTips) choose(0);
+        const label = splitTips ? "分束" : "轮廓";
+        await solve(
+          session,
+          canvas,
+          (i, v, device) => {
+            if (splitTips && i === 0) return;
+            const index = rounds.length;
+            $("gpuResults").hidden = false;
+            $("gpuStatus").title = device;
+            $("gpuStatus").textContent = label + " · 第 " + Math.min(3, i + 1) + " 轮…";
+            const button = document.createElement("button");
+            button.textContent =
+              (i ? label + " " + i : "基线") + " " + (100 * v.mean).toFixed(2) + "%";
+            button.onclick = () => choose(index);
+            $("gpuRounds").append(button);
+            rounds.push({
+              ...v,
+              mask: canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height),
+            });
+            choose(index);
+          },
+          () => job === token,
+          splitTips
+        );
+        if (job !== token) return;
+      }
+      choose(rounds.reduce((best, v, k) => (v.mean > rounds[best].mean ? k : best), 0));
+      $("gpuStatus").textContent = "3,456 次试算 · 已选最高 IoU";
+    } catch (e) {
+      if (job === token) $("gpuStatus").textContent = e.message;
+      console.error(e);
+    } finally {
+      if (job === token) {
+        job = null;
+        $("gpuRun").textContent = "重新拟合 · 两组各 3 轮";
+      }
+    }
+  };
   function preview() {
     const active = mode === 1 || mode === 4;
     $("hairPanel").hidden = !active;
@@ -638,7 +723,7 @@ async function startHair() {
     $("hairGap").disabled = method !== "split";
     $("gapValue").value = method === "split" ? $("hairGap").value + " px" : "—";
     $("fringeLeaves").hidden = method !== "split";
-    const fringe = split(
+    const next = split(
       method === "split",
       head.mesh,
       bend,
@@ -647,6 +732,8 @@ async function startHair() {
       ["leftLock", "centerLock", "rightLock"].map((id) => $(id).checked),
       $("searchFringe").checked
     );
+    if (next !== session) resetGPU(next);
+    const fringe = next?.baseline;
     $("fringeScore").textContent = fringe
       ? "中央三片 · 轮廓采样平均偏差 " +
         fringe.before.toFixed(1) +
@@ -741,6 +828,7 @@ async function startHair() {
     preview();
   };
   preview();
+  if (new URLSearchParams(location.search).get("elastic") === "1") $("gpuRun").click();
 }
 function inspect() {
   const open = $("inspect").checked && (mode === 1 || mode === 4);

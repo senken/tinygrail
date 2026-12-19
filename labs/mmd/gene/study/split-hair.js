@@ -330,7 +330,12 @@ export function splitHair(image, groups) {
           if (Number.isFinite(skin)) p.setZ(i, Math.max(p.getZ(i), (skin + 2) / sz));
         }
     }
-    report = search ? fitFringe(pieces, depth, bend, gap) : null;
+    report = {
+      baseline: search ? fitFringe(pieces, depth, bend, gap) : null,
+      locks: pieces.filter((p) => p.id < 3),
+      depth,
+      gap,
+    };
     for (const { mesh } of pieces) {
       const geo = mesh.geometry,
         p = geo.attributes.position;
