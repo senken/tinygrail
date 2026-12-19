@@ -1,3 +1,4 @@
+import { ribbonHair } from "./gene/study/ribbon-hair.js";
 import * as T from "three";
 import { splitHair } from "./gene/study/split-hair.js";
 import { hairCards } from "./gene/study/hair-cards.js";
@@ -588,6 +589,59 @@ async function startHair() {
   const { root, groups, resize, conform } = hairStudy(sheet);
   const applyCards = hairCards(six, groups);
   const split = splitHair(atlas, groups);
+  const ribbons = ribbonHair(groups);
+  let body;
+  async function loadOutfit() {
+    const { scene: original } = await new GLTFLoader().loadAsync("astra.glb");
+    const parts = [];
+    original.traverse((m) => {
+      if (m.isMesh) parts.push(m);
+    });
+    let model = original;
+    try {
+      const { fitGene } = await import("./gene-fit.js");
+      model = (await fitGene(parts, sheet)).root;
+      $("bodyInfo").textContent = "Gene 素体 · 鲸蓝原稿服装";
+    } catch (error) {
+      console.warn(error);
+      $("bodyInfo").textContent = "Gene 暂不可用 · 使用 Astra 服装";
+    }
+    const hidden = new Set([
+      "GeneFace",
+      "GeneEyes",
+      "Face",
+      "Eyes",
+      "Scalp",
+      "Hair",
+      "Waves",
+      "Headpiece",
+    ]);
+    const color = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide });
+    model.traverse((m) => {
+      m.layers.set(1);
+      if (!m.isMesh) return;
+      m.visible = !hidden.has(m.name);
+      m.userData.paint =
+        m.name.startsWith("Gene") || m.material.map || ["Lining", "Sash"].includes(m.name)
+          ? m.material
+          : color;
+    });
+    const scale = 2.28;
+    model.scale.setScalar(scale / 0.002);
+    model.position.y = 226 - (1094 - 87) * scale;
+    body = model;
+    root.add(model);
+    preview();
+  }
+  const shots = {
+    detail: [465, 180],
+    head: [780, 185],
+    hair: [1350, 475],
+    bust: [1620, 610],
+    full: [2700, 1080],
+  };
+  const requested = new URLSearchParams(location.search).get("shot");
+  let shot = Object.hasOwn(shots, requested) ? requested : "hair";
   let revision = 0;
   const cam = new T.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
   const hairClay = new T.MeshStandardMaterial({
@@ -601,8 +655,8 @@ async function startHair() {
   root.visible = false;
   root.traverse((o) => o.layers.set(1));
   cam.layers.set(1);
-  const fill = new T.HemisphereLight(0xffffff, 0x909dc1, 1.5);
-  const key = new T.DirectionalLight(0xffffff, 2);
+  const fill = new T.HemisphereLight(0xffffff, 0xe1e2ff, 2.5);
+  const key = new T.DirectionalLight(0xffffff, 1.35);
   key.position.set(-3, 6, 3);
   root.add(fill, key);
   fill.layers.set(1);
@@ -699,13 +753,20 @@ async function startHair() {
     const deg = Number($("hairAngle").value),
       a = (deg * PI) / 180;
     $("hairDegrees").value = deg + "°";
-    const close = $("hairClose").checked;
+    const close = shot === "head" || shot === "detail";
+    for (const b of document.querySelectorAll("[data-shot]"))
+      b.classList.toggle("active", b.dataset.shot === shot);
     const maxExtra = Math.max(0, +$("hairLength").value - 100) * 7;
-    const size = close ? 740 : 1300 + maxExtra;
-    const y = 226 - (close ? 181 : 475 + maxExtra / 2);
+    const [size, center] =
+      shot === "hair" ? [shots.hair[0] + maxExtra, shots.hair[1] + maxExtra / 2] : shots[shot];
+    const y = 226 - center;
     cam.left = cam.bottom = -size / 2;
     cam.right = cam.top = size / 2;
     cam.position.set(1500 * sin(a), y, 1500 * cos(a));
+    // Keep the relief readable when inspecting the back of the clay model.
+    key.position.set(4 * sin(a) - 3 * cos(a), 5, 4 * cos(a) + 3 * sin(a));
+    fill.intensity = mode === 1 ? 1.15 : 2.5;
+    key.intensity = mode === 1 ? 2.35 : 1.35;
     cam.lookAt(0, y, 0);
     cam.updateProjectionMatrix();
     const length = +$("hairLength").value / 100;
@@ -713,7 +774,18 @@ async function startHair() {
     for (const [id, g] of Object.entries(groups)) {
       g.visible = $(id).checked;
     }
+    const dressed = body && $("outfit").checked;
+    if (body) body.visible = !!dressed;
+    groups.stand.visible = !dressed && $("stand").checked;
+    $("stand").disabled = !!dressed;
+    const enabled = $("ribbons").checked,
+      twist = enabled ? +$("twist").value / 100 : 0,
+      turns = +$("turns").value;
+    $("twistValue").value = "扭转强度 " + Math.round(twist * 100) + "%";
+    $("turnValue").value = turns.toFixed(1);
+    $("twist").disabled = $("turns").disabled = !enabled;
     resize(length, $("alignHair").checked);
+    ribbons(enabled, twist, turns, length, $("alignHair").checked);
     conform(currentSkull);
     const method = $("hairMethod").value;
     $("hairBend").disabled = method === "flat" || method === "solid";
@@ -730,12 +802,15 @@ async function startHair() {
       +$("hairGap").value,
       revision,
       ["leftLock", "centerLock", "rightLock"].map((id) => $(id).checked),
-      $("searchFringe").checked
+      $("searchFringe").checked,
+      twist,
+      turns,
+      enabled
     );
     if (next !== session) resetGPU(next);
     const fringe = next?.baseline;
     $("fringeScore").textContent = fringe
-      ? "中央三片 · 轮廓采样平均偏差 " +
+      ? "扭转前 · 中央三片轮廓采样平均偏差 " +
         fringe.before.toFixed(1) +
         " → " +
         fringe.after.toFixed(1) +
@@ -788,11 +863,18 @@ async function startHair() {
       ref.translate(512, 0);
       ref.scale(-1, 1);
     }
-    const span = 516;
+    const span = shot === "full" ? 1120 : shot === "bust" ? 690 : 516;
+    // Limit the zoomed-out reference to one character on the triptych.
+    const cx = [301, 772, 1234][index],
+      left = [70, 540, 1037][index],
+      right = [527, 1035, 1440][index];
+    ref.beginPath();
+    ref.rect(256 + ((left - cx) * 512) / span, 0, ((right - left) * 512) / span, 512);
+    ref.clip();
     ref.drawImage(
       sheet,
-      [301, 772, 1234][index] - span / 2,
-      280 - span / 2,
+      cx - span / 2,
+      (shot === "full" ? 567 : shot === "bust" ? 349 : 280) - span / 2,
       span,
       span,
       0,
@@ -810,6 +892,10 @@ async function startHair() {
   };
   $("hairPanel").oninput = $("hairPanel").ontoggle = preview;
   $("hairPanel").onclick = (e) => {
+    if (e.target.dataset.shot) {
+      shot = e.target.dataset.shot;
+      preview();
+    }
     if (e.target.dataset.yaw !== undefined) {
       $("hairAngle").value = e.target.dataset.yaw;
       preview();
@@ -828,6 +914,14 @@ async function startHair() {
     preview();
   };
   preview();
+  loadOutfit().catch((e) => {
+    $("bodyInfo").textContent = "服装加载失败";
+    console.error(e);
+  });
+  $("reset").addEventListener("click", () => {
+    shot = "hair";
+    preview();
+  });
   if (new URLSearchParams(location.search).get("elastic") === "1") $("gpuRun").click();
 }
 function inspect() {

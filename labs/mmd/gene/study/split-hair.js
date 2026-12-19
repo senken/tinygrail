@@ -1,3 +1,4 @@
+import { rollCards } from "./ribbon-hair.js";
 import * as T from "three";
 import { fitFringe } from "./fringe-fit.js";
 // The transparent sheet has three unevenly spaced rows. Trace occupied
@@ -274,9 +275,9 @@ export function splitHair(image, groups) {
     );
   }
   let last, report;
-  return (active, head, bend, gap, revision, leaves, search) => {
+  return (active, head, bend, gap, revision, leaves, search, twist, turns, ribbons) => {
     for (const { mesh, id } of pieces) mesh.visible = active && (id > 2 || leaves[id]);
-    const key = [revision, bend, gap, search].join();
+    const key = [revision, bend, gap, search, twist, turns, ribbons].join();
     if (!active || last === key) return report;
     last = key;
     const depth = frontDepth(head);
@@ -336,6 +337,7 @@ export function splitHair(image, groups) {
       depth,
       gap,
     };
+    if (ribbons) rollCards(pieces, depth, gap, twist, turns);
     for (const { mesh } of pieces) {
       const geo = mesh.geometry,
         p = geo.attributes.position;

@@ -209,7 +209,7 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(285px, 32%);
       gap: 20px;
-      max-width: 1080px;
+      max-width: 1340px;
       margin: 12px auto;
       align-items: center;
     }
@@ -217,6 +217,8 @@
       #hairCanvas {
         position: sticky;
         top: 12px;
+        max-width: calc(100vh - 24px);
+        justify-self: center;
         align-self: start;
       }
     }
@@ -248,7 +250,7 @@
     }
     @media (max-width: 760px) {
       #hairLayout {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
       }
       #hairRef {
         max-width: 170px;
@@ -302,6 +304,49 @@
           aria-label="试戴头发，左右拖动转头"
         ></canvas>
         <div>
+          <div class="row" role="group" aria-label="预设镜头">
+            <button data-shot="detail">刘海特写</button><button data-shot="head">头肩</button
+            ><button class="active" data-shot="hair">全发</button
+            ><button data-shot="bust">半身</button><button data-shot="full">全身</button>
+          </div>
+          <div class="row"><b>拖动转头</b><output id="hairDegrees"></output></div>
+          <input
+            id="hairAngle"
+            type="range"
+            aria-label="发型角度"
+            min="-180"
+            max="180"
+            value="0"
+            style="width: 100%"
+          />
+          <div class="row">
+            <button data-yaw="-90">-90°</button><button data-yaw="-45">-45°</button
+            ><button data-yaw="0">正面</button><button data-yaw="45">45°</button
+            ><button data-yaw="90">90°</button><button data-yaw="180">背面</button>
+          </div>
+          <div class="row">
+            <label><input id="outfit" type="checkbox" checked /> 试穿服装</label
+            ><small id="bodyInfo">加载素体中…</small>
+          </div>
+          <div class="row">
+            <label><input id="ribbons" type="checkbox" checked /> 扭转薄片</label
+            ><output id="twistValue"></output>
+          </div>
+          <input
+            type="range"
+            min="-150"
+            max="150"
+            value="100"
+            id="twist"
+            aria-label="扭转强度"
+            style="width: 100%"
+          />
+          <div class="row">
+            <label
+              >外层卷发圈数 <input type="range" min="0" max="3" step="0.1" value="1.4" id="turns" />
+              <output id="turnValue"></output
+            ></label>
+          </div>
           <div class="row">
             <label
               >前发与侧发
@@ -350,24 +395,8 @@
               ><label><input type="checkbox" id="rightLock" checked />右片</label>
             </div>
           </div>
-          <div class="row"><b>拖动转头</b><output id="hairDegrees"></output></div>
-          <input
-            id="hairAngle"
-            type="range"
-            aria-label="发型角度"
-            min="-180"
-            max="180"
-            value="0"
-            style="width: 100%"
-          />
           <div class="row">
-            <button data-yaw="-90">-90°</button><button data-yaw="-45">-45°</button
-            ><button data-yaw="0">正面</button><button data-yaw="45">45°</button
-            ><button data-yaw="90">90°</button><button data-yaw="180">背面</button>
-          </div>
-          <div class="row">
-            <label><input type="checkbox" id="hairClose" checked /> 放大头部</label
-            ><label>后发长度 <output id="hairValue"></output></label>
+            <label>后发长度 <output id="hairValue"></output></label>
           </div>
           <input
             type="range"
@@ -391,7 +420,12 @@
           <p><a href="gene/study/whale-hair-six.png" target="_blank">查看带发六视图 ↗</a></p>
           <p id="hairInfo">正在加载发型参考…</p>
           <canvas id="hairRef" width="512" height="512" aria-label="鲸蓝发型参考"></canvas>
-          <small>发型只在试戴区显示，不参与下方六视图测量。</small>
+          <small
+            >试戴不参与下方六视图测量。手脚改编自
+            <a href="https://github.com/mmdagent-ex/gene">CG-CA Gene</a> © 2023 Nagoya Institute of
+            Technology ·
+            <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。</small
+          >
         </div>
       </div>
     </details>
