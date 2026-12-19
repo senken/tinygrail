@@ -3,7 +3,7 @@
 // occluded roots and inside edges are estimates. Cut off the roots.
 // Order: front, +45, +90, -45, -90. Each entry is [centre x, polygon].
 // prettier-ignore
-const views=[
+export const fringeViews=[
  [277,[[234,141],[306,141],[314,171],[315,209],[312,233],[306,254],[291,279],[301,295],[279,289],[262,294],[270,285],[252,269],[257,282],[242,260],[232,232],[228,206],[229,172]]],
  [770,[[673,141],[713,141],[725,184],[726,205],[723,233],[715,256],[705,278],[719,295],[696,289],[685,294],[690,286],[673,268],[678,283],[662,257],[654,231],[652,208],[658,176]]],
  [1280,[[1152,141],[1202,141],[1190,195],[1180,225],[1174,249],[1173,275],[1181,295],[1169,293],[1144,279],[1155,296],[1139,283],[1126,247],[1124,271],[1132,289],[1119,278],[1115,258],[1116,233],[1122,205],[1134,172]]],
@@ -13,7 +13,7 @@ const views=[
 const W = 176,
   H = 192,
   N = 5,
-  batch = 12;
+  batch = 14;
 // Each tile samples [88,280) below the crown, centred on its projection.
 const offsets = [0, -114, -186, 114, 186];
 function targets() {
@@ -22,7 +22,7 @@ function targets() {
   c.height = H;
   const ctx = c.getContext("2d");
   ctx.fillStyle = "white";
-  views.forEach(([cx, points], i) => {
+  fringeViews.forEach(([cx, points], i) => {
     ctx.beginPath();
     for (const [x, y] of points)
       ctx.lineTo((i + 0.5) * W + (x - cx) * 1.35 - offsets[i], 396 + (y - 388) * 1.35 - 88);
@@ -59,24 +59,37 @@ void main(){
 }`;
 // Each output pixel stores counts of missing, excess and intersecting
 // pixels along one scanline. W < 256, so RGBA8 suffices, even on mobile.
-const compare = `#version 300 es
+function compareRows(W, H) {
+  return `#version 300 es
 precision highp float;
 uniform highp sampler2D mask,goal;
 out vec4 counts;
 void main(){
  ivec2 p=ivec2(gl_FragCoord.xy);
- vec3 sum=vec3(0.);
+ vec4 sum=vec4(0.);
  for(int k=0;k<${W};k++){
  int x=p.x*${W}+k;
- float a=step(.5,texelFetch(mask,ivec2(x,p.y),0).r);
- float b=step(.5,texelFetch(goal,ivec2(x,p.y%${H}),0).r);
- sum+=vec3((1.-a)*b,a*(1.-b),a*b);
+ vec4 src=texelFetch(mask,ivec2(x,p.y),0);
+ vec4 dst=texelFetch(goal,ivec2(x,p.y%${H}),0);
+ float a=step(.5,src.r), b=step(.5,dst.r);
+ float wrong=step(.1,dst.g)*step(.1,abs(dst.g-src.g));
+ sum+=vec4((1.-a)*b,a*(1.-b),a*b,wrong)*step(.5,dst.a);
  }
- counts=vec4(sum/255.,1.);
+ counts=sum/255.;
 }`;
+}
 let gpu;
 export function evaluator(index) {
   if (gpu && !gpu.gl.isContextLost()) return gpu;
+  const ref = targets();
+  // The simple silhouette has no part labels and includes all background.
+  for (let i = 0; i < ref.length; i += 4) {
+    ref[i + 1] = 0;
+    ref[i + 3] = 255;
+  }
+  return (gpu = maskEvaluator({ W, H, N, batch, vertex, paint, ref, index }));
+}
+export function maskEvaluator({ W, H, N, batch, vertex, paint, ref, index, depth = false }) {
   const gl = document
     .createElement("canvas")
     .getContext("webgl2", { antialias: false, powerPreference: "high-performance" });
@@ -103,17 +116,21 @@ export function evaluator(index) {
     return p;
   }
   const draw = program(vertex, paint),
-    reduce = program(quad, compare);
+    reduce = program(quad, compareRows(W, H));
   const row = gl.getUniformLocation(draw, "row");
   gl.useProgram(draw);
   gl.uniform1i(gl.getUniformLocation(draw, "count"), batch);
   gl.useProgram(reduce);
   gl.uniform1i(gl.getUniformLocation(reduce, "goal"), 1);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
+  function setIndex(indices) {
+    index = indices;
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
+  }
+  setIndex(index);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribPointer(0, depth ? 4 : 3, gl.FLOAT, false, 0, 0);
   function texture(w, h, data = null) {
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
@@ -128,9 +145,17 @@ export function evaluator(index) {
       throw Error("无法创建遮罩缓冲区");
     return { t, f };
   }
-  const ref = targets(),
-    mask = texture(W * N, H * batch),
+  const mask = texture(W * N, H * batch),
     result = texture(N, H * batch);
+  if (depth) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, mask.f);
+    const buffer = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, W * N, H * batch);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, buffer);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+      throw Error("深度缓冲不可用");
+  }
   gl.activeTexture(gl.TEXTURE1);
   texture(W * N, H, ref);
   gl.activeTexture(gl.TEXTURE0);
@@ -139,12 +164,19 @@ export function evaluator(index) {
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, mask.f);
     gl.viewport(0, 0, W * N, H * batch);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (depth) gl.enable(gl.DEPTH_TEST);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(draw);
     list.forEach((points, i) => {
       gl.bufferData(gl.ARRAY_BUFFER, points, gl.STREAM_DRAW);
       gl.uniform1i(row, i);
-      gl.drawElementsInstanced(gl.TRIANGLES, index.length, gl.UNSIGNED_SHORT, 0, N);
+      gl.drawElementsInstanced(
+        gl.TRIANGLES,
+        index.length,
+        index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
+        0,
+        N
+      );
     });
     if (canvas) {
       canvas.width = N * W;
@@ -157,18 +189,21 @@ export function evaluator(index) {
         const a = d[i] > 127,
           b = ref[i] > 127;
         d.set(
-          a
-            ? b
-              ? [69, 84, 154, 255]
-              : [235, 106, 76, 255]
-            : b
-              ? [46, 189, 169, 255]
-              : [241, 245, 252, 255],
+          ref[i + 3] < 128
+            ? [218, 222, 229, 255]
+            : a
+              ? b
+                ? [69, 84, 154, 255]
+                : [235, 106, 76, 255]
+              : b
+                ? [46, 189, 169, 255]
+                : [241, 245, 252, 255],
           i
         );
       }
       ctx.putImageData(img, 0, 0);
     }
+    gl.disable(gl.DEPTH_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, result.f);
     gl.viewport(0, 0, N, H * list.length);
     gl.bindTexture(gl.TEXTURE_2D, mask.t);
@@ -178,20 +213,28 @@ export function evaluator(index) {
     if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error("GPU 遮罩比较失败");
     return list.map((_, i) => {
       let loss = 0;
-      const iou = views.map((v, j) => {
+      const mismatch = [],
+        labels = [];
+      const iou = Array.from({ length: N }, (v, j) => {
+        let err = 0,
+          wrong = 0;
         let intersect = 0,
           union = 0;
         for (let y = 0; y < H; y++) {
           const k = 4 * ((i * H + y) * N + j),
             diff = pixels[k] + pixels[k + 1];
           loss += diff * (y > 139 ? 3 : 1) * (j === 0 ? 2 : 1);
+          err += diff;
+          wrong += pixels[k + 3];
           intersect += pixels[k + 2];
           union += diff + pixels[k + 2];
         }
+        mismatch.push(err);
+        labels.push(wrong);
         return intersect / union;
       });
-      return { loss, iou, mean: iou.reduce((s, v) => s + v, 0) / N };
+      return { loss, iou, mismatch, labels, mean: iou.reduce((s, v) => s + v, 0) / N };
     });
   }
-  return (gpu = { evaluate, device, gl });
+  return { evaluate, device, gl, setIndex };
 }

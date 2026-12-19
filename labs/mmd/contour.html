@@ -222,10 +222,35 @@
         align-self: start;
       }
     }
+    #strandViews {
+      display: grid;
+      gap: 6px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    #hairPanel #strandViews button {
+      padding: 0;
+      overflow: hidden;
+    }
+    #strandViews button > * {
+      pointer-events: none;
+    }
+    #strandViews span {
+      display: block;
+      margin: 5px 0;
+      font-size: 12px;
+      color: inherit;
+    }
+    #strandPanel,
+    #fringeLeaves {
+      border-top: 1px solid #364965;
+      padding-top: 10px;
+    }
+    #hairLayout #strandRounds,
     #hairLayout #gpuRounds {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
     }
+    #strandRounds button:first-child,
     #gpuRounds button:first-child {
       grid-column: 1 / -1;
     }
@@ -291,7 +316,7 @@
       >
       <label><input type="checkbox" id="base" /> <i>原始轮廓</i></label
       ><label><input type="checkbox" id="target" /> 参考边缘</label>
-      <label><input type="checkbox" id="holdout" /> 留出 ±45° 验证</label
+      <label><input type="checkbox" id="holdout" /> 本轮扭转搜索留出 ±45° 验证</label
       ><button id="reset">复位</button>
     </nav>
     <details id="hairPanel" open>
@@ -325,6 +350,12 @@
             ><button data-yaw="90">90°</button><button data-yaw="180">背面</button>
           </div>
           <div class="row">
+            <small id="hairInfo">正在加载发型参考…</small
+            ><a href="gene/study/whale-hair-six.png" target="_blank">查看六视图 ↗</a>
+          </div>
+          <canvas id="hairRef" width="512" height="512" aria-label="鲸蓝带发六视图参考"></canvas>
+          <div class="row">
+            <label><input id="matchHair" type="checkbox" checked />统一发色</label>
             <label><input id="outfit" type="checkbox" checked /> 试穿服装</label
             ><small id="bodyInfo">加载素体中…</small>
           </div>
@@ -346,6 +377,10 @@
               >外层卷发圈数 <input type="range" min="0" max="3" step="0.1" value="1.4" id="turns" />
               <output id="turnValue"></output
             ></label>
+          </div>
+          <div class="row">
+            <label>发梢分叉 <input id="fork" type="range" min="0" max="120" value="65" /></label
+            ><output id="forkValue"></output>
           </div>
           <div class="row">
             <label
@@ -371,11 +406,25 @@
               ></output></label
             ><a href="gene/study/locks.png" target="_blank">九片拆件图 ↗</a>
           </div>
+          <div id="strandPanel">
+            <label><input id="strandHold" type="checkbox" />留出 ±45° 验证</label>
+            <div class="row">
+              <button id="strandRun">六视图扭转搜索 · 6 轮</button><small id="strandStatus"></small>
+            </div>
+            <div id="strandResults" hidden>
+              <small>头肩发型 · 参与拟合视角平均 IoU</small>
+              <div class="row" id="strandRounds"></div>
+              <div id="strandViews" role="group" aria-label="六视图发型误差，点击切换角度"></div>
+              <small>点图切换角度 · 蓝重合，橙多出，绿缺失，灰忽略</small>
+              <p id="strandStats"></p>
+            </div>
+          </div>
           <div id="fringeLeaves">
             <label><input type="checkbox" id="searchFringe" checked /> 多角度搜索刘海弧度</label
             ><br /><small id="fringeScore"></small>
             <div class="row">
-              <button id="gpuRun">GPU 弹性拟合 · 两组各 3 轮</button><small id="gpuStatus"></small>
+              <button id="gpuRun">刘海 GPU 弹性拟合 · 两组各 3 轮</button
+              ><small id="gpuStatus"></small>
             </div>
             <div id="gpuResults" hidden>
               <small>中央三片 · 五视角平均 IoU（越高越好）</small>
@@ -417,9 +466,6 @@
             ><label><input type="checkbox" id="stand" checked />展示台</label>
           </div>
           <label><input type="checkbox" id="alignHair" checked /> 侧面与背面轮廓拟合</label>
-          <p><a href="gene/study/whale-hair-six.png" target="_blank">查看带发六视图 ↗</a></p>
-          <p id="hairInfo">正在加载发型参考…</p>
-          <canvas id="hairRef" width="512" height="512" aria-label="鲸蓝发型参考"></canvas>
           <small
             >试戴不参与下方六视图测量。手脚改编自
             <a href="https://github.com/mmdagent-ex/gene">CG-CA Gene</a> © 2023 Nagoya Institute of

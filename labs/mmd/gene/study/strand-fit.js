@@ -1,0 +1,332 @@
+import * as T from "three";
+import { score, sixEvaluator } from "./strand-mask.js";
+
+const { smoothstep } = T.MathUtils;
+const V = T.Vector3,
+  cols = 13;
+const vertex = (p, i) => new V().fromArray(p, 3 * i);
+function strand(mesh, label, kind, id) {
+  const rest = mesh.geometry.attributes.position.array.slice();
+  const rows = rest.length / (3 * cols);
+  const centers = Array.from({ length: rows }, (_, j) =>
+    vertex(rest, j * cols).lerp(vertex(rest, (j + 1) * cols - 1), 0.5)
+  );
+  const frames = centers.map((c, j) => {
+    const axis = centers[Math.min(rows - 1, j + 1)]
+      .clone()
+      .sub(centers[Math.max(0, j - 1)])
+      .normalize();
+    const t = j / (rows - 1);
+    return { axis, c, t };
+  });
+  return { mesh, label, kind, rest, rows, frames, id };
+}
+// Apply a local angular perturbation about the transported axis. Its
+// envelope goes to zero near the root, so there is no scalp detachment.
+function vary(lock, current, delta) {
+  const next = current.slice(),
+    { step, center, width, dx, dz, roll, spread } = delta;
+  const q = new T.Quaternion(),
+    v = new V();
+  for (let j = 0; j < lock.rows; j++) {
+    const { axis, t } = lock.frames[j];
+    const c = vertex(current, j * cols).lerp(vertex(current, (j + 1) * cols - 1), 0.5);
+    const root = lock.kind === "waves" ? 0.4 + 0.6 * smoothstep(226 - c.y, 252, 380) : 1;
+    const f =
+      step * root * smoothstep(t, 0.08, 0.36) * Math.exp(-0.5 * ((t - center) / width) ** 2);
+    q.setFromAxisAngle(axis, f * roll);
+    for (let k = 0; k < cols; k++) {
+      const a = 3 * (j * cols + k);
+      v.fromArray(current, a)
+        .sub(c)
+        .multiplyScalar(1 + f * spread)
+        .applyQuaternion(q)
+        .add(c);
+      v.x += dx * f;
+      v.z += dz * f;
+      v.toArray(next, a);
+    }
+  }
+  return next;
+}
+// Approximate separation between nearby cross sections in horizontal
+// slices. Test the projected width segment, not just its centre. Hair
+// below the shoulder crop has this constraint but no image observations.
+function slices(a) {
+  const out = [];
+  for (let j = 1; j < a.length / (cols * 3); j++) {
+    const i = 3 * (j * cols + 6),
+      h = 226 - a[i + 1],
+      prev = 226 - a[i + 1 - cols * 3];
+    if (h <= prev || h < 330) continue;
+    for (let k = Math.max(11, Math.ceil(prev / 30)); k * 30 < h; k++) {
+      const f = (k * 30 - prev) / (h - prev);
+      const at = (offset) => a[i + offset] * f + a[i + offset - cols * 3] * (1 - f);
+      out[k] = [at(-15), at(-13), at(15), at(17)];
+    }
+  }
+  return out;
+}
+function pointLine(x, z, [x1, z1, x2, z2]) {
+  const dx = x2 - x1,
+    dz = z2 - z1;
+  const t = Math.min(1, Math.max(0, ((x - x1) * dx + (z - z1) * dz) / (dx * dx + dz * dz + 0.001)));
+  return (x - x1 - t * dx) ** 2 + (z - z1 - t * dz) ** 2;
+}
+function side(a, x, z) {
+  return (a[2] - a[0]) * (z - a[1]) - (a[3] - a[1]) * (x - a[0]);
+}
+function proximity(a, b) {
+  const [x, z, u, v] = a,
+    [X, Z, U, V] = b;
+  if (side(a, X, Z) * side(a, U, V) < 0 && side(b, x, z) * side(b, u, v) < 0) return 1;
+  const d = Math.min(
+    pointLine(x, z, b),
+    pointLine(u, v, b),
+    pointLine(X, Z, a),
+    pointLine(U, V, a)
+  );
+  return Math.max(0, 1 - d / 36);
+}
+function collision(a, others, skip) {
+  let cost = 0;
+  for (let i = 0; i < others.length; i++) {
+    if (i === skip) continue;
+    const b = others[i];
+    for (let k = 11; k < a.length; k++) if (a[k] && b[k]) cost += proximity(a[k], b[k]);
+  }
+  return cost;
+}
+// Additional centreline priors from the visible hook and shoulder curls.
+// The side reference places the curl through the fitted collar. Stop at
+// a conservative front surface estimated on the dressed bind pose.
+function guided(lock) {
+  const arr = lock.rest.slice();
+  const main = lock.id === 7;
+  for (let j = 0; j < lock.rows; j++) {
+    const { t, c } = lock.frames[j];
+    for (let k = 0; k < cols; k++) {
+      const i = 3 * (j * cols + k);
+      if (lock.kind === "tuft") {
+        arr[i + 1] -= 0.25 * Math.max(0, c.y - 237) + 23 * smoothstep(t, 0.72, 1);
+        arr[i + 2] += c.x * 0.35 + 26;
+      } else if (lock.kind === "curl") {
+        const f = smoothstep(t, 0.14, 0.64);
+        arr[i + 2] -= (main ? 49 : 20) * f;
+        if (main) {
+          arr[i] -= Math.sign(c.x) * 10 * f;
+          arr[i + 1] += 13 * smoothstep(t, 0.87, 1);
+        }
+      }
+    }
+  }
+  return arr;
+}
+function guard(lock, p) {
+  if (lock.kind !== "curl") return;
+  // Keep each row continuous, using the largest required separation and
+  // smoothing the translations across neighbouring rows.
+  const offsets = [];
+  for (let j = 0; j < lock.rows; j++) {
+    let d = 0;
+    for (let k = 0; k < cols; k++) {
+      const i = 3 * (j * cols + k);
+      const h = 226 - p[i + 1];
+      const z =
+        (120 + 20 * smoothstep(h, 480, 525) + 18 * (1 - smoothstep(Math.abs(p[i]), 80, 115))) *
+        smoothstep(h, 388, 481);
+      if (h > 390) d = Math.max(d, z + 5 - p[i + 2]);
+    }
+    offsets.push(d);
+  }
+  for (let pass = 0; pass < 6; pass++) {
+    const old = offsets.slice();
+    for (let j = 1; j < lock.rows - 1; j++)
+      offsets[j] = Math.max(old[j], (old[j - 1] + old[j + 1]) * 0.5);
+  }
+  for (let j = 0; j < lock.rows; j++)
+    for (let k = 0; k < cols; k++) p[3 * (j * cols + k) + 2] += offsets[j];
+}
+const SEPARATION = 8;
+function regularity(lock, a) {
+  let total = 0;
+  const stride = 3 * cols,
+    short = lock.kind === "face";
+  for (let j = 0; j < lock.rows; j++) {
+    const i = j * stride;
+    // Keep width changes bounded, and penalize creases and displacement.
+    const p = lock.prior || lock.rest;
+    for (const k of [0, 18, 36]) {
+      for (let d = 0; d < 3; d++) {
+        const l = i + k + d,
+          r = a[l] - p[l];
+        total += r * r;
+        if (j > 0 && j < lock.rows - 1)
+          total += 6 * (a[l + stride] + a[l - stride] - 2 * a[l]) ** 2;
+      }
+    }
+  }
+  return (total / (3 * lock.rows)) * (short ? 0.67 : 0.095);
+}
+// Static head/hat geometry, dynamic strips. Use a coarser tessellation
+// only for proposals, and measure each checkpoint on the full triangles.
+function pack(fixed, locks, coarse) {
+  const verts = [],
+    indices = [];
+  for (const { mesh, label } of fixed) {
+    const geo = mesh.geometry,
+      arr = geo.attributes.position.array,
+      offset = verts.length / 4;
+    for (let i = 0; i < arr.length; i += 3) verts.push(arr[i], arr[i + 1], arr[i + 2], label);
+    for (const v of geo.index.array) indices.push(offset + v);
+  }
+  const updates = locks.map(({ rows, label }) => {
+    const step = coarse ? 3 : 1,
+      offset = verts.length;
+    const ids = [];
+    for (let j = 0; j < rows - 1 + step; j += step) {
+      const row = Math.min(rows - 1, j);
+      for (let k = 0; k < cols; k += step) {
+        const n = verts.length / 4,
+          m = 1 + 12 / step;
+        if (j && k) indices.push(n - m - 1, n - 1, n, n - m - 1, n, n - m);
+        verts.push(0, 0, 0, label);
+        ids.push(3 * (row * cols + k));
+      }
+      if (row === rows - 1) break;
+    }
+    return (buffer, arr) => {
+      let n = offset;
+      for (const id of ids) {
+        buffer[n] = arr[id];
+        buffer[n + 1] = arr[id + 1];
+        buffer[n + 2] = arr[id + 2];
+        n += 4;
+      }
+    };
+  });
+  const buffer = new Float32Array(verts);
+  function sync(pose) {
+    updates.forEach((update, i) => update(buffer, pose[i]));
+  }
+  return { buffer, sync, updates, index: new Uint32Array(indices) };
+}
+export function capture(session, cards, groups, skin) {
+  const locks = [
+    ...session.pieces
+      .filter((p) => p.id >= 3)
+      .map((p) => strand(p.mesh, p.id >= 7 ? 2 : 3, p.id < 7 ? "face" : "curl", p.id)),
+    ...cards.map((p) => strand(p.mesh, 3, p.name)),
+  ];
+  const fixed = [
+    ...skin.map((mesh) => ({ mesh, label: 0 })),
+    { mesh: groups.crown.children[0], label: 3 },
+    ...session.locks.map(({ mesh }) => ({ mesh, label: 1 })),
+  ];
+  const baseline = locks.map((l) => l.rest);
+  function apply(pose) {
+    locks.forEach(({ mesh }, i) => {
+      const g = mesh.geometry,
+        p = g.attributes.position;
+      p.array.set(pose[i]);
+      p.needsUpdate = true;
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+    });
+  }
+  return { locks, fixed, baseline, apply, depth: session.depth };
+}
+export async function optimize(model, image, canvas, progress, active, holdout, seed = 7103) {
+  const { locks, fixed, baseline, depth } = model,
+    pose = baseline.slice();
+  const coarse = pack(fixed, locks, true),
+    full = pack(fixed, locks, false);
+  const gpu = sixEvaluator(image, full.index);
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const signed = () => random() * 2 - 1;
+  const sections = pose.map(slices);
+  const buffers = Array.from({ length: 8 }, () => coarse.buffer.slice());
+  let trials = 0;
+  function report(round) {
+    gpu.setIndex(full.index);
+    full.sync(pose);
+    const result = score(gpu.evaluate([full.buffer], canvas)[0], holdout);
+    const overlaps = sections.reduce((s, v, i) => s + collision(v, sections, i), 0) / 2;
+    progress({
+      round,
+      pose: pose.slice(),
+      ...result,
+      overlaps,
+      cost: result.loss + SEPARATION * overlaps,
+      trials,
+      device: gpu.device,
+    });
+  }
+  report(0);
+  locks.forEach((lock, i) => {
+    pose[i] = lock.prior = guided(lock);
+    guard(lock, pose[i]);
+    sections[i] = slices(pose[i]);
+  });
+  for (const [r, scale] of [1, 0.82, 0.62, 0.42, 0.28, 0.17].entries()) {
+    gpu.setIndex(coarse.index);
+    coarse.sync(pose);
+    let best = score(gpu.evaluate([coarse.buffer])[0], holdout);
+    for (let i = 0; i < locks.length; i++) {
+      if (!active()) return;
+      const lock = locks[i],
+        face = lock.kind === "face",
+        tuft = lock.kind === "tuft";
+      const base = regularity(lock, pose[i]) + SEPARATION * collision(sections[i], sections, i);
+      const candidates = [];
+      for (let j = 0; j < 4; j++) {
+        const center = face || tuft ? 0.38 + 0.56 * random() : 0.18 + 0.78 * random(),
+          width = 0.13 + random() * 0.26;
+        const roll = signed() * (face ? 0.12 : tuft ? 0.24 : 0.72);
+        const dx = j === 0 ? 0 : signed() * (face ? 4 : tuft ? 8 : 23),
+          dz = j === 0 ? 0 : signed() * (face ? 4 : tuft ? 10 : 21);
+        const spread = j < 2 ? 0 : signed() * (face ? 0.08 : 0.14);
+        for (const sign of [-1, 1]) {
+          const raw = vary(lock, pose[i], {
+            step: sign * scale,
+            center,
+            width,
+            dx,
+            dz,
+            roll,
+            spread,
+          });
+          guard(lock, raw);
+          if (lock.id < 5) {
+            const { scale, position } = lock.mesh.parent;
+            for (let a = 0; a < raw.length; a += 3) {
+              const z = depth(raw[a] * scale.x, raw[a + 1] * scale.y + position.y);
+              raw[a + 2] = Math.max(raw[a + 2], (z + 2) / scale.z);
+            }
+          }
+          const slice = slices(raw);
+          const penalty = regularity(lock, raw) + SEPARATION * collision(slice, sections, i);
+          const buffer = buffers[candidates.length];
+          buffer.set(coarse.buffer);
+          coarse.updates[i](buffer, raw);
+          candidates.push({ raw, slice, penalty });
+        }
+      }
+      const results = gpu.evaluate(buffers).map((v) => score(v, holdout));
+      trials += results.length;
+      let cost = best.loss + base;
+      results.forEach((v, j) => {
+        const item = candidates[j];
+        if (v.loss + item.penalty >= cost) return;
+        cost = v.loss + item.penalty;
+        best = v;
+        pose[i] = item.raw;
+        sections[i] = item.slice;
+        coarse.updates[i](coarse.buffer, item.raw);
+      });
+      if (i % 4 === 3) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    if (!active()) return;
+    report(r + 1);
+  }
+}

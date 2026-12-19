@@ -333,6 +333,7 @@ export function splitHair(image, groups) {
     }
     report = {
       baseline: search ? fitFringe(pieces, depth, bend, gap) : null,
+      pieces,
       locks: pieces.filter((p) => p.id < 3),
       depth,
       gap,

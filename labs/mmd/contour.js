@@ -1,4 +1,6 @@
-import { ribbonHair } from "./gene/study/ribbon-hair.js";
+import { strandStudy } from "./gene/study/strand-study.js";
+import { hairPalette } from "./gene/study/hair-palette.js";
+import { forkEnds, ribbonHair } from "./gene/study/ribbon-hair.js";
 import * as T from "three";
 import { splitHair } from "./gene/study/split-hair.js";
 import { hairCards } from "./gene/study/hair-cards.js";
@@ -578,7 +580,7 @@ function buildPatch() {
 let refreshHair = () => {},
   currentSkull;
 async function startHair() {
-  const { sin, cos, abs, PI } = Math;
+  const { sin, cos, PI } = Math;
   const sheet = new Image();
   sheet.src = "sheet.jpg";
   const six = new Image();
@@ -590,6 +592,15 @@ async function startHair() {
   const applyCards = hairCards(six, groups);
   const split = splitHair(atlas, groups);
   const ribbons = ribbonHair(groups);
+  const fork = forkEnds(ribbons.cards);
+  const palette = hairPalette(groups);
+  const strands = strandStudy(
+    six,
+    groups,
+    ribbons.cards,
+    () => parts.filter((p) => p.skin).map((p) => p.mesh),
+    preview
+  );
   let body;
   async function loadOutfit() {
     const { scene: original } = await new GLTFLoader().loadAsync("astra.glb");
@@ -665,6 +676,7 @@ async function startHair() {
     job,
     rounds = [];
   function choose(i) {
+    strands.reset();
     const result = rounds[i];
     session.locks.forEach(({ mesh }, l) => {
       const g = mesh.geometry,
@@ -686,17 +698,20 @@ async function startHair() {
     rounds = [];
     $("gpuRounds").replaceChildren();
     $("gpuResults").hidden = true;
-    $("gpuRun").textContent = "GPU 弹性拟合 · 两组各 3 轮";
+    $("gpuRun").textContent = "刘海 GPU 弹性拟合 · 两组各 3 轮";
     $("gpuStatus").textContent = "";
   }
   $("gpuRun").onclick = async () => {
     if (job) {
       job = null;
       $("gpuRun").textContent = "重新拟合 · 两组各 3 轮";
+      strands.connect(session, false);
       $("gpuStatus").textContent = "已停止";
       return;
     }
     if (!session) return;
+    strands.reset();
+    strands.connect(session, true);
     if (rounds.length) choose(0);
     resetGPU(session);
     const token = (job = {});
@@ -735,13 +750,14 @@ async function startHair() {
         if (job !== token) return;
       }
       choose(rounds.reduce((best, v, k) => (v.mean > rounds[best].mean ? k : best), 0));
-      $("gpuStatus").textContent = "3,456 次试算 · 已选最高 IoU";
+      $("gpuStatus").textContent = "3,648 次试算 · 已选最高 IoU";
     } catch (e) {
       if (job === token) $("gpuStatus").textContent = e.message;
       console.error(e);
     } finally {
       if (job === token) {
         job = null;
+        strands.connect(session, false);
         $("gpuRun").textContent = "重新拟合 · 两组各 3 轮";
       }
     }
@@ -753,9 +769,14 @@ async function startHair() {
     const deg = Number($("hairAngle").value),
       a = (deg * PI) / 180;
     $("hairDegrees").value = deg + "°";
-    const close = shot === "head" || shot === "detail";
+
     for (const b of document.querySelectorAll("[data-shot]"))
       b.classList.toggle("active", b.dataset.shot === shot);
+    for (const b of document.querySelectorAll("#hairPanel [data-yaw]"))
+      b.classList.toggle(
+        "active",
+        deg === +b.dataset.yaw || (deg === -180 && b.dataset.yaw === "180")
+      );
     const maxExtra = Math.max(0, +$("hairLength").value - 100) * 7;
     const [size, center] =
       shot === "hair" ? [shots.hair[0] + maxExtra, shots.hair[1] + maxExtra / 2] : shots[shot];
@@ -784,6 +805,20 @@ async function startHair() {
     $("twistValue").value = "扭转强度 " + Math.round(twist * 100) + "%";
     $("turnValue").value = turns.toFixed(1);
     $("twist").disabled = $("turns").disabled = !enabled;
+    strands.prepare(
+      [
+        revision,
+        length,
+        $("alignHair").checked,
+        twist,
+        turns,
+        enabled,
+        $("hairMethod").value,
+        $("hairBend").value,
+        $("hairGap").value,
+        $("searchFringe").checked,
+      ].join()
+    );
     resize(length, $("alignHair").checked);
     ribbons(enabled, twist, turns, length, $("alignHair").checked);
     conform(currentSkull);
@@ -808,6 +843,7 @@ async function startHair() {
       enabled
     );
     if (next !== session) resetGPU(next);
+    strands.connect(enabled && method === "split" ? next : null, job);
     const fringe = next?.baseline;
     $("fringeScore").textContent = fringe
       ? "扭转前 · 中央三片轮廓采样平均偏差 " +
@@ -818,6 +854,10 @@ async function startHair() {
         fringe.trials +
         " 次试算"
       : "使用原贴额曲线";
+    $("fork").disabled = !enabled;
+    $("forkValue").value = $("fork").value + "%";
+    fork(enabled, +$("fork").value / 100);
+    palette($("matchHair").checked);
     root.traverse((o) => {
       if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;
     });
@@ -843,48 +883,14 @@ async function startHair() {
       scene.background = bg;
     }
     const ref = $("hairRef").getContext("2d");
-    if (close) {
-      const angles = [0, 45, 90, -45, -90, 180];
-      const distance = (angle) => 1 - cos(((deg - angle) * PI) / 180);
-      const index = angles.reduce(
-        (best, angle, i) => (distance(angle) < distance(angles[best]) ? i : best),
-        0
-      );
-      const angle = angles[index];
-      ref.drawImage(six, (index % 3) * 512, Math.floor(index / 3) * 512, 512, 512, 0, 0, 512, 512);
-      $("hairInfo").textContent = "六视图 · " + angle + "° 参考";
-      return;
-    }
-    const index = abs(deg) <= 45 ? 0 : abs(deg) < 135 ? 1 : 2;
-    ref.save();
-    ref.fillStyle = "white";
-    ref.fillRect(0, 0, 512, 512);
-    if (index === 1 && deg < 0) {
-      ref.translate(512, 0);
-      ref.scale(-1, 1);
-    }
-    const span = shot === "full" ? 1120 : shot === "bust" ? 690 : 516;
-    // Limit the zoomed-out reference to one character on the triptych.
-    const cx = [301, 772, 1234][index],
-      left = [70, 540, 1037][index],
-      right = [527, 1035, 1440][index];
-    ref.beginPath();
-    ref.rect(256 + ((left - cx) * 512) / span, 0, ((right - left) * 512) / span, 512);
-    ref.clip();
-    ref.drawImage(
-      sheet,
-      cx - span / 2,
-      (shot === "full" ? 567 : shot === "bust" ? 349 : 280) - span / 2,
-      span,
-      span,
-      0,
-      0,
-      512,
-      512
+    const angles = [0, 45, 90, -45, -90, 180];
+    const distance = (angle) => 1 - cos(((deg - angle) * PI) / 180);
+    const index = angles.reduce(
+      (best, angle, i) => (distance(angle) < distance(angles[best]) ? i : best),
+      0
     );
-    ref.restore();
-    $("hairInfo").textContent =
-      ["正面", "侧面", "背面"][index] + "原稿 · " + (mode === 1 ? "白模" : "原稿纹理");
+    ref.drawImage(six, (index % 3) * 512, Math.floor(index / 3) * 512, 512, 512, 0, 0, 512, 512);
+    $("hairInfo").textContent = "带发六视图 · " + angles[index] + "° 参考";
   }
   refreshHair = () => {
     revision++;
@@ -922,7 +928,12 @@ async function startHair() {
     shot = "hair";
     preview();
   });
-  if (new URLSearchParams(location.search).get("elastic") === "1") $("gpuRun").click();
+  const query = new URLSearchParams(location.search);
+  if (query.get("elastic") === "1") {
+    await $("gpuRun").onclick();
+    if (rounds.length !== 7) return;
+  }
+  if (query.get("strands") === "1") $("strandRun").click();
 }
 function inspect() {
   const open = $("inspect").checked && (mode === 1 || mode === 4);

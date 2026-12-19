@@ -79,7 +79,7 @@ export function ribbonHair(groups) {
     }
   }
   let key;
-  return (enabled, strength, turns, length, align) => {
+  const update = (enabled, strength, turns, length, align) => {
     const state = [enabled, strength, turns, length, align].join();
     if (state === key) return;
     key = state;
@@ -89,6 +89,7 @@ export function ribbonHair(groups) {
       if (enabled) build(card, strength, turns);
     }
   };
+  return Object.assign(update, { cards });
 }
 function build({ source, mesh, id, name, count, cols }, strength, turns) {
   const { position: p, uv } = source.geometry.attributes,
@@ -173,4 +174,83 @@ function build({ source, mesh, id, name, count, cols }, strength, turns) {
     }
   }
   finish(mesh.geometry);
+}
+
+// A shared root and two independent tails. Split only below the reference
+// crop; the inferred ends never supply evidence for the inverse fit.
+export function forkEnds(cards) {
+  const forks = [];
+  for (const card of cards) {
+    const { name, id, mesh, count } = card;
+    if (name !== "waves" || id % 11 < 6 || id % 11 > 9) continue;
+    const geo = new T.BufferGeometry(),
+      idx = [];
+    for (const [key, n] of [
+      ["position", 3],
+      ["color", 3],
+      ["uv", 2],
+    ])
+      geo.setAttribute(key, new T.BufferAttribute(new Float32Array(count * 14 * n), n));
+    for (let j = 1; j < count; j++)
+      for (let k = 1; k < 14; k++) {
+        if (k === 7) continue;
+        const i = j * 14 + k;
+        idx.push(i - 15, i - 1, i, i - 15, i, i - 14);
+      }
+    geo.setIndex(idx);
+    const copy = new T.Mesh(geo, mesh.userData.paint);
+    copy.userData.paint = copy.material;
+    mesh.parent.add(copy);
+    forks.push({ card, copy });
+  }
+  return (enabled, amount) => {
+    for (const item of forks) {
+      const {
+        copy,
+        card: { mesh },
+      } = item;
+      copy.visible = enabled && amount !== 0;
+      mesh.visible = enabled && !copy.visible;
+      if (!copy.visible) continue;
+      const version = mesh.geometry.attributes.position.version;
+      if (version === item.version && amount === item.amount) continue;
+      item.version = version;
+      item.amount = amount;
+      splitTip(item, amount);
+    }
+  };
+}
+function splitTip({ card: { mesh, id, count }, copy }, amount) {
+  const src = mesh.geometry.attributes,
+    dst = copy.geometry.attributes;
+  const side = id < 11 ? -1 : 1;
+  const at = (j, k) => point(src.position, j * 13 + k);
+  for (let j = 0; j < count; j++) {
+    const t = j / (count - 1);
+    const c = at(j, 6),
+      height = 226 - c.y;
+    const w = smoothstep(t, 0.66 + 0.033 * (id % 3), 1) * smoothstep(height, 580, 707) * amount;
+    const axis = at(Math.min(count - 1, j + 1), 6)
+      .sub(at(Math.max(0, j - 1), 6))
+      .normalize();
+    for (let k = 0; k < 14; k++) {
+      const half = k < 7 ? -1 : 1,
+        col = k < 7 ? k : k - 1;
+      const pivot = at(j, 6 + half * 3);
+      const v = at(j, col)
+        .sub(pivot)
+        .applyAxisAngle(axis, half * w * (1.8 + (id % 3) * 0.53))
+        .add(pivot);
+      v.x += half * w * side * (17 + 8 * Math.sin(t * 15 + id));
+      v.z += half * w * (13 + 11 * Math.cos(t * 12 + id));
+      v.y += half * w * 18;
+      const i = 14 * j + k,
+        r = 13 * j + col;
+      dst.position.setXYZ(i, v.x, v.y, v.z);
+      dst.uv.copyAt(i, src.uv, r);
+      const shade = src.color.getX(r) * (1 - (col === 6 ? 0.32 : 0.03) * w);
+      dst.color.setXYZ(i, shade, shade, shade);
+    }
+  }
+  finish(copy.geometry);
 }

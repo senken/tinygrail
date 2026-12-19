@@ -98,7 +98,7 @@ function elasticModel({ locks, depth, gap }, splitTips) {
   }
   let seed = 7103;
   const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
-  function propose(best, step) {
+  function propose(best, step, rotate) {
     const l = Math.floor(random() * 3),
       center = 16 + random() * 38,
       width = 4 + random() * 9;
@@ -113,9 +113,22 @@ function elasticModel({ locks, depth, gap }, splitTips) {
       for (let r = 10; r < rows; r++) {
         const f =
           step * sign * Math.min(1, (r - 9) / 8) * Math.exp(-0.5 * ((r - center) / width) ** 2);
+        // Explicit angular proposals keep row widths unchanged until
+        // the elastic relaxation. Horizontal rows preserve the depth LUT.
+        const mid = l * size + r * stride + 18;
+        const angle = rotate ? f * 0.033 : 0,
+          cos = Math.cos(angle),
+          sin = Math.sin(angle);
         for (let k = 0; k < cols; k++) {
           const i = l * size + r * stride + 3 * k,
             u = (k / 6 - 1) * Math.min(1, (52 - r) / 10);
+          if (rotate) {
+            const x = best[i] - best[mid],
+              z = best[i + 2] - best[mid + 2];
+            p[i] = best[mid] + x * cos - z * sin;
+            p[i + 2] = best[mid + 2] + x * sin + z * cos;
+            continue;
+          }
           p[i] += f * (dx + expand * u * 0.7);
           p[i + 2] += f * (dz + twist * u + arch * u * u);
         }
@@ -147,8 +160,9 @@ export async function solve(session, canvas, progress, active, splitTips) {
     for (let iter = 0; iter < 48; iter++) {
       if (!active()) return;
       const list = [];
-      for (let j = 0; j < 6; j++)
-        list.push(...propose(best.p, [7, 3, 1.2][round - 1] * (1 - (0.45 * iter) / 48)));
+      // Introduce roll only for final detail refinement; its early use masks the tip split.
+      for (let j = 0; j < (round === 3 ? 7 : 6); j++)
+        list.push(...propose(best.p, [7, 3, 1.2][round - 1] * (1 - (0.45 * iter) / 48), j === 6));
       for (const v of measure(list)) if (v.cost < best.cost) best = v;
       if (iter % 3 === 2) await new Promise((resolve) => setTimeout(resolve, 0));
     }
