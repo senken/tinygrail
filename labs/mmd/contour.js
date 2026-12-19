@@ -1,5 +1,8 @@
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { adapt, facePaint, paintedIndex, irisOffsets } from "./face-study.js";
+const faceIds = new Map();
+let study;
 const $ = (id) => document.getElementById(id);
 const H = 396,
   mid = 256,
@@ -154,7 +157,19 @@ function model(data) {
     const mesh = new T.Mesh(geo, mat);
     mesh.frustumCulled = false;
     scene.add(mesh);
-    parts.push({ mesh, offset, mat, skin, scalp });
+    const face = skin && !neck && !scalp && ids.length === 588;
+    if (face) ids.forEach((id, i) => faceIds.set(id, offset + i));
+    parts.push({
+      mesh,
+      offset,
+      mat,
+      skin,
+      scalp,
+      face,
+      neck,
+      index: geo.index,
+      uv: geo.attributes.uv,
+    });
   });
   if (!parts.some((p) => p.scalp)) throw Error("缺少后脑网格");
   const ids = [...new Set(edges.filter((e) => !e[2]).flatMap(([a, b]) => [a, b]))];
@@ -282,14 +297,105 @@ function stroke(v, rows, color, dashed = false) {
   }
   ctx.stroke();
 }
+// Optional view-dependent texture coordinates, never applied to geometry.
+// The drawing keeps both eyes facing the viewer longer than rigid projection.
+const yaw = { value: new T.Vector2() };
+function turnPaint(v) {
+  yaw.value.set(
+    $("turn").checked && !$("holdout").checked ? -2 * v.s * Math.max(0, v.c) : 0,
+    $("turn").checked && !$("holdout").checked ? v.s * (1 - Math.abs(v.c)) ** 3 : 0
+  );
+}
+function preparePaint(map) {
+  for (const p of parts) {
+    if (!p.skin) continue;
+    const geo = p.mesh.geometry;
+    const colors = [];
+    p.paintUV = p.uv.clone();
+    for (let i = 0; i < p.uv.count; i++) {
+      const y = study.xyz[p.offset + i][1];
+      const light = T.MathUtils.clamp((y - 355) / 45, 0, 1);
+      const tone = new T.Color(
+        p.neck ? "#f6cdbf" : p.scalp ? "#ffede8" : p.face ? "#ffffff" : "#ffdbd0"
+      );
+      tone.multiplyScalar(1 - 0.06 * light);
+      colors.push(...tone.toArray());
+    }
+    geo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+    const ear = !p.face && !p.scalp && !p.neck;
+    p.paint = new T.MeshBasicMaterial({
+      map: p.face ? map : ear ? p.mat.map : null,
+      side: T.DoubleSide,
+      vertexColors: !ear,
+    });
+    p.paint.customProgramCacheKey = () => (p.face ? "face" : "skin");
+    p.paint.onBeforeCompile = (s) => {
+      if (p.face) {
+        s.uniforms.yaw = yaw;
+        s.fragmentShader =
+          "uniform vec2 yaw;\n" +
+          s.fragmentShader.replace(
+            "#include <map_fragment>",
+            `
+    vec2 loc=vMapUv*512.-vec2(256.,0.);
+    float eye=smoothstep(115.,166.,loc.y)*(1.-smoothstep(279.,295.,loc.y));
+    float nearEye=smoothstep(-30.,30.,loc.x*yaw.x);
+    float edge=smoothstep(mix(51.,101.,nearEye),mix(140.,156.,nearEye),abs(loc.x));
+    float shift=yaw.x*mix(39.,26.,nearEye)*(1.-edge*.83)+yaw.y*7.;
+    vec2 coord=vMapUv+eye*vec2(-shift,5.+1.*abs(yaw.x))/512.;
+    vec4 paint=texture2D(map,coord);
+    // Lift blue midtones without brightening the ink or the blush.
+    float iris=smoothstep(.07,.33,paint.b-paint.r)*eye;
+    paint.rgb=mix(paint.rgb,min(vec3(1.),paint.rgb*vec3(1.05,1.22,1.4)),iris);
+    diffuseColor*=paint;
+  `
+          );
+      }
+      s.vertexShader =
+        "varying vec3 shadeNormal;\n" +
+        s.vertexShader.replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\nshadeNormal=normalMatrix*normal;"
+        );
+      s.fragmentShader =
+        "varying vec3 shadeNormal;\n" +
+        s.fragmentShader.replace(
+          "#include <color_fragment>",
+          `
+ #include <color_fragment>
+ vec3 n=normalize(shadeNormal);
+ float grazing=1.-smoothstep(.0,.55,abs(n.z));
+ float shadow=smoothstep(.14,.81,-n.y);
+ diffuseColor.rgb*=mix(vec3(1.),vec3(.94,.77,.75),clamp(.72*grazing+.47*shadow,0.,1.));
+ `
+        );
+    };
+    if (p.face) p.closed = paintedIndex(geo, points, p.offset);
+  }
+}
 function draw() {
+  const painted = mode === 4;
+  if (painted) {
+    const p = parts.find((p) => p.face);
+    for (let i = 0; i < p.uv.count; i++) {
+      const [x, y] = study.xyz[p.offset + i];
+      p.paintUV.setXY(i, 0.5 + x / 512, y / 512);
+    }
+    p.paintUV.needsUpdate = true;
+  }
+  fitted = $("features").checked ? study.xyz : study.base;
   const t = Number($("mix").value) / 100;
   $("value").textContent = Math.round(t * 100) + "%";
   const xyz = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, fitted[i][k], t)));
-  if (mode === 1 || mode === 2) {
-    for (const { mesh, offset, mat, skin } of parts) {
-      mesh.visible = skin || mat.name.includes("EyeWhite") || mode === 2;
-      mesh.material = mode === 1 ? clay : mat;
+  if (mode === 1 || mode === 2 || painted) {
+    for (const p of parts) {
+      const { mesh, offset, mat, skin } = p;
+      if (p.face) {
+        mesh.geometry.setIndex(painted ? p.closed : p.index);
+        mesh.geometry.setAttribute("uv", painted ? p.paintUV : p.uv);
+      }
+      mesh.visible = skin || (!painted && mat.name.includes("EyeWhite")) || mode === 2;
+      mesh.material = painted && skin ? p.paint : mode === 1 ? clay : mat;
       const attr = mesh.geometry.attributes.position;
       for (let i = 0; i < attr.count; i++) {
         const [x, y, z] = xyz[offset + i];
@@ -300,7 +406,9 @@ function draw() {
     }
     smoothSeams();
   }
-  const errors = [];
+  $("grid").classList.toggle("pair", painted && $("pair").checked);
+  const errors = [],
+    irisErrors = [];
   let before = 0,
     after = 0,
     count = 0;
@@ -317,19 +425,51 @@ function draw() {
       score.mean.toFixed(2) +
       " px";
     const ctx = v.ctx;
+    const pair = $("pair").checked && painted;
+    if (ctx.canvas.width !== (pair ? 1024 : 512)) ctx.canvas.width = pair ? 1024 : 512;
     if (mode === 0 || mode === 3) ctx.drawImage(v.bg, 0, 0);
     else {
+      if (painted) turnPaint(v);
       camera.position.set(-800 * v.s, 0, 800 * v.c);
       camera.lookAt(0, 0, 0);
+      scene.background = painted ? null : new T.Color(0xf1f5fc);
       renderer.render(scene, camera);
-      ctx.drawImage(renderer.domElement, 0, 0);
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.save();
+      if (painted)
+        ctx.filter =
+          "drop-shadow(1px 0 0 #833938) drop-shadow(-1px 0 0 #833938) drop-shadow(0 1px 0 #833938) drop-shadow(0 -1px 0 #833938)";
+      ctx.drawImage(renderer.domElement, 0, 0, 512, 512);
+      ctx.restore();
+      if (painted) {
+        const dist = irisOffsets(v);
+        if (dist.length) {
+          irisErrors.push(...dist);
+          v.score.textContent =
+            ($("holdout").checked && Math.abs(v.angle) === 45 ? "留出 · " : "") +
+            "虹膜偏差 " +
+            dist.map((x) => (x === null ? "—" : x.toFixed(1))).join(" / ") +
+            " px";
+        }
+      }
+      if (painted && +$("blend").value) {
+        ctx.globalAlpha = +$("blend").value / 100;
+        ctx.drawImage(v.bg, 0, 0);
+        ctx.globalAlpha = 1;
+      }
     }
+    if (pair) ctx.drawImage(v.bg, 512, 0);
     if (mode !== 3) {
       if ($("base").checked) stroke(v, v.base, "#e58921", true);
       if ($("target").checked) stroke(v, v.ref, "#9849dc");
       if (mode === 0) stroke(v, rows, "#008d91");
     }
   }
+  $("irisMetric").textContent =
+    painted && irisErrors.length === 8 && irisErrors.every(Number.isFinite)
+      ? "虹膜重心平均偏差 " + (irisErrors.reduce((a, b) => a + b, 0) / 8).toFixed(2) + " px"
+      : "";
   errors.sort((a, b) => a - b);
   $("tail").textContent =
     "95% 的采样点偏差 ≤ " +
@@ -342,6 +482,9 @@ function draw() {
 }
 function select(i) {
   mode = i;
+  $("pair").disabled = i !== 4;
+  $("turn").disabled = i !== 4 || $("holdout").checked;
+  $("blend").disabled = i !== 4;
   Array.from($("modes").children).forEach((el, j) => el.classList.toggle("active", i === j));
   draw();
 }
@@ -358,34 +501,55 @@ async function run() {
     v.base = outline(points, v);
     v.initial = residuals(v.base, v);
   }
-  const full = fit(views);
-  fitted = full;
+  function solve(training) {
+    const base = fit(training);
+    return { base, ...adapt(base, faceIds, views, training) };
+  }
+  const full = solve(views);
+  study = full;
+  try {
+    const { map, hd } = await facePaint();
+    preparePaint(map);
+    $("info").textContent = hd
+      ? "原稿 4× 虹膜 · 矢量眼部 · 重绘眉鼻口"
+      : "原稿虹膜 · 未找到 4× 缓存";
+    mode = 4;
+  } catch (e) {
+    $("error").textContent = "重建贴图不可用，请检查 sheet.jpg。" + e.message;
+    $("modes").lastElementChild.disabled = true;
+  }
   let partial;
   $("holdout").onchange = () => {
-    if ($("holdout").checked) partial ??= fit(views.filter((v) => Math.abs(v.angle) !== 45));
-    fitted = $("holdout").checked ? partial : full;
+    if ($("holdout").checked) partial ??= solve(views.filter((v) => Math.abs(v.angle) !== 45));
+    $("turn").disabled = mode !== 4 || $("holdout").checked;
+    study = $("holdout").checked ? partial : full;
     draw();
   };
-  renderer = new T.WebGLRenderer({ antialias: true });
+  renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.clippingPlanes = [new T.Plane(new T.Vector3(0, 1, 0), 239)];
-  renderer.setSize(512, 512);
+  renderer.setSize(1024, 1024);
   scene.background = new T.Color(0xf1f5fc);
   const key = new T.DirectionalLight(0xfff5ea, 2);
   key.position.set(-3, 5, 4);
   scene.add(key, new T.HemisphereLight(0xffffff, 0xb9c4da, 1.6));
   Array.from($("modes").children).forEach((el, i) => (el.onclick = () => select(i)));
-  for (const id of ["base", "target", "mix"]) $(id).oninput = draw;
+  for (const id of ["base", "target", "mix", "features", "blend", "turn", "pair"])
+    $(id).oninput = draw;
   $("reset").onclick = () => {
     $("holdout").checked = false;
-    fitted = full;
-    $("base").checked = true;
+    study = full;
+    $("base").checked = false;
+    $("features").checked = true;
+    $("blend").value = 0;
+    $("turn").checked = true;
+    $("pair").checked = false;
     $("target").checked = false;
     $("mix").value = 100;
     $("grid").classList.remove("focus");
     for (const el of $("grid").children) el.hidden = false;
-    select(0);
+    select($("modes").lastElementChild.disabled ? 0 : 4);
   };
-  draw();
+  select(mode);
 }
 run().catch((e) => {
   $("metric").textContent = "加载失败";

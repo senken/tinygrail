@@ -29,7 +29,7 @@ const circle = (x, y, w, h) =>
   `M${x - w} ${y} C${x - w} ${y - h * 1.333} ${x + w} ${y - h * 1.333} ${x + w} ${y} C${x + w} ${y + h * 1.333} ${x - w} ${y + h * 1.333} ${x - w} ${y} Z`;
 // Whale sheet: pen paths in outward-facing coordinates relative to the eye
 // centre. Light and iris layers use image axes to preserve the lighting.
-function build(s, i) {
+export function build(s, i) {
   const spot = (j, r) => traceSpot((s.rebuilt || s.maps)[j + 1], s.spots[j], r);
   const lash = i
     ? "M-16.5 -7.8 C-14 -12 -12 -15 -8 -16.7 C-4 -16.5 -2 -18.1 3 -17.4 C7 -17 9 -16.2 12 -16.7 L11.6 -18.5 Q13.5 -17.6 13 -15 C15 -14.5 16 -14 18.5 -11 L17 -5.2 C13 -9.6 8 -11.9 3 -12 C-5 -13 -11.4 -10.8 -16.5 -7.8 Z"

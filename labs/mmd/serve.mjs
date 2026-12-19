@@ -18,7 +18,7 @@ createServer(async (req, res) => {
     /^bases\/(base-female|hair-sample-female|base-male)\.vrm$/.test(path);
   if (
     (!asset &&
-      !/^(index\.html|whale-six\.png|(?:mesh|astra|fit|contour)\.(?:html|js)|(?:gene-fit|sheet-uv|eyes|eye-source|eye-hd|eye-art|eye-trace)\.js|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
+      !/^(index\.html|whale-six\.png|(?:mesh|astra|fit|contour)\.(?:html|js)|(?:face-study|gene-fit|sheet-uv|eyes|eye-source|eye-hd|eye-art|eye-trace)\.js|identify\.js|tagger\.js|node_modules\/vision\/[\w.-]+|maker\.(?:html|js|css)|avatar\.js|studio\.js|poses\.js|(?:gene|node_modules\/three)\/[\w./-]+)$/.test(
         path
       )) ||
     path.includes("..")

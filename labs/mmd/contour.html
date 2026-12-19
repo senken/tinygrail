@@ -97,6 +97,17 @@
     p {
       color: #bacbe7;
     }
+    #grid.pair {
+      grid-template-columns: repeat(2, 1fr);
+    }
+    #grid.pair.focus {
+      grid-template-columns: min(100%, 1100px);
+    }
+    @media (max-width: 820px) {
+      #grid.pair {
+        grid-template-columns: 1fr;
+      }
+    }
     #grid.focus {
       grid-template-columns: min(100%, 760px);
       justify-content: center;
@@ -135,24 +146,31 @@
       ><a href="whale-six.png" target="_blank">六视图原稿 ↗</a>
     </header>
     <div class="row">
-      <h1>鲸蓝 · 六视图轮廓拟合</h1>
+      <h1>鲸蓝 · 六视图五官重建</h1>
       <small id="tail"></small>
-      <div>平均水平偏差　<strong id="metric">加载中…</strong></div>
+      <div>外轮廓偏差　<strong id="metric">加载中…</strong></div>
     </div>
     <nav>
       <div id="modes">
         <button class="active">叠图</button> <button>白模</button> <button>基础贴图</button>
-        <button>参考图</button>
+        <button>参考图</button> <button>五官重建</button>
       </div>
       <label
         >形变 <input id="mix" type="range" min="0" max="100" value="100" />
         <output id="value">100%</output></label
       >
-      <label><input type="checkbox" id="base" checked /> <i>原始轮廓</i></label
+      <label><input type="checkbox" id="base" /> <i>原始轮廓</i></label
       ><label><input type="checkbox" id="target" /> 参考边缘</label>
       <label><input type="checkbox" id="holdout" /> 留出 ±45° 验证</label
       ><button id="reset">复位</button>
     </nav>
+    <div class="row" style="margin-top: 12px">
+      <label><input type="checkbox" id="features" checked /> 五官位置拟合</label
+      ><label><input type="checkbox" id="turn" checked /> 视角贴图补偿</label
+      ><label><input type="checkbox" id="pair" /> 并排对照（左模型 / 右设定）</label
+      ><label>叠加设定图 <input type="range" id="blend" min="0" max="100" value="0" /></label
+      ><b id="irisMetric"></b><small id="info"></small>
+    </div>
     <div id="error"></div>
     <div id="grid"></div>
     <footer>
@@ -161,7 +179,7 @@
     </footer>
     <p>
       VRoid 女性基础模型 · 六个正交投影共用同一组顶点。按头高 396 px 归一化，数字为基础 →
-      当前的逐行外缘平均水平距离，排除颈部遮挡及极端顶底行。默认六视图全部参与拟合。勾选留出验证后，两张斜视图仅用于评估。耳部高度使用预设修正，未评估五官和纹理。
+      当前的逐行外缘平均水平距离，排除颈部遮挡及极端顶底行。默认六视图全部参与拟合。勾选留出验证后，两张斜视图不参与几何求解，视角补偿暂停。耳部高度使用预设修正，五官按手工标注点拟合。重建模式下正脸及斜侧脸卡片显示虹膜蓝色区域重心与设定图的距离，按画面从左到右排列，测量在叠图前进行。
     </p>
   </main>
   <script type="module" src="contour.js"></script>

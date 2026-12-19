@@ -69,7 +69,7 @@ const groups = {
   ],
 };
 const fields = Object.values(groups).flat();
-const fresh = () => Object.fromEntries(fields.map(([k, , , , v = 0]) => [k, v]));
+export const fresh = () => Object.fromEntries(fields.map(([k, , , , v = 0]) => [k, v]));
 const canvas = document.createElement("canvas");
 canvas.width = 1120;
 canvas.height = 800;
