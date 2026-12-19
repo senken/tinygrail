@@ -481,7 +481,13 @@ function inspect() {
   }
 }
 function draw() {
-  const current = $("fair").checked ? study : study.prior;
+  const activePolicy = $("fair").checked && !$("holdout").checked;
+  $("balance").disabled = !activePolicy;
+  const current = !$("fair").checked
+    ? study.prior
+    : activePolicy && $("balance").checked
+      ? study
+      : study.legacy;
   const painted = mode === 4;
   $("net").disabled = mode !== 1 || !$("surface").checked;
   const active = $("surface").checked && mode !== 2 && mode !== 3;
@@ -500,6 +506,14 @@ function draw() {
   const t = Number($("mix").value) / 100;
   $("value").textContent = Math.round(t * 100) + "%";
   const xyz = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, fitted[i][k], t)));
+  const section = () => {
+    if (!$("sections").open) return;
+    const old = $("features").checked ? study.legacy.xyz : study.legacy.base;
+    const baseline = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, old[i][k], t)));
+    plotSection(xyz, baseline, current === study ? study.policy : null);
+  };
+  $("sections").ontoggle = $("slice").oninput = section;
+  section();
   if (active) {
     const face = patch.update(xyz, current.xyz, radius);
     for (let i = 0; i < face.length; i++) xyz[faceIndex(i)] = face[i];
@@ -660,7 +674,15 @@ async function run() {
       );
       return result;
     }
-    return { base: refine(base), xyz: refine(xyz), prior: { base, xyz } };
+    const legacy = { base: refine(base), xyz: refine(xyz) };
+    const policy = depthPolicy(training);
+    return {
+      base: roundJaw(legacy.base, policy),
+      xyz: roundJaw(legacy.xyz, policy),
+      legacy,
+      policy,
+      prior: { base, xyz },
+    };
   }
   const full = solve(views);
   // Measure an alternative yaw from the drawn centreline. It is a comparison
@@ -726,6 +748,7 @@ async function run() {
     "net",
     "radius",
     "fair",
+    "balance",
   ])
     $(id).oninput = draw;
   $("inspect").onchange = $("crop").onchange = inspect;
@@ -742,6 +765,8 @@ async function run() {
   $("reset").onclick = () => {
     $("inspect").checked = $("crop").checked = false;
     $("fair").checked = true;
+    $("balance").checked = true;
+    $("slice").value = 360;
     $("overlay").checked = false;
     $("angle").value = 0;
     $("holdout").checked = false;
@@ -812,4 +837,142 @@ function refineFace(source, raw, diagonals, chinOffsets) {
       z - push * 0.73 - 0.4 * inset - chin * (chinOffsets[Math.round(y)] ?? 0),
     ];
   });
+}
+
+// Convert horizontal errors into competing depth displacements of the
+// *same* neutral cross-section. A 45° silhouette includes both X and Z,
+// so comparing raw image columns directly would penalize a rounded jaw.
+function depthPolicy(training) {
+  const shift = (angle, y) => {
+    const samples = [];
+    for (const v of training) {
+      if (Math.abs(v.angle) !== angle) continue;
+      const edge = v.s > 0 ? 1 : 0;
+      if (y > v.limit[edge]) continue;
+      const base = v.base[y][edge],
+        target = v.ref[y][edge];
+      if (base && Number.isFinite(target)) samples.push((target - base.x) / v.s);
+    }
+    return samples.length ? samples.reduce((a, b) => a + b) / samples.length : null;
+  };
+  const rows = sequence(H).map((y) => {
+    const side = shift(90, y),
+      oblique = shift(45, y);
+    if (side === null || oblique === null) return null;
+    const gap = Math.abs(side - oblique);
+    // Prefer the profile for the nose. Reduce its influence when satisfying
+    // it would require stretching the middle of the jaw away from the cheeks.
+    const confidence = 1 / (1 + (gap / 10) ** 2);
+    const sideWeight = T.MathUtils.lerp(
+      0.88,
+      0.36 + 0.39 * confidence,
+      T.MathUtils.smoothstep(y, 296, 325)
+    );
+    const correction = sideWeight * side + (1 - sideWeight) * oblique;
+    const mid = (views[4].base[y][1]?.x - views[2].base[y][0]?.x) / 2;
+    if (!Number.isFinite(mid)) return null;
+    return { sideWeight, correction: T.MathUtils.clamp(correction, -10, 12), gap, mid };
+  });
+  return rows.map((_, y) => {
+    if (y < 290) return null;
+    const samples = rows.slice(y - 9, y + 10).filter(Boolean);
+    if (!samples.length) return null;
+    const avg = (k) => samples.reduce((sum, r) => sum + r[k], 0) / samples.length;
+    return {
+      center: avg("mid") + avg("correction"),
+      sideWeight: avg("sideWeight"),
+      correction: avg("correction"),
+      gap: avg("gap"),
+    };
+  });
+}
+function roundJaw(vertices, policy) {
+  const ease = T.MathUtils.smoothstep;
+  return vertices.map(([x, y, z], i) => {
+    const row = policy[Math.min(H - 1, Math.round(y))];
+    if (!row) return vertices[i];
+    const [, Y, Z] = points[i];
+    const w =
+      ease(Y, 298, 320) * (1 - ease(Math.abs(x), 14, 50)) * ease(Z, 102, 136) * ease(row.gap, 2, 9);
+    // Constrain the centre tangent to zero, blend back into the cheek laterally.
+    const target = row.center - (0.016 + 0.004 * ease(y, 356, 387)) * x * x;
+    const lip = (1 - ease(Math.abs(y - 341), 4, 13)) * 0.3;
+    const relief = Math.max(lip, ease(Y, 369, 390), 1 - ease(Z, 110, 136));
+    return [x, y, T.MathUtils.lerp(z, T.MathUtils.lerp(target, Z + row.correction, relief), w)];
+  });
+}
+// Sweep the skin triangles with a horizontal plane. Take the front envelope
+// where the jaw folds back toward the neck; leave genuine gaps unconnected.
+function crossSection(vertices, y) {
+  const samples = new Float64Array(161).fill(-Infinity);
+  const tri = head.index.array;
+  for (let i = 0; i < tri.length; i += 3) {
+    const hits = [];
+    for (let j = 0; j < 3; j++) {
+      const a = vertices[head.offset + tri[i + j]],
+        b = vertices[head.offset + tri[i + ((j + 1) % 3)]];
+      if (a[1] <= y === b[1] <= y) continue;
+      const t = (y - a[1]) / (b[1] - a[1]);
+      hits.push([a[0] + t * (b[0] - a[0]), a[2] + t * (b[2] - a[2])]);
+    }
+    if (hits.length !== 2) continue;
+    const [[l, z], [r, w]] = hits.sort((a, b) => a[0] - b[0]);
+    if (r - l < 1e-6) continue;
+    for (let k = Math.max(0, Math.ceil(2 * l + 80)); k <= Math.min(160, 2 * r + 80); k++) {
+      samples[k] = Math.max(samples[k], z + ((w - z) * ((k - 80) / 2 - l)) / (r - l));
+    }
+  }
+  return samples;
+}
+function plotSection(vertices, baseline, policy) {
+  const y = Number($("slice").value),
+    row = policy?.[y],
+    ctx = $("plot").getContext("2d");
+  $("sliceValue").value = y;
+  $("weights").textContent = row
+    ? "深度修正权重　侧面 " +
+      Math.round(row.sideWeight * 100) +
+      "%　斜面 " +
+      (100 - Math.round(row.sideWeight * 100)) +
+      "%"
+    : "自适应未启用";
+  const series = [points, baseline, vertices].map((v) => crossSection(v, y));
+  const peak = Math.max(...series.map((a) => Math.max(...a)));
+  ctx.clearRect(0, 0, 820, 240);
+  ctx.strokeStyle = "#273755";
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1;
+  for (let x = 10; x <= 810; x += 50) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 240);
+    ctx.stroke();
+  }
+  for (let h = 30; h < 240; h += 25) {
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.lineTo(820, h);
+    ctx.stroke();
+  }
+  series.forEach((a, i) => {
+    ctx.strokeStyle = ["#98a6bc", "#ffad64", "#6debd9"][i];
+    ctx.lineWidth = i === 0 ? 2 : 3;
+    ctx.setLineDash(i === 1 ? [8, 5] : []);
+    ctx.beginPath();
+    let start = true;
+    a.forEach((z, k) => {
+      if (!Number.isFinite(z) || z < 75) {
+        start = true;
+        return;
+      }
+      ctx[start ? "moveTo" : "lineTo"](10 + 5 * k, 30 + (peak - z) * 5);
+      start = false;
+    });
+    ctx.stroke();
+  });
+  const rise = (a) => {
+    const d = a[80] - (a[60] + a[100]) / 2;
+    return Number.isFinite(d) && a[80] > 75 ? d.toFixed(1) : "—";
+  };
+  $("rise").textContent = "中线突出量　" + rise(series[1]) + " → " + rise(series[2]);
 }

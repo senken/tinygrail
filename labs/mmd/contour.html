@@ -154,6 +154,22 @@
     #angle {
       width: min(44vw, 420px);
     }
+    #sections {
+      margin: 12px auto;
+      padding: 10px 16px;
+      background: #1b2a44;
+      border-radius: 12px;
+    }
+    summary {
+      cursor: pointer;
+    }
+    #plot {
+      cursor: default;
+      max-width: 820px;
+      margin: 10px auto;
+      background: #10192b;
+      border-radius: 10px;
+    }
   </style>
   <main>
     <header>
@@ -197,7 +213,8 @@
     <div class="row" style="margin-top: 12px">
       <label><input type="checkbox" id="inspect" /> 转头检查</label>
       <label><input type="checkbox" id="crop" /> 放大眼部</label
-      ><label><input type="checkbox" id="fair" checked /> 修正脸颊与下巴</label>
+      ><label><input type="checkbox" id="fair" checked /> 修正脸颊与下巴</label
+      ><label><input type="checkbox" id="balance" checked /> 多视角权重自适应</label>
       <label
         >右侧　<input
           type="range"
@@ -218,6 +235,25 @@
       <button id="estimate1"></button> <small id="refNote"></small>
     </div>
     <canvas id="preview" width="880" height="880" hidden></canvas>
+    <details id="sections">
+      <summary>鼻下至下巴 · 横截面与权重</summary>
+      <div class="row">
+        <label
+          >距头顶 <input type="range" min="300" max="385" value="360" id="slice" /><output
+            id="sliceValue"
+          ></output></label
+        ><span id="weights"></span>
+      </div>
+      <canvas id="plot" width="820" height="240" aria-label="下脸横截面，向上为面部前方"></canvas>
+      <div class="row">
+        <span><i>橙色虚线 · 旧拟合</i>　<b>青色 · 当前截面</b>　灰色 · 基础脸模</span
+        ><span id="rise"></span>
+      </div>
+      <small
+        >从上往下看，曲线朝上为脸部前方。中线突出量取中点与左右各 10
+        单位处平均深度之差。权重用于估计下脸中心深度，曲面约束和形变滑块会影响最终位置。</small
+      >
+    </details>
     <div id="error"></div>
     <div id="grid"></div>
     <footer>
