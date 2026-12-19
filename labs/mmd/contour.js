@@ -84,6 +84,135 @@ const points = [],
   parts = [];
 // Merge normals across duplicated UV seam vertices without merging UVs.
 const seams = [];
+// Subdivide long crown edges once. Keep the original edges for the
+// displacement solver so turning the dome off reproduces the old fit.
+const splits = [],
+  coarseEdges = [];
+function refineCrown() {
+  coarseEdges.push(...edges);
+  edges.length = 0;
+  for (const p of parts) {
+    if (!p.face && !p.scalp) continue;
+    const { offset, uv, index, mesh } = p,
+      geo = mesh.geometry;
+    const added = [],
+      tex = Array.from(uv.array),
+      cache = new Map(),
+      tri = [];
+    const midpoint = (a, b) => {
+      const key = Math.min(a, b) * uv.count + Math.max(a, b);
+      if (cache.has(key)) return cache.get(key);
+      const u = points[offset + a],
+        v = points[offset + b];
+      if (Math.max(u[1], v[1]) > 230 || Math.hypot(...u.map((q, k) => q - v[k])) < 20) return -1;
+      const id = uv.count + added.length;
+      added.push(u.map((q, k) => (q + v[k]) / 2));
+      splits.push([offset + id, offset + a, offset + b]);
+      tex.push((uv.getX(a) + uv.getX(b)) / 2, (uv.getY(a) + uv.getY(b)) / 2);
+      cache.set(key, id);
+      return id;
+    };
+    for (let j = 0; j < index.count; j += 3) {
+      const ids = Array.from(index.array.slice(j, j + 3));
+      const m = ids.map((a, i) => midpoint(a, ids[(i + 1) % 3]));
+      const n = m.filter((k) => k >= 0).length;
+      if (!n) {
+        tri.push(...ids);
+        continue;
+      }
+      while (m[0] < 0 || (n === 2 && m[1] < 0)) {
+        ids.push(ids.shift());
+        m.push(m.shift());
+      }
+      const [a, b, c] = ids,
+        [u, v, w] = m;
+      if (n === 1) tri.push(a, u, c, u, b, c);
+      if (n === 2) tri.push(a, u, c, u, v, c, u, b, v);
+      if (n === 3) tri.push(a, u, w, u, b, v, w, v, c, u, v, w);
+    }
+    const end = offset + uv.count;
+    points.splice(end, 0, ...added);
+    for (const q of parts) if (q.offset >= end) q.offset += added.length;
+    for (const [id, i] of faceIds) if (i >= end) faceIds.set(id, i + added.length);
+    for (const e of coarseEdges)
+      if (e[0] >= end) {
+        e[0] += added.length;
+        e[1] += added.length;
+      }
+    geo.setIndex(tri);
+    geo.setAttribute("uv", new T.Float32BufferAttribute(tex, 2));
+    geo.setAttribute(
+      "position",
+      new T.Float32BufferAttribute(new Float32Array((tex.length / 2) * 3), 3)
+    );
+    p.index = geo.index;
+    p.uv = geo.attributes.uv;
+    p.originalCount = uv.count;
+  }
+  for (const p of parts) if (p.skin) addEdges(p.index.array, p.offset, p.uv.count, p.neck);
+}
+function addEdges(tri, offset, count, neck) {
+  const seen = new Set();
+  for (let j = 0; j < tri.length; j++) {
+    const a = tri[j],
+      b = tri[j % 3 === 2 ? j - 2 : j + 1],
+      key = Math.min(a, b) * count + Math.max(a, b);
+    if (!seen.has(key)) edges.push([offset + a, offset + b, neck]);
+    seen.add(key);
+  }
+}
+// Fit one axis-aligned ellipsoid to the registered upper silhouettes.
+// At each scanline the 45° support radius is sqrt((rx²+rz²)/2).
+function skullFit(training, clearance) {
+  let best;
+  for (let cy = 166; cy <= 182; cy++) {
+    const ry = cy - clearance;
+    let rx = Infinity,
+      rz = Infinity,
+      diag = Infinity;
+    for (const v of training) {
+      let limit = Infinity;
+      for (let y = Math.max(4, clearance + 1); y <= 220; y++) {
+        const [l, r] = v.ref[y];
+        const f = Math.sqrt(1 - ((y - cy) / ry) ** 2);
+        // Reference edges are pixel centers. Reserve half a pixel for rounding.
+        limit = Math.min(limit, (Math.min(-l, r) - clearance - 0.5) / f);
+      }
+      if (Math.abs(v.angle) === 45) diag = Math.min(diag, limit);
+      else if (Math.abs(v.angle) === 90) rz = Math.min(rz, limit);
+      else rx = Math.min(rx, limit);
+    }
+    const scale = Math.min(1, (diag * Math.SQRT2) / Math.hypot(rx, rz));
+    rx *= scale;
+    rz *= scale;
+    // Maximize the horizontal section without rewarding a lower crown center.
+    const area = rx * rz;
+    if (!best || area > best.area) best = { rx, ry, rz, cy, area };
+  }
+  return best;
+}
+function dome(vertices, fit) {
+  const out = vertices.slice();
+  for (const [id, a, b] of splits) out[id] = out[a].map((p, k) => (p + out[b][k]) / 2);
+  if (!fit) return out;
+  const { rx, ry, rz, cy } = fit;
+  const ease = T.MathUtils.smoothstep;
+  for (const part of parts) {
+    if (!part.face && !part.scalp) continue;
+    for (let i = part.offset; i < part.offset + part.uv.count; i++) {
+      const [x, y, z] = out[i];
+      const face = ease(z, 72, 132);
+      // Blend out above the sockets. Keep the projecting central forehead
+      // constrained longer than the brow at either side.
+      const brow = face * (1 - ease(z, 144, 164));
+      const w = 1 - ease(y, 220 - 27 * face - 40 * brow, 246 - 43 * brow);
+      if (!w) continue;
+      const s = T.MathUtils.lerp(1, 1 / Math.hypot(x / rx, (y - cy) / ry, z / rz), w);
+      out[i] = [x * s, cy + (y - cy) * s, z * s];
+    }
+  }
+  return out;
+}
 function collectSeams() {
   const groups = new Map();
   for (const { mesh, offset, skin } of parts) {
@@ -142,17 +271,7 @@ function model(data) {
       )
     );
     for (const id of ids) points.push([-attr.getX(id), -attr.getY(id), -attr.getZ(id)]);
-    if (skin) {
-      const seen = new Set(),
-        tri = geo.index.array;
-      for (let i = 0; i < tri.length; i++) {
-        const a = tri[i],
-          b = tri[i % 3 === 2 ? i - 2 : i + 1],
-          key = Math.min(a, b) * ids.length + Math.max(a, b);
-        if (!seen.has(key)) edges.push([offset + a, offset + b, neck]);
-        seen.add(key);
-      }
-    }
+    if (skin) addEdges(geo.index.array, offset, ids.length, neck);
     const mat = m.material.clone();
     mat.side = T.DoubleSide;
     const mesh = new T.Mesh(geo, mat);
@@ -250,7 +369,7 @@ function fit(training) {
     for (let iter = 0; iter < 6; iter++) {
       for (const a of nodes.values()) a.dx = a.dz = a.mass = 0;
       for (const v of training)
-        residuals(outline(xyz, v), v, ({ i, j, t }, d) => {
+        residuals(outline(xyz, v, coarseEdges), v, ({ i, j, t }, d) => {
           const delta = T.MathUtils.clamp(d, -size * 0.27, size * 0.27);
           function add(id, f) {
             const sign = Math.sign(points[id][0]);
@@ -537,7 +656,7 @@ const cheekTarget = sequence(H).map((y) => {
 });
 let cheekEdges;
 function cheekOutline(vertices) {
-  cheekEdges ??= edges.filter(([i]) => i >= head.offset && i < head.offset + head.uv.count);
+  cheekEdges ??= coarseEdges.filter(([i]) => i >= head.offset && i < head.offset + head.uv.count);
   return outline(vertices, views[0], cheekEdges);
 }
 function fitCheeks(vertices, strength) {
@@ -598,7 +717,13 @@ function draw() {
   const strength = Number($("cheekAmount").value) / 100;
   $("cheekAmount").disabled = !$("cheeks").checked;
   $("cheekValue").value = $("cheekAmount").value + "%";
-  const shape = (v) => ($("cheeks").checked ? fitCheeks(v, strength) : v);
+  const inset = Number($("inset").value);
+  $("insetValue").value = inset + " px";
+  $("inset").disabled = !$("skull").checked;
+  const fit = $("skull").checked
+    ? skullFit($("holdout").checked ? views.filter((v) => Math.abs(v.angle) !== 45) : views, inset)
+    : null;
+  const shape = (v) => dome($("cheeks").checked ? fitCheeks(v, strength) : v, fit);
   const mapped = shape(current.xyz);
   const painted = mode === 4;
   $("net").disabled = mode !== 1 || !$("surface").checked;
@@ -660,12 +785,19 @@ function draw() {
   reportCheeks(cheeks);
   const errors = [],
     irisErrors = [];
-  let before = 0,
+  let over = 0;
+  let beforeCount = 0,
+    before = 0,
     after = 0,
     count = 0;
   for (const v of views) {
     const rows = outline(xyz, v, active ? patchEdges : edges),
       score = residuals(rows, v, (_, d) => errors.push(Math.abs(d)));
+    for (let y = 4; y <= 220; y++) {
+      const [a, b] = rows[y];
+      if (a && b) over = Math.max(over, v.ref[y][0] - a.x, b.x - v.ref[y][1]);
+    }
+    beforeCount += v.initial.n;
     before += v.initial.sum;
     after += score.sum;
     count += score.n;
@@ -726,6 +858,7 @@ function draw() {
       }
     }
   }
+  $("over").textContent = "六视图颅顶最大越界 " + over.toFixed(2) + " px";
   $("irisMetric").textContent =
     painted && irisErrors.length === 8 && irisErrors.every(Number.isFinite)
       ? "虹膜重心平均偏差 " + (irisErrors.reduce((a, b) => a + b, 0) / 8).toFixed(2) + " px"
@@ -739,7 +872,7 @@ function draw() {
     errors.at(-1).toFixed(2) +
     " px";
   $("metric").textContent =
-    (before / count).toFixed(2) + " → " + (after / count).toFixed(2) + " px";
+    (before / beforeCount).toFixed(2) + " → " + (after / count).toFixed(2) + " px";
 }
 function select(i) {
   mode = i;
@@ -759,10 +892,11 @@ async function run() {
   ]);
   if (sheet.naturalWidth !== 1536 || sheet.naturalHeight !== 1024) throw Error("设定图尺寸不符");
   model(data);
+  refineCrown();
   collectSeams();
   for (const v of views) {
     reference(v);
-    v.base = outline(points, v);
+    v.base = outline(points, v, coarseEdges);
     v.initial = residuals(v.base, v);
   }
   function solve(training) {
@@ -787,7 +921,7 @@ async function run() {
     chinOffsets.fill(chinOffsets[392], 393);
     const skin = parts.find((p) => p.face);
     const s = skin.offset,
-      end = s + skin.uv.count;
+      end = s + skin.originalCount;
     function refine(a) {
       const result = a.slice();
       result.splice(
@@ -895,6 +1029,8 @@ async function run() {
     "balance",
     "cheeks",
     "cheekAmount",
+    "skull",
+    "inset",
   ])
     $(id).oninput = draw;
   $("inspect").onchange = $("crop").onchange = inspect;
@@ -914,6 +1050,8 @@ async function run() {
     $("balance").checked = true;
     $("cheeks").checked = true;
     $("cheekAmount").value = 100;
+    $("skull").checked = true;
+    $("inset").value = 4;
     $("slice").value = 360;
     $("overlay").checked = false;
     $("angle").value = 0;
