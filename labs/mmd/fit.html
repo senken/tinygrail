@@ -173,6 +173,7 @@
       object-fit: contain;
       border-radius: 10px;
     }
+    #repairOption[hidden],
     #rasterOption[hidden],
     #ref[hidden] {
       display: none;
@@ -293,6 +294,10 @@
           ><label id="rasterOption"
             ><input type="checkbox" id="rasterBase" />沿用 4× 虹膜底色</label
           >
+          <div id="repairOption">
+            <label><input id="repair" type="checkbox" checked />补全刘海遮挡的上睫毛</label>
+            <p>保留第一根，推断中间和眼角两根。可在「眼角、眼白与睫毛」中分别调整。</p>
+          </div>
           <details id="artTools">
             <summary>组件贴图 · 预览与替换</summary>
             <nav>

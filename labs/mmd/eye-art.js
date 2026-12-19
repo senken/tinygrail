@@ -15,6 +15,8 @@ const names = {
   spark: "边缘反光",
   lash: "上睫毛",
   corner: "眼尾",
+  middleTip: "补绘 · 中间睫毛",
+  outerTip: "补绘 · 眼角睫毛",
   lower: "下睫毛",
   line: "下眼线",
   blink: "闭眼线",
@@ -87,6 +89,24 @@ function build(s, i) {
     spark: [part("M-1.8 .1 Q-.3 -1 1.6 -.3 Q.5 .7 -1.8 .1 Z", "#ecfdff", 0.92)],
     lash: [part(lash, linear([-16, 0, 20, 0], inks))],
     corner: [part(corner, linear([15, -10, 20, 3], ["#251024", "#441522", "#602b32"]))],
+    // Inferred pen strokes. The origin sits inside the dark band, so the
+    // attachment remains on the lid when the user rotates or scales a tip.
+    middleTip: [
+      part(
+        i
+          ? "M-2.8 -1.5 Q.7 -2.1 2.5 -5.5 Q2 -1.4 .9 1.3 Z"
+          : "M-2.8 -1.5 Q.7 -1.6 2.6 -5.2 Q2 -1.4 .9 1.3 Z",
+        linear([0, -6, 0, 0], ["#170d1b", "#321324"])
+      ),
+    ],
+    outerTip: [
+      part(
+        i
+          ? "M-1.8 -1.4 Q1.6 -.4 5.1 -2.3 Q3.5 .6 -.6 1.7 Z"
+          : "M-1.8 -1.4 Q2 -.3 5.1 -2.1 Q3 .9 -.6 1.7 Z",
+        linear([0, 0, 6, -2], ["#401727", "#281124"])
+      ),
+    ],
     lower: [part("M0 0 Q2 .7 4 4 Q1 1.8 0 0 Z", "#643238")],
     line: [part("M-8 -.6 Q-1 .8 9 -.5 Q1 1.8 -8 -.6 Z", "#934550", 0.52)],
     blink: [part("M-16 0 Q0 10 21 -1 Q1 14 -16 0 Z", "#1c1121")],
@@ -256,12 +276,20 @@ export function drawArt(
         spike * (e.tip - 2.6)
     );
   }
+  if (art.repair) {
+    const middle = warp(20.1, -8.8),
+      outer = warp(22, -6.7);
+    layer("middleTip", ...middle, e.middleAngle, e.middleScale, e.middleScale);
+    layer("outerTip", ...outer, e.outerAngle, e.outerScale, e.outerScale);
+  }
   paint(c, art.lash, warp);
   paint(c, art.corner, warp);
   c.restore();
 }
 
 const keys = Object.keys(names);
+const inferred = ["middleTip", "outerTip"];
+const legacyKeys = keys.filter((k) => !inferred.includes(k));
 const color = (s) => typeof s === "string" && /^#[a-f0-9]{6}([a-f0-9]{2})?$/i.test(s);
 function valid(items) {
   return (
@@ -381,6 +409,7 @@ export function artEditor(update) {
   const key = () => $("artLayer").value;
   for (const [id, name] of Object.entries(names)) $("artLayer").add(new Option(name, id));
   function refresh() {
+    $("repairOption").hidden = !$("art").checked;
     $("artTools").hidden = !$("art").checked;
     $("rasterOption").hidden = !$("art").checked || !sources?.[0].rebuilt;
     if (!sources) return;
@@ -389,6 +418,7 @@ export function artEditor(update) {
         ? {
             ...s.original,
             ...edits[i],
+            repair: $("repair").checked,
             base:
               $("rasterBase").checked && s.rebuilt ? { image: s.rebuilt[0], iris: s.iris } : null,
           }
@@ -412,9 +442,11 @@ export function artEditor(update) {
     $("artInfo").textContent =
       (edits[index()][key()]
         ? "已替换"
-        : ["pupil", "light", "glint"].includes(key())
-          ? "蒙版追踪"
-          : "参照原稿绘制") +
+        : inferred.includes(key())
+          ? "遮挡推断"
+          : ["pupil", "light", "glint"].includes(key())
+            ? "蒙版追踪"
+            : "参照原稿绘制") +
       " · " +
       items.length +
       " 条路径 · 局部坐标";
@@ -451,13 +483,15 @@ export function artEditor(update) {
     refresh();
     update();
   };
-  $("rasterBase").onchange = () => {
+  $("repair").onchange = $("rasterBase").onchange = () => {
     refresh();
     update();
   };
   $("exportPack").onclick = () => {
     const pack = {
-      format: "whale-eye-art/1",
+      format: "whale-eye-art/2",
+      repair: $("repair").checked,
+      raster: $("rasterBase").checked,
       sides: sources.map((s, i) => ({ ...s.original, ...edits[i] })),
     };
     const a = document.createElement("a");
@@ -476,17 +510,23 @@ export function artEditor(update) {
     try {
       if (file.size > 1500000) throw Error();
       const pack = JSON.parse(await file.text());
+      const old = pack.format === "whale-eye-art/1",
+        expected = old ? legacyKeys : keys;
       if (
-        pack.format !== "whale-eye-art/1" ||
+        (!old &&
+          (pack.format !== "whale-eye-art/2" ||
+            typeof pack.repair !== "boolean" ||
+            typeof pack.raster !== "boolean")) ||
         !Array.isArray(pack.sides) ||
         pack.sides.length !== 2 ||
         !pack.sides.every(
-          (s) => Object.keys(s).length === keys.length && keys.every((k) => valid(s[k]))
+          (s) => Object.keys(s).length === expected.length && expected.every((k) => valid(s[k]))
         )
       )
         throw Error();
       edits = pack.sides;
-      $("rasterBase").checked = false;
+      $("repair").checked = !old && pack.repair;
+      $("rasterBase").checked = !old && pack.raster && !!sources?.[0]?.rebuilt;
       refresh();
       update();
     } catch {
@@ -500,8 +540,14 @@ export function artEditor(update) {
       src.forEach((s, i) => (s.original = build(s, i)));
       refresh();
     },
-    save: () => ({ enabled: $("art").checked, raster: $("rasterBase").checked, edits }),
-    valid: (d) =>
+    save: () => ({
+      enabled: $("art").checked,
+      raster: $("rasterBase").checked,
+      repair: $("repair").checked,
+      edits,
+    }),
+    valid: (d, version) =>
+      (version < 7 || typeof d?.repair === "boolean") &&
       typeof d?.raster === "boolean" &&
       typeof d?.enabled === "boolean" &&
       Array.isArray(d.edits) &&
@@ -510,7 +556,8 @@ export function artEditor(update) {
         (side) => side && Object.entries(side).every(([k, v]) => keys.includes(k) && valid(v))
       ),
     reset(d) {
-      $("rasterBase").checked = !!d?.raster;
+      $("rasterBase").checked = d ? !!d.raster : !!sources?.[0]?.rebuilt;
+      $("repair").checked = d ? !!d.repair : true;
       edits = d?.edits || [{}, {}];
       $("art").checked = d?.enabled ?? true;
       refresh();

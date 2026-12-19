@@ -727,7 +727,7 @@ $("base").onchange = () => load($("base").value);
 $("save").onclick = () => {
   if (!state) return;
   const data = {
-    version: 6,
+    version: 7,
     paint: editor.save(),
     base: $("base").value,
     params,
@@ -755,7 +755,7 @@ $("file").onchange = async (e) => {
     if (
       !(
         d.version === 1 ||
-        ([2, 3, 4, 5, 6].includes(d.version) && editor.valid(d.paint, d.version))
+        ([2, 3, 4, 5, 6, 7].includes(d.version) && editor.valid(d.paint, d.version))
       ) ||
       ![...$("base").options].some((o) => o.value === d.base) ||
       !fields.every(

@@ -33,6 +33,10 @@ const groups = {
     ["crest", "矢量睫毛弧高", -3, 3],
     ["innerThin", "矢量内侧收细", -0.5, 0.8],
     ["lash", "上睫毛厚", 0.4, 8, 5.8],
+    ["middleScale", "中间补绘倍率", 0, 1.6, 1],
+    ["middleAngle", "中间补绘角度 °", -26, 26],
+    ["outerScale", "眼角补绘倍率", 0, 1.6, 1],
+    ["outerAngle", "眼角补绘角度 °", -26, 26],
     ["tip", "上睫毛长", 0, 7, 2.6],
     ["wing", "眼尾长度", 0, 9, 4],
     ["lower", "下睫毛长", 0, 8, 0.4],
@@ -164,7 +168,7 @@ export function eyeEditor(update) {
   function zoom() {
     if (!sheet || !$("detail").open) return;
     const g = $("zoomEye").getContext("2d"),
-      x = detailIndex ? 331 : 271;
+      x = detailIndex ? 336 : 266;
     g.drawImage(sheet, x - 24, 186, 48, 42, 0, 0, 384, 336);
     g.drawImage(canvas, (x - 24 - 231) * 8, (186 - 145) * 8, 384, 336, 0, 336, 384, 336);
   }
@@ -250,9 +254,28 @@ export function eyeEditor(update) {
     refit(points, iris) {
       enhance();
       if (!sources || !$("source").checked) return;
-      const result = sources.map((src, i) => refine(src, i, points, iris));
+      // Occluded tips have no image evidence. Fit only the observed geometry.
+      const result = sources.map((src, i) =>
+        refine(
+          src.art?.repair ? { ...src, art: { ...src.art, repair: false } } : src,
+          i,
+          points,
+          iris
+        )
+      );
       eyes = result.map(({ eye }, i) => {
-        for (const k of ["bx", "by", "arch", "bw", "browAngle"]) eye[k] = eyes[i][k];
+        for (const k of [
+          "bx",
+          "by",
+          "arch",
+          "bw",
+          "browAngle",
+          "middleAngle",
+          "middleScale",
+          "outerScale",
+          "outerAngle",
+        ])
+          eye[k] = eyes[i][k];
         return eye;
       });
       sync();
@@ -271,7 +294,7 @@ export function eyeEditor(update) {
       eyes,
     }),
     valid: (d, version) =>
-      (version < 6 || art.valid(d?.artwork)) &&
+      (version < 6 || art.valid(d?.artwork, version)) &&
       (version === 2 || typeof d?.source === "boolean") &&
       (version < 4 || (typeof d.super === "boolean" && typeof d.vector === "boolean")) &&
       typeof d?.enabled === "boolean" &&
@@ -280,6 +303,9 @@ export function eyeEditor(update) {
       d.eyes.every((e) =>
         fields.every(
           ([k, , l, h]) =>
+            (version < 7 &&
+              e?.[k] === undefined &&
+              ["middleAngle", "middleScale", "outerScale", "outerAngle"].includes(k)) ||
             (version < 5 &&
               e?.[k] === undefined &&
               [
