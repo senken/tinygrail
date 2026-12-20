@@ -44,7 +44,7 @@ async function verify(p) {
         const angle = rig.a + rig.yaw * (result?.coeffs[i][6] ?? 0);
         // Searching the meridian rotates the root section about its centre.
         for (let k = 18; k < 21; k++) root = Math.max(root, Math.abs(p[k] - b[k]));
-        const rowsForPose = rig.coil && result ? sample(rig, result.coeffs[i]) : rig.points;
+        const rowsForPose = rig.rear && result ? sample(rig, result.coeffs[i]) : rig.points;
         for (const [j, point] of rowsForPose.entries()) {
           rows++;
           const k = j * 39,
@@ -163,6 +163,39 @@ async function verify(p) {
   };
   await p.goto("http://127.0.0.1:4178/contour.html");
   await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("°"));
+  // Two crossing sheets, then an opaque sheet closer to the rear
+  // camera. A projected overlap alone must not produce a contact.
+  const cuts = await p.evaluate(async () => {
+    const { sectionIndex } = await import("./gene/study/rear-cuts.js");
+    const rect = (left, right) =>
+      new Float32Array([-10, 166, -left, 10, 166, -right, -10, 151, -left, 10, 151, -right]);
+    const pose = [rect(2, 18), rect(18, 2), rect(0, 0)];
+    const locks = pose.map(() => ({
+      mesh: {
+        geometry: { index: { array: [0, 1, 2, 2, 1, 3] } },
+        parent: { scale: { x: 1, y: 1, z: 1 }, position: { x: 0, y: 0, z: 0 } },
+      },
+    }));
+    const sample = sectionIndex(
+      locks,
+      pose.map(() => ({ layer: "curtain" })),
+      pose
+    );
+    const check = () => {
+      const m = sample();
+      return [m.hits, m.visible.length];
+    };
+    const shown = check();
+    pose[2] = rect(24, 24);
+    const hidden = check();
+    pose[0] = rect(20, 20);
+    return [shown, hidden, check()];
+  });
+  assert.deepEqual(cuts, [
+    [2, 2],
+    [2, 0],
+    [0, 0],
+  ]);
   const matches = await p.evaluate(async () => {
     const img = new Image();
     img.src = "gene/study/whale-hair-six.png";
@@ -377,8 +410,8 @@ async function verify(p) {
   for (const method of ["split", "flat", "curved", "solid", "layered", "radial"])
     await p.selectOption("#hairMethod", method);
   assert.ok(initial === (await render()));
-  // Fit a circle to three actual centre vertices. Check every remaining
-  // row against it, independently of the frame and the orbit preview.
+  // Remove the axis drift. Recover the centre from three vertices
+  // and the radius law, then check all the other rows and the winding.
   const checkCoils = async (turns = 1.2, round) => {
     const paths = await p.evaluate(
       async ({ turns, round }) => {
@@ -390,12 +423,15 @@ async function verify(p) {
           const coeff = window.testRounds?.[round]?.coeffs[i];
           const rows = coeff ? sample(rig, coeff) : rig.points;
           const pos = locks[i].mesh.geometry.attributes.position;
+          const a0 = rig.a + rig.yaw * (coeff?.[6] ?? 0),
+            cs = Math.cos(a0),
+            sn = Math.sin(a0);
           const path = rows
             .map((q, j) => {
               const k = j * 13 + 6;
               return {
-                x: pos.getX(k),
-                z: pos.getZ(k),
+                x: pos.getX(k) - sn * (q.orbit?.bend || 0) - cs * (q.orbit?.shift || 0),
+                z: pos.getZ(k) - cs * (q.orbit?.bend || 0) + sn * (q.orbit?.shift || 0),
                 y: pos.getY(k),
                 t: q.orbit?.t,
                 progress: q.orbit?.progress,
@@ -413,19 +449,20 @@ async function verify(p) {
               throw Error("Off axis at 0 turns: " + i);
             continue;
           }
+          const radius = rig.coil.R * (1 + 0.18 * (coeff?.[2] ?? 0));
+          const R = ({ t }) => radius * (1 + 0.18 * (coeff?.[19] ?? 0) * t * t * (3 - 2 * t));
           const u = b.x - a.x,
             v = b.z - a.z,
             r = c.x - a.x,
             s = c.z - a.z;
           const d = u * s - r * v,
-            f = (u * u + v * v) / 2,
-            g = (r * r + s * s) / 2;
+            f = (u * u + v * v + R(a) ** 2 - R(b) ** 2) / 2,
+            g = (r * r + s * s + R(a) ** 2 - R(c) ** 2) / 2;
           const x = a.x + (f * s - g * v) / d,
             z = a.z + (u * g - r * f) / d;
-          const radius = rig.coil.R * (1 + 0.18 * (coeff?.[2] ?? 0));
           let total = 0;
           for (const [j, q] of path.entries()) {
-            if (!(Math.abs(Math.hypot(q.x - x, q.z - z) - radius) < 0.001))
+            if (!(Math.abs(Math.hypot(q.x - x, q.z - z) - R(q)) < 0.001))
               throw Error("Radius drift: " + i);
             if (Math.abs(q.spin) > 0.5) throw Error("Excess roll: " + i);
             if (!j) continue;
@@ -449,6 +486,25 @@ async function verify(p) {
     assert.equal(paths.length, 9);
     return paths;
   };
+  await p.selectOption("#lockSelect", "31");
+  const widths = () => p.evaluate(() => window.testHair.rigs[31].points.map((q) => q.w));
+  const w0 = await widths();
+  await slider("width1", 120);
+  const w1 = await widths();
+  assert.equal(w0[0], w1[0]);
+  assert.equal(w0.at(-1), w1.at(-1));
+  assert.ok(w1[Math.floor(w0.length * 0.43)] > w0[Math.floor(w0.length * 0.43)] * 1.11);
+  await p.selectOption("#lockSelect", "23");
+  assert.equal(await p.inputValue("#width1"), "100");
+  await p.selectOption("#lockSelect", "31");
+  assert.equal(await p.inputValue("#width1"), "120");
+  await p.click("#resetWidths");
+  assert.deepEqual(w0, await widths());
+  await p.uncheck("#jointRear");
+  assert.ok(!(await p.isVisible("#widthPanel")));
+  await p.check("#jointRear");
+  await p.selectOption("#lockSelect", "all");
+  assert.equal(initial, await render());
   const originalCoils = await checkCoils();
   await slider("twist", 0);
   assert.deepEqual(await checkCoils(), originalCoils);
@@ -575,7 +631,49 @@ async function verify(p) {
       console.log(i, await p.innerText("#strandStats"));
     }
     await checkCoils(1.2, 6);
-    assert.match(await p.innerText("#strandStatus"), /2208/);
+    const report = await p.evaluate(() => {
+      const { rigs } = window.testHair,
+        first = window.testRounds[0],
+        last = window.testRounds[6];
+      return {
+        base: first.rear.hits,
+        visibleBefore: first.rear.visible.length,
+        hits: last.rear.hits,
+        visible: last.rear.visible.length,
+        trials: last.trials,
+        paired: last.rear.jointTrials,
+        accepted: last.rear.accepted,
+        sliceSum: last.rear.pairs.reduce((s, v) => s + v.n, 0),
+        seenSum: last.rear.pairs.reduce((s, v) => s + v.visible, 0),
+        widths: last.coeffs.filter((c, i) => rigs[i].rear && c.slice(10, 14).some((v) => v !== 0))
+          .length,
+        taper: last.coeffs.filter((c, i) => rigs[i].coil && c[19]).length,
+        bend: last.coeffs.filter((c, i) => rigs[i].coil && c.slice(14, 19).some((v) => v !== 0))
+          .length,
+      };
+    });
+    console.log("Rear", report);
+    assert.ok(report.paired > 0 && report.accepted > 0 && report.widths > 4 && report.bend > 0);
+    assert.equal(report.trials, 2208 + report.paired);
+    assert.equal(report.hits, report.sliceSum);
+    assert.equal(report.visible, report.seenSum);
+    assert.ok(report.hits < report.base * 0.65 && report.visible < report.visibleBefore * 0.5);
+    assert.ok((await p.innerText("#strandStatus")).includes(report.trials + " 次试算"));
+    assert.ok((await p.innerText("#rearCount")).includes("背面可见 " + report.visible));
+    await p.click("#rearInspect");
+    const unmarked = await render();
+    await p.check("#showCuts");
+    assert.notEqual(unmarked, await render());
+    await p.selectOption("#rearPair", { index: 1 });
+    assert.equal(
+      await p.evaluate(() => window.testHair.locks.filter((l) => l.mesh.material.visible).length),
+      2
+    );
+    await p.selectOption("#rearPair", "");
+    await p.uncheck("#showCuts");
+    assert.equal(unmarked, await render());
+    assert.equal(await p.locator("#strandRounds button").count(), 7);
+
     await checkLeaves();
     const pieces = await p.evaluate(() => window.testRounds[6].pieces);
     assert.equal(pieces.length, 22);

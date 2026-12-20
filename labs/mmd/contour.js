@@ -799,7 +799,8 @@ async function startHair(base) {
     $("coilControls").hidden = !radial;
     const radius = +$("coilRadius").value / 100;
     $("radiusValue").value = Math.round(radius * 100) + "%";
-    $("fitPieces").parentElement.hidden =
+    $("jointRear").parentElement.hidden =
+      $("fitPieces").parentElement.hidden =
       $("bendDirections").parentElement.hidden =
       $("strandSeparation").parentElement.hidden =
         !radial;
@@ -830,6 +831,7 @@ async function startHair(base) {
         $("leafDepth").value,
         $("subdivide").checked,
         $("searchFringe").checked,
+        $("jointRear").checked,
       ].join()
     );
     flat.restore();
@@ -877,6 +879,7 @@ async function startHair(base) {
             twist,
             turns,
             radius,
+            joint: $("jointRear").checked,
             bend,
             field,
             inset: +$("templeInset").value,
@@ -952,6 +955,7 @@ async function startHair(base) {
       ctx.fillStyle = "#f1f5fc";
       ctx.fillRect(0, 0, 1024, 1024);
       ctx.drawImage(renderer.domElement, 0, 0);
+      strands.mark(ctx, cam);
     } finally {
       strands.restore();
       root.visible = false;
@@ -1013,7 +1017,7 @@ async function startHair(base) {
       preview();
     }
     if (e.target.dataset.yaw !== undefined) {
-      if (e.target.closest("#tailViews")) shot = "hair";
+      if (e.target.closest("#tailViews,#rearAudit")) shot = "hair";
       $("hairAngle").value = e.target.dataset.yaw;
       preview();
     }
@@ -1037,6 +1041,8 @@ async function startHair(base) {
   }
   if (query.has("yaw") && Number.isFinite(+query.get("yaw")))
     $("hairAngle").value = query.get("yaw");
+  $("showCuts").checked = query.get("cuts") === "1";
+  $("jointRear").checked = query.get("joint") !== "0";
   $("fitPieces").checked = query.get("pieces") !== "0";
   $("zones").checked = query.get("zones") === "1";
   $("sideProfile").checked = query.get("profile") === "1";

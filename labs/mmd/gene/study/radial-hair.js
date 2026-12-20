@@ -1,3 +1,4 @@
+import { localShape, prepareRear } from "./rear-fit.js";
 import { attach, ringlet, wind } from "./ringlet.js";
 import { specialLayer, sweepLayer } from "./hair-layers.js";
 import { reparametrize } from "./lock-pattern.js";
@@ -194,7 +195,6 @@ function rear(lock, settings) {
     if (coil) p.drop = h;
     return p;
   });
-  if (coil) attach(coil, points);
   return {
     a,
     side: sign,
@@ -227,7 +227,7 @@ function tuft(lock, settings) {
   return { points, a, side: 1, z: 48, title: "呆毛" };
 }
 
-export function pattern(lock, source, settings, depth) {
+export function pattern(lock, source, settings, depth, index) {
   const short = lock.kind === "face",
     hook = lock.kind === "tuft";
   const rig =
@@ -237,6 +237,8 @@ export function pattern(lock, source, settings, depth) {
       : short || lock.kind === "curl"
         ? front(lock, source, settings, depth)
         : rear(lock, settings));
+  prepareRear(lock, rig, settings, index);
+  if (rig.coil) attach(rig.coil, rig.points);
   const range = short
     ? 6
     : hook
@@ -297,13 +299,14 @@ export function pattern(lock, source, settings, depth) {
     yaw: (rig.side * limit * PI * (settings.directions ?? 1)) / 180,
   };
 }
-export const zero = () => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+export const zero = () => Array(21).fill(0);
 export function meridian(rig, coeff) {
   return rig.a + rig.yaw * coeff[6];
 }
 export function sample(rig, coeff) {
   return rig.guides.map((row) => {
-    const p = rig.coil ? wind(rig.coil, row, coeff[2], coeff[9]) : row;
+    const guided = rig.coil ? wind(rig.coil, row, coeff[2], coeff[9], coeff[19]) : row;
+    const p = rig.rear?.enabled ? localShape(rig, guided, coeff) : guided;
     const [u, v, w] = p.basis;
     // Translate the entire free axis, never individual turns.
     const shift = rig.coil
@@ -360,6 +363,11 @@ export function sweep(rig, coeff) {
 }
 export function propose(rig, coeff, round, pair, step) {
   const next = coeff.slice();
+  if (rig.rear?.enabled && pair === 1 && (!rig.coil || round % 3 !== 1)) {
+    const j = 10 + (round % 4);
+    next[j] = clamp(next[j] + step, -1.25, 1.25);
+    return next;
+  }
   // Alternate pure bend, pure twist and coupled changes in each batch.
   const k = (pair + round) % 3;
   if (rig.coil && pair === 1 && k === 2) {

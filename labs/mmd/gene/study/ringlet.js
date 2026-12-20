@@ -57,16 +57,17 @@ export function attach(coil, rows) {
 // Interpolate a tangent-matched shoulder bend into the free coil. The
 // cylinder axis stays fixed for the full descent. Shorten just the last
 // pitch to give the very narrow tips a small return.
-export function wind(coil, p, dr = 0, phase = 0) {
+export function wind(coil, p, dr = 0, phase = 0, taper = 0) {
   const { start, side, s, c, x, z, angle, height, turns, join } = coil;
   const h = p.drop;
   if (h <= join) return p;
   const b = angle + 0.28 * phase;
-  const radius = coil.R * (1 + 0.18 * dr);
+  const initial = coil.R * (1 + 0.18 * dr);
   const t = clamp((h - start) / height, 0, 1);
   // Limit the slope at the shoulder. For dense curls ease into the
   // regular pitch, recovering the full angle before the midpoint.
-  const nominal = (tau * turns * radius) / height;
+  const radius = initial * (1 + 0.18 * taper * ease(t, 0, 1));
+  const nominal = (tau * turns * initial) / height;
   const lead = 1.1 / max(1.1, abs(nominal));
   const progress = t * (1 - (1 - lead) * max(0, 1 - t / 0.45) ** 3);
   const phi = b + tau * turns * progress;
@@ -77,8 +78,8 @@ export function wind(coil, p, dr = 0, phase = 0) {
   const u = clamp((h - join) / (start - join), 0, 1);
   const v =
     (min(h - start, 0) * speed * u * u) / Math.sqrt(1 + ((speed * max(0, start - h)) / 136) ** 2);
-  const X = x + radius * (cos(phi) - cos(b)) - v * sin(b);
-  const D = z + radius * (sin(phi) - sin(b)) + v * cos(b);
+  const X = x + (radius * cos(phi) - initial * cos(b)) - v * sin(b);
+  const D = z + (radius * sin(phi) - initial * sin(b)) + v * cos(b);
   const { r: r0, across: a0, dr: vr, da: va } = coil.entry;
   const m = (h - join) * (1 - u) ** 2;
   const r = r0 * (1 - f) + vr * m + f * (s * x + c * z) + s * (X - x) + c * (D - z);
@@ -93,6 +94,7 @@ export function wind(coil, p, dr = 0, phase = 0) {
       nr,
       na,
       radius,
+      initial,
       t,
       progress,
       blend: radius ? ease(h, start - 158, start) : 0,

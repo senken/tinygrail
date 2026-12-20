@@ -1,3 +1,5 @@
+import { rearSolver, jointSteps } from "./rear-fit.js";
+import { sectionIndex } from "./rear-cuts.js";
 import { lockTag } from "./visible-locks.js";
 import { sweepLabels } from "./profile-guides.js";
 import { leafSurface, updateFlow } from "./hair-surface.js";
@@ -258,7 +260,7 @@ export function capture(session, cards, groups, skin, settings) {
   ];
   const original = locks.map((l) => l.rest);
   const rigs = settings
-    ? locks.map((l, i) => pattern(l, sources[i], settings, session.depth))
+    ? locks.map((l, i) => pattern(l, sources[i], settings, session.depth, i))
     : null;
   // Depth-tested layer identifiers are independent of visibility in the inspector.
   if (rigs)
@@ -292,6 +294,7 @@ export function capture(session, cards, groups, skin, settings) {
     apply,
     depth: session.depth,
     field: settings?.field,
+    joint: settings?.joint,
   };
 }
 // Evaluate clearance without moving a vertex or changing a section width.
@@ -510,10 +513,19 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
     locks.forEach((l, i) => {
       if (l.label === 1) fringe[l.id] = fringeSections(pose[i]);
     });
+  const cuts = rigs ? sectionIndex(locks, rigs, pose) : null;
+  const rear = model.joint ? rearSolver(locks, rigs, pose) : null;
+  let jointTrials = 0,
+    accepted = 0;
   const order = rigs ? layerOrder(locks, rigs, pose) : null;
   const prior = (i, p, c) =>
     c
-      ? restraint(c, rigs[i].coil) + clearance(locks[i], p) + foldCost(locks[i], p, rigs[i].coil)
+      ? restraint(c, rigs[i].coil) +
+        (rigs[i].rear?.enabled
+          ? c.slice(10, 14).reduce((s, v) => s + (rigs[i].rear.outer ? 32 : 11) * v * v, 0)
+          : 0) +
+        clearance(locks[i], p) +
+        foldCost(locks[i], p, rigs[i].coil)
       : regularity(locks[i], p);
   const coarse = pack(fixed, locks, true),
     full = pack(fixed, locks, false);
@@ -530,7 +542,9 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
     const result = evaluate(gpu.evaluate([full.buffer], canvas)[0]);
     const overlaps = sections.reduce((s, v, i) => s + collision(v, sections, i), 0) / 2;
     const layers = order?.();
+    const diagnostic = cuts?.();
     progress({
+      rear: rigs ? { ...diagnostic, jointTrials, accepted } : null,
       layers,
       round,
       pose: pose.slice(),
@@ -545,6 +559,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
         : null,
       cost:
         result.loss +
+        (rear ? rear.cost() + diagnostic.loss : 0) +
         (layers?.error || 0) +
         separation * overlaps +
         (rigs ? fringeCost(fringe) : 0) +
@@ -572,6 +587,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
       const central = rigs && lock.label === 1;
       const base =
         prior(i, pose[i], coeffs?.[i]) +
+        (rear?.cost(i) || 0) +
         (order?.(i, pose[i]).error || 0) +
         (separation ? separation * collision(sections[i], sections, i) : 0) +
         (central ? fringeCost(fringe) : 0);
@@ -582,6 +598,12 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
           prior(i, raw, coeff) +
           (order?.(i, raw).error || 0) +
           (separation ? separation * collision(slice, sections, i) : 0);
+        if (rear && rigs[i].rear) {
+          const saved = pose[i];
+          pose[i] = raw;
+          penalty += rear.cost(i);
+          pose[i] = saved;
+        }
         if (central) {
           const strips = fringe.slice();
           strips[lock.id] = fringeSections(raw);
@@ -642,6 +664,86 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
       });
       if (central) fringe[lock.id] = fringeSections(pose[i]);
       if (i % 4 === 3) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    // Joint candidates share one GPU buffer and one acceptance decision.
+    // Use the fast radial depth test first, then add measured contacts.
+    // Finish with three targeted passes over residual visible crossings.
+    if (rear) {
+      for (let pass = 0; pass < (r === 5 ? 4 : 1); pass++) {
+        const proposals = rear.pairs(r >= 2 ? cuts() : null, pass);
+        for (const [batch, pair] of proposals.entries()) {
+          if (batch % 3 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+          if (!active()) return;
+          const { i, j } = pair;
+          const a = pose[i],
+            b = pose[j],
+            left = sections[i],
+            right = sections[j];
+          const local = (ci, cj) => {
+            let close = 0;
+            if (separation) {
+              close =
+                collision(sections[i], sections, i) +
+                collision(sections[j], sections, j) -
+                collision(sections[i], [sections[j]], -1);
+            }
+            return (
+              prior(i, pose[i], ci) +
+              prior(j, pose[j], cj) +
+              rear.cost(i, j) +
+              (r >= 2 ? cuts(i, j).loss * (pass ? 2 : 1) : 0) +
+              order().error +
+              separation * close
+            );
+          };
+          let cost = best.loss + local(coeffs[i], coeffs[j]);
+          const group = jointSteps(
+            pair,
+            rigs,
+            coeffs,
+            r + pass,
+            pass ? [0, 1, 0.56, 0.23][pass] : Math.max(scale, 0.36)
+          ).map(([ci, cj], k) => {
+            const x = (pose[i] = sweep(rigs[i], ci)),
+              y = (pose[j] = sweep(rigs[j], cj));
+            const sx = (sections[i] = slices(x)),
+              sy = (sections[j] = slices(y));
+            const buffer = buffers[k];
+            buffer.set(coarse.buffer);
+            coarse.updates[i](buffer, x);
+            coarse.updates[j](buffer, y);
+            return { x, y, sx, sy, ci, cj, penalty: local(ci, cj) };
+          });
+          pose[i] = a;
+          pose[j] = b;
+          sections[i] = left;
+          sections[j] = right;
+          const scores = gpu.evaluate(buffers).map(evaluate);
+          trials += scores.length;
+          jointTrials += scores.length;
+          let pick = -1;
+          scores.forEach((v, k) => {
+            const total = v.loss + group[k].penalty;
+            if (total < cost) {
+              pick = k;
+              cost = total;
+            }
+          });
+          if (pick >= 0) {
+            const { x, y, sx, sy, ci, cj } = group[pick];
+            pose[i] = x;
+            pose[j] = y;
+            sections[i] = sx;
+            sections[j] = sy;
+            coeffs[i] = ci;
+            coeffs[j] = cj;
+            best = scores[pick];
+            coarse.updates[i](coarse.buffer, x);
+            coarse.updates[j](coarse.buffer, y);
+            accepted++;
+          }
+        }
+      }
     }
     if (!active()) return;
     report(r + 1);

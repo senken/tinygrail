@@ -342,6 +342,7 @@
     #frontDialog .row {
       justify-content: space-between;
     }
+    #rearPair,
     #tracePiece,
     #traceAngle,
     #layerSelect,
@@ -582,6 +583,37 @@
               aria-label="选中发片宽部和梢部的实际截面"
             ></canvas>
             <small id="patternInfo"></small>
+            <div id="widthPanel" hidden>
+              <div class="row">
+                <strong>局部宽度</strong><button id="resetWidths" type="button">还原这一片</button>
+              </div>
+              <div class="row">
+                <label
+                  >上段
+                  <input id="width0" type="range" min="80" max="120" step="2" value="100" /></label
+                ><output id="widthOut0"></output>
+              </div>
+              <div class="row">
+                <label
+                  >中上
+                  <input id="width1" type="range" min="80" max="120" step="2" value="100" /></label
+                ><output id="widthOut1"></output>
+              </div>
+              <div class="row">
+                <label
+                  >中下
+                  <input id="width2" type="range" min="80" max="120" step="2" value="100" /></label
+                ><output id="widthOut2"></output>
+              </div>
+              <div class="row">
+                <label
+                  >下段
+                  <input id="width3" type="range" min="80" max="120" step="2" value="100" /></label
+                ><output id="widthOut3"></output>
+              </div>
+              <small id="widthInfo" style="display: block"></small>
+              <small>滑块调整选中片的基础宽度。调整后需重新拟合，相邻两段会平滑过渡。</small>
+            </div>
             <div id="coilPanel" hidden>
               <div class="row">
                 <label><input type="checkbox" id="coilFocus" />卷发特写</label>
@@ -609,10 +641,13 @@
               <label
                 >发片间避让
                 <select id="strandSeparation">
-                  <option value="0" selected>允许重叠</option>
+                  <option value="0" selected>无额外间距</option>
                   <option value="1">弱 · 1</option>
                   <option value="8">原权重 · 8</option>
                 </select></label
+              >
+              <label
+                ><input type="checkbox" id="jointRear" checked />后发分层与相邻片联合拟合</label
               >
               <label><input id="fitPieces" type="checkbox" checked />逐片拟合可见区</label>
               <label><input id="strandHold" type="checkbox" />留出 ±45° 验证</label>
@@ -627,6 +662,22 @@
               <div id="tailViews" role="group" aria-label="原三视图发尾误差"></div>
               <small>点图切换角度 · 蓝重合，橙多出，绿缺失，灰忽略</small>
               <p id="strandStats"></p>
+              <div id="rearAudit" hidden>
+                <strong id="rearCount"></strong>
+                <div class="row">
+                  <label><input id="showCuts" type="checkbox" />标出背面相交位置</label>
+                  <button type="button" data-yaw="180" id="rearInspect">转到背面</button>
+                </div>
+                <select
+                  style="width: 100%"
+                  id="rearPair"
+                  aria-label="单独查看相交的两片后发"
+                ></select>
+                <small
+                  >从头顶下方 64 个单位起，每隔 8
+                  个单位横切后发网格，同一高度每对只计一次。橙点仅标注背面可见的相交采样。选择一对可旋转查看。</small
+                >
+              </div>
               <small id="pieceHint"
                 >局部 IoU 只统计标注区和相邻边带。可在下方放大查看每片的遮挡情况。</small
               >

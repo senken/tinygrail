@@ -90,11 +90,108 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
         e.stopPropagation();
         drawFront();
       };
+  const widths = new Map();
+  const controls = Array.from({ length: 4 }, (_, k) => $("width" + k));
+  const pairKey = (a, b) => a + "-" + b;
+  function showWidths(rig, index) {
+    const manual = widths.get(index);
+    controls.forEach((el, k) => {
+      el.value = manual?.[k] ?? 100;
+      $("widthOut" + k).value = el.value + "%";
+    });
+    const rows = sample(rig, coeffs?.[index] || zero());
+    const values = [0.18, 0.43, 0.68, 0.93].map((t) =>
+      Math.round(rows[Math.round(t * (rows.length - 1))].w * 2)
+    );
+    $("widthInfo").textContent = "当前展开宽度（模型单位） " + values.join(" / ");
+  }
+  controls.forEach(
+    (el) =>
+      (el.oninput = () => {
+        widths.set(
+          +$("lockSelect").value,
+          controls.map((c) => +c.value)
+        );
+        reset();
+      })
+  );
+  $("resetWidths").onclick = () => {
+    widths.delete(+$("lockSelect").value);
+    reset();
+    preview();
+  };
+  $("reset").addEventListener("click", () => {
+    widths.clear();
+    reset();
+  });
+  function showContacts(result) {
+    const m = result.rear;
+    $("rearAudit").hidden = !m;
+    if (!m) return;
+    $("rearCount").textContent =
+      "后发相交采样 " +
+      m.hits +
+      " · 背面可见 " +
+      m.visible.length +
+      " · 遮挡 " +
+      (m.hits - m.visible.length);
+    const sel = $("rearPair"),
+      old = sel.value;
+    sel.replaceChildren(new Option("全部后发 · 选择相交的两片查看", ""));
+    for (const { a, b, visible } of m.pairs) {
+      if (visible)
+        sel.add(
+          new Option(
+            model.rigs[a].title + " × " + model.rigs[b].title + " · " + visible,
+            pairKey(a, b)
+          )
+        );
+    }
+    if (Array.from(sel.options).some((o) => o.value === old)) sel.value = old;
+  }
+  function backView() {
+    $("solo").checked = $("coilFocus").checked = $("fringeOnly").checked = false;
+    $("layerSelect").value = $("lockSelect").value = "all";
+    $("hairAngle").value = 180;
+  }
+  $("rearInspect").onclick = backView;
+  $("showCuts").oninput = () => {
+    if ($("showCuts").checked) backView();
+  };
+  $("rearPair").oninput = backView;
+  function mark(ctx, camera) {
+    if (!selected?.rear || !$("showCuts").checked || $("solo").checked || $("fringeOnly").checked)
+      return;
+    const filter = $("rearPair").value;
+    if (!filter && camera.position.z >= 0) return;
+    const v = new T.Vector3();
+    ctx.save();
+    ctx.fillStyle = "#ff8c28";
+    ctx.strokeStyle = "#623521";
+    ctx.lineWidth = 1.7;
+    for (const [i, j, x, h, d] of selected.rear.visible) {
+      if (filter && filter !== pairKey(i, j)) continue;
+      if (!model.locks[i].mesh.material.visible || !model.locks[j].mesh.material.visible) continue;
+      v.set(x, 226 - h, -d).project(camera);
+      ctx.beginPath();
+      ctx.arc(
+        ((v.x + 1) * ctx.canvas.width) / 2,
+        ((1 - v.y) * ctx.canvas.height) / 2,
+        5,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   function choose(i) {
     const value = (selected = snapshots[i]);
     model.apply(value.pose);
     if (dialog.open) drawFront();
     coeffs = value.coeffs;
+    showContacts(value);
     tiles.forEach(({ angle, tile, caption }, k) => {
       tile.height = tile.width = value.mask.height;
       tile.getContext("2d").putImageData(value.mask, -k * tile.width, 0);
@@ -107,7 +204,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       percent(value.train) +
       ($("strandHold").checked ? " · 留出 ±45° " : " · 其中 ±45° ") +
       percent(value.check) +
-      (value.layers ? " · 层序反转 " + value.layers.reversed + "/" + value.layers.cuts : "") +
+      (value.layers ? " · 预设层序反转 " + value.layers.reversed + "/" + value.layers.cuts : "") +
       " · 三视图发尾 " +
       percent(value.tail) +
       " · 正面外缘平均偏差 " +
@@ -160,6 +257,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       for (const lock of model.locks) lock.surface?.geometry.dispose();
     }
     coeffs = null;
+    $("rearPair").replaceChildren();
     if (dialog.open) dialog.close();
     model = null;
     selected = null;
@@ -173,14 +271,17 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     if ($("coilFocus").checked) $("solo").checked = true;
   };
   $("layerSelect").oninput = () => {
+    $("rearPair").value = "";
     $("fringeOnly").checked = false;
     $("lockSelect").value = "all";
   };
   $("fringeOnly").oninput = () => {
+    $("rearPair").value = "";
     $("layerSelect").value = "all";
     if ($("fringeOnly").checked) $("lockSelect").value = "all";
   };
   $("lockSelect").oninput = () => {
+    $("rearPair").value = "";
     $("layerSelect").value = "all";
     $("fringeOnly").checked = false;
   };
@@ -212,7 +313,10 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
         (value) => {
           $("strandResults").hidden = false;
           $("strandStatus").title = value.device;
-          $("strandStatus").textContent = value.trials + " 次试算";
+          $("strandStatus").textContent =
+            value.trials +
+            " 次试算" +
+            (value.rear?.jointTrials ? " · 其中联合 " + value.rear.jointTrials + " 次" : "");
           const button = document.createElement("button");
           button.textContent =
             (value.round ? "第 " + value.round + " 轮" : "基线") + " " + percent(value.train);
@@ -240,6 +344,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
   };
   return {
     reset,
+    mark,
     prepare(next) {
       if (next !== key) {
         reset();
@@ -319,24 +424,39 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
         $("sideProfile").checked ? model.baseline[index] : null
       );
       drawSection($("leafSection"), lock, $("thinPreview").checked);
+      const pair = $("rearPair").value;
+      if (pair) {
+        const [a, b] = pair.split("-").map(Number);
+        groups.crown.visible = false;
+        model.locks.forEach(({ mesh }, k) => {
+          if (k !== a && k !== b) mesh.material = hidden;
+          else {
+            mesh.parent.visible = true;
+            if (zones) mesh.material = colors[k];
+          }
+        });
+      }
+      $("widthPanel").hidden = all || !rig.rear?.enabled;
+      if (!$("widthPanel").hidden) showWidths(rig, index);
       const showCoil = !all && !!rig.coil;
       $("coilPanel").hidden = !showCoil;
       if (!showCoil || !solo) $("coilFocus").checked = false;
-      $("patternInfo").textContent =
-        (triple ? "中央三片" : model.locks.filter(include).length + " 片") +
-        " · " +
-        rig.title +
-        (" · 方位 " +
-          Math.round((meridian(rig, coeffs?.[index] || zero()) * 180) / Math.PI) +
-          "°") +
-        " · 虚线为初始值，实线为当前值";
+      $("patternInfo").textContent = pair
+        ? "单独查看 · " + $("rearPair").selectedOptions[0].text
+        : (triple ? "中央三片" : model.locks.filter(include).length + " 片") +
+          " · " +
+          rig.title +
+          (" · 方位 " +
+            Math.round((meridian(rig, coeffs?.[index] || zero()) * 180) / Math.PI) +
+            "°") +
+          " · 虚线为初始值，实线为当前值";
       if (showCoil) {
         const view = drawCoil($("orbitView"), $("coilInfo"), rig, coeffs?.[index] || zero(), lock);
         if ($("coilFocus").checked) return view;
       }
     },
     connect(session, busy, config) {
-      settings = config;
+      settings = config ? { ...config, widths } : config;
       $("patternPanel").hidden = !settings;
       if (settings && !model) {
         model = capture(session, ribbons.radialCards, groups, skin(), settings);
@@ -356,20 +476,33 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
   };
 }
 
-// Plot the actual centre vertices measured against the fitted axis.
-// The camera uses the same axis but the trace stays in local mesh units.
+// Draw the actual centre vertices and the fitted axis together.
 function drawCoil(canvas, info, rig, coeff, lock) {
   const rows = sample(rig, coeff),
     a = meridian(rig, coeff);
   const p = lock.mesh.geometry.attributes.position;
   const first = rows.findIndex((v) => v.orbit?.t > 0);
-  const { nr, na, radius } = rows[first].orbit;
-  const x = p.getX(13 * first + 6) - radius * (Math.sin(a) * nr + Math.cos(a) * na);
-  const z = p.getZ(13 * first + 6) - radius * (Math.cos(a) * nr - Math.sin(a) * na);
+  const { initial } = rows[first].orbit;
+  // Draw both the measured middle column and its moving axis. Avoid
+  // silently subtracting the axis bend from the displayed path.
+  const s = Math.sin(a),
+    c = Math.cos(a);
   const line = rows.slice(first).map((row, i) => {
-    const k = 13 * (i + first) + 6;
-    return [p.getX(k) - x, p.getZ(k) - z, p.getY(k), row.orbit.t];
+    const k = 13 * (i + first) + 6,
+      { nr, na, radius, t } = row.orbit;
+    const u = p.getX(k),
+      v = p.getZ(k);
+    return [u, v, p.getY(k), t, u - radius * (s * nr + c * na), v - radius * (c * nr - s * na)];
   });
+  const x = line.reduce((v, q) => v + q[4], 0) / line.length;
+  const z = line.reduce((v, q) => v + q[5], 0) / line.length;
+  for (const point of line) {
+    point[0] -= x;
+    point[4] -= x;
+    point[1] -= z;
+    point[5] -= z;
+  }
+  const last = rows.at(-1).orbit.radius;
   const hi = line[0][2],
     lo = Math.min(...line.map((q) => q[2])),
     mid = (hi + lo) / 2;
@@ -379,7 +512,7 @@ function drawCoil(canvas, info, rig, coeff, lock) {
   g.font = "21px system-ui";
   g.textAlign = "center";
   const scale = 171 / (hi - lo),
-    top = 77 / Math.max(15, radius);
+    top = 77 / Math.max(15, ...line.map((p) => Math.hypot(p[0], p[1])));
   ["沿轴俯视", "正面中线", "侧面中线"].forEach((title, i) => {
     const cx = 100 + 200 * i;
     g.fillStyle = "#dae7fb";
@@ -401,6 +534,13 @@ function drawCoil(canvas, info, rig, coeff, lock) {
         ? [cx + (i === 1 ? u : -v) * scale, 134 + (mid - y) * scale]
         : [cx + u * top, 134 + v * top];
     }
+    g.setLineDash([4, 4]);
+    g.strokeStyle = "#acbefa";
+    g.lineWidth = 2;
+    g.beginPath();
+    line.forEach((q) => g.lineTo(...project([q[4], q[5], q[2]])));
+    g.stroke();
+    g.setLineDash([]);
     for (let k = 1; k < line.length; k++) {
       g.strokeStyle = new T.Color("#63e1d8").lerp(new T.Color("#ffad54"), line[k][3]).getStyle();
       g.lineWidth = 4;
@@ -419,12 +559,14 @@ function drawCoil(canvas, info, rig, coeff, lock) {
     marker(line.length - 1, "#ffad54");
   });
   info.textContent =
-    "青色起卷，橙色为发梢 · 半径 " +
-    radius.toFixed(1) +
+    "青色起卷，橙色为发梢，虚线为卷轴 · 半径 " +
+    initial.toFixed(1) +
+    " → " +
+    last.toFixed(1) +
     " · " +
     Math.abs(rig.coil.turns).toFixed(1) +
     " 圈" +
-    (radius ? " · 标称螺距 " + rig.coil.pitch.toFixed(1) : "");
+    (initial ? " · 标称螺距 " + rig.coil.pitch.toFixed(1) : "");
   const { scale: q, position: t } = lock.mesh.parent;
   return { x: x * q.x, z: z * q.z, y: mid * q.y + t.y + 25, size: (hi - lo) * q.y * 0.66 + 42 };
 }
@@ -483,7 +625,9 @@ const flatViews = new WeakMap(),
   sources = new WeakMap();
 function flatView(mesh, rows) {
   const uv = mesh.geometry.attributes.uv;
-  if (flatViews.has(uv)) return flatViews.get(uv);
+  const signature = rows.map((r) => r.w.toFixed(3)).join();
+  const cached = flatViews.get(uv);
+  if (cached?.signature === signature) return cached.view;
   const image = mesh.userData.paint.map.image;
   if (!sources.has(image)) {
     const c = document.createElement("canvas");
@@ -524,7 +668,7 @@ function flatView(mesh, rows) {
     }
   }
   ctx.putImageData(frame, 0, 0);
-  flatViews.set(uv, view);
+  flatViews.set(uv, { signature, view });
   return view;
 }
 // Project the actual centre vertices into a side view. Width, texture
