@@ -158,7 +158,7 @@ export function splitHair(image, groups) {
     const mesh = new T.Mesh(geo, material);
     mesh.userData.paint = material;
     groups[side ? "sides" : "bangs"].add(mesh);
-    pieces.push({ id, mesh, vertices, layer, params });
+    pieces.push({ id, sign, profile: profiles[id], mesh, vertices, layer, params });
   }
   // Three offset roots and crossing tips. The outer leaves tuck under the central one.
   make(
@@ -275,12 +275,29 @@ export function splitHair(image, groups) {
     );
   }
   let last, report;
-  return (active, head, bend, gap, revision, leaves, search, twist, turns, ribbons) => {
+  return (
+    active,
+    head,
+    bend,
+    gap,
+    revision,
+    leaves,
+    search,
+    twist,
+    turns,
+    ribbons,
+    radial = false
+  ) => {
     for (const { mesh, id } of pieces) mesh.visible = active && (id > 2 || leaves[id]);
-    const key = [revision, bend, gap, search, twist, turns, ribbons].join();
+    const key = [revision, bend, gap, search, twist, turns, ribbons, radial].join();
     if (!active || last === key) return report;
     last = key;
     const depth = frontDepth(head);
+    if (radial) {
+      // The radial solver only needs flat patterns, UVs and the forehead depth query.
+      report = { pieces, depth, gap };
+      return report;
+    }
     for (const { mesh, id, params, vertices, layer } of pieces) {
       const group = mesh.parent,
         geo = mesh.geometry,

@@ -284,6 +284,15 @@
     #hairPanel button {
       padding: 6px 7px;
     }
+    #hairLayout [hidden] {
+      display: none;
+    }
+    #patternView {
+      width: 100%;
+      display: block;
+      margin: 6px 0;
+    }
+    #lockSelect,
     #hairMethod {
       padding: 6px;
       border-radius: 6px;
@@ -367,14 +376,14 @@
             type="range"
             min="-150"
             max="150"
-            value="100"
+            value="90"
             id="twist"
             aria-label="扭转强度"
             style="width: 100%"
           />
           <div class="row">
             <label
-              >外层卷发圈数 <input type="range" min="0" max="3" step="0.1" value="1.4" id="turns" />
+              >外层卷发圈数 <input type="range" min="0" max="3" step="0.1" value="1.2" id="turns" />
               <output id="turnValue"></output
             ></label>
           </div>
@@ -384,13 +393,14 @@
           </div>
           <div class="row">
             <label
-              >前发与侧发
+              >发片方式
               <select id="hairMethod">
                 <option value="solid">旧版厚发束</option>
                 <option value="flat">平薄片</option>
                 <option value="curved">双边曲面</option>
                 <option value="layered">分层曲面</option>
-                <option value="split" selected>拆件 · 三片贴额</option>
+                <option value="split">拆件 · 自由拟合</option>
+                <option value="radial" selected>定形裁片 · 径向拟合</option>
               </select></label
             >
             <label
@@ -406,10 +416,27 @@
               ></output></label
             ><a href="gene/study/locks.png" target="_blank">九片拆件图 ↗</a>
           </div>
+          <div id="patternPanel" hidden>
+            <div class="row">
+              <strong>发片检查</strong
+              ><select id="lockSelect" aria-label="检查发片"></select>
+            </div>
+            <div class="row">
+              <label><input id="zones" type="checkbox" />分片着色</label
+              ><label><input id="solo" type="checkbox" disabled />只看选中片</label>
+            </div>
+            <canvas
+              id="patternView"
+              width="600"
+              height="300"
+              aria-label="发片展开轮廓、径向弯曲与扭转"
+            ></canvas>
+            <small id="patternInfo"></small>
+          </div>
           <div id="strandPanel">
             <label><input id="strandHold" type="checkbox" />留出 ±45° 验证</label>
             <div class="row">
-              <button id="strandRun">六视图扭转搜索 · 6 轮</button><small id="strandStatus"></small>
+              <button id="strandRun">六视图拟合 · 6 轮</button><small id="strandStatus"></small>
             </div>
             <div id="strandResults" hidden>
               <small>头肩发型 · 参与拟合视角平均 IoU</small>

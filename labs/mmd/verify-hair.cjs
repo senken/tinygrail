@@ -8,6 +8,50 @@ async function verify(p) {
   p.on("console", (m) => {
     if (m.type() === "error") errors.push(m.text());
   });
+  // Observe the real renderer buffers in this test page only. No production
+  // hooks or fixture meshes; both modes import the same implementation.
+  await p.route("**/strand-fit.js", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: [
+        'import * as fit from "./strand-fit.js?implementation";',
+        "export const optimize = fit.optimize;",
+        "export function capture(...args){return window.testHair=fit.capture(...args)}",
+      ].join("\n"),
+    })
+  );
+  const checkPattern = async () => {
+    const metrics = await p.evaluate(() => {
+      const { locks, rigs, baseline } = window.testHair;
+      let rows = 0,
+        width = 0,
+        plane = 0,
+        root = 0;
+      for (const [i, lock] of locks.entries()) {
+        const p = lock.mesh.geometry.attributes.position.array,
+          b = baseline[i],
+          rig = rigs[i];
+        for (let k = 0; k < 39; k++) root = Math.max(root, Math.abs(p[k] - b[k]));
+        for (const [j, point] of rig.points.entries()) {
+          rows++;
+          const k = j * 39,
+            m = k + 18;
+          const span = Math.hypot(p[k + 36] - p[k], p[k + 37] - p[k + 1], p[k + 38] - p[k + 2]);
+          width = Math.max(width, Math.abs(span - 2 * point.w));
+          plane = Math.max(
+            plane,
+            Math.abs(p[m + 1] - b[m + 1]),
+            Math.abs((p[m] - b[m]) * Math.cos(rig.a) - (p[m + 2] - b[m + 2]) * Math.sin(rig.a))
+          );
+        }
+      }
+      return { count: locks.length, rows, width, plane, root };
+    });
+    assert.equal(metrics.count, 40);
+    assert.equal(metrics.root, 0);
+    assert.ok(metrics.width < 0.0001 && metrics.plane < 0.0001, JSON.stringify(metrics));
+    return metrics;
+  };
   await p.goto("http://127.0.0.1:4178/contour.html");
   await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("°"));
   const matches = await p.evaluate(async () => {
@@ -67,6 +111,39 @@ async function verify(p) {
   assert.ok(initial !== (await render()));
   await p.click("#matchHair");
   assert.ok(initial === (await render()));
+  assert.equal(await p.inputValue("#hairMethod"), "radial");
+  assert.equal(await p.locator("#lockSelect option").count(), 41);
+  assert.ok(!(await p.isVisible("#fork")));
+  await p.click("#zones");
+  assert.ok(initial !== (await render()));
+  await p.click("#zones");
+  await p.selectOption("#lockSelect", "2");
+  const marked = await render();
+  await p.click("#solo");
+  assert.ok(marked !== (await render()));
+  await p.selectOption("#lockSelect", "all");
+  assert.ok(initial === (await render()));
+  for (const method of ["split", "flat", "curved", "solid", "layered", "radial"])
+    await p.selectOption("#hairMethod", method);
+  assert.ok(initial === (await render()));
+  for (const [id, value] of [
+    ["twist", -150],
+    ["turns", 3],
+    ["hairLength", 70],
+    ["hairBend", 125],
+    ["twist", 0],
+  ]) {
+    await p.locator("#" + id).evaluate((el, v) => {
+      el.value = v;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }, value);
+    await checkPattern();
+  }
+  assert.ok(
+    await p.evaluate(() => window.testHair.rigs.every((r) => r.points.every((p) => p.spin === 0)))
+  );
+  await p.click("#reset");
+  assert.ok(initial === (await render()));
   for (const hold of [false, true]) {
     await p.locator("#strandHold").setChecked(hold);
     await p.click("#strandRun");
@@ -94,19 +171,45 @@ async function verify(p) {
         return ((100 * train.reduce((a, b) => a + b, 0)) / train.length).toFixed(2);
       }, hold);
       assert.ok((await b.textContent()).includes(percent + "%"));
+      const metrics = await checkPattern();
+      if (i === 6) console.log(metrics);
       console.log(i, await p.innerText("#strandStats"));
     }
+    assert.match(await p.innerText("#strandStatus"), /1920/);
     await p.click("#strandViews button:nth-child(4)");
     assert.equal(await p.inputValue("#hairAngle"), "-45");
   }
   await p.click("#reset");
   assert.ok(!(await p.isVisible("#strandResults")));
   assert.ok(initial === (await render()));
+  // Reset a running job, then run the previous solver on the same page.
+  await p.click("#strandRun");
+  await p.selectOption("#hairMethod", "split");
+  assert.ok(!(await p.isVisible("#strandResults")));
+  assert.ok(!(await p.isVisible("#patternPanel")));
+  assert.ok(await p.isVisible("#fork"));
+  await p.click("#strandRun");
+  await p.waitForFunction(
+    () => document.querySelector("#strandStatus").textContent.includes("推荐"),
+    null,
+    { timeout: 90000 }
+  );
+  assert.match(await p.innerText("#strandStatus"), /1776/);
+  console.log("Free", await p.innerText("#strandStats"));
   await p.click("#gpuRun");
   await p.waitForFunction(() => document.querySelectorAll("#gpuRounds button").length === 7, null, {
     timeout: 90000,
   });
   console.log(await p.innerText("#gpuRounds"));
+  await p.click("#reset");
+  assert.ok(initial === (await render()));
+  await p.goto("http://127.0.0.1:4178/contour.html?shot=hair&yaw=180&zones=1");
+  await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("180°"));
+  assert.ok(await p.isChecked("#zones"));
+  assert.equal(await p.inputValue("#hairAngle"), "180");
+  await p.goto("http://127.0.0.1:4178/contour.html?rig=free&yaw=-45");
+  await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("-45°"));
+  assert.equal(await p.inputValue("#hairMethod"), "split");
   assert.deepEqual(errors, []);
 }
 (async () => {

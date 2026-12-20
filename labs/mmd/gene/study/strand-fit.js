@@ -1,3 +1,4 @@
+import { pattern, sweep, zero, propose, restraint } from "./radial-hair.js";
 import * as T from "three";
 import { score, sixEvaluator } from "./strand-mask.js";
 
@@ -174,13 +175,17 @@ function pack(fixed, locks, coarse) {
   const verts = [],
     indices = [];
   for (const { mesh, label } of fixed) {
+    const scale = mesh.parent.scale,
+      offsetY = mesh.parent.position.y;
     const geo = mesh.geometry,
       arr = geo.attributes.position.array,
       offset = verts.length / 4;
-    for (let i = 0; i < arr.length; i += 3) verts.push(arr[i], arr[i + 1], arr[i + 2], label);
+    for (let i = 0; i < arr.length; i += 3)
+      verts.push(arr[i] * scale.x, arr[i + 1] * scale.y + offsetY, arr[i + 2] * scale.z, label);
     for (const v of geo.index.array) indices.push(offset + v);
   }
-  const updates = locks.map(({ rows, label }) => {
+  const updates = locks.map(({ rows, label, mesh }) => {
+    const { scale, position } = mesh.parent;
     const step = coarse ? 3 : 1,
       offset = verts.length;
     const ids = [];
@@ -198,9 +203,9 @@ function pack(fixed, locks, coarse) {
     return (buffer, arr) => {
       let n = offset;
       for (const id of ids) {
-        buffer[n] = arr[id];
-        buffer[n + 1] = arr[id + 1];
-        buffer[n + 2] = arr[id + 2];
+        buffer[n] = arr[id] * scale.x;
+        buffer[n + 1] = arr[id + 1] * scale.y + position.y;
+        buffer[n + 2] = arr[id + 2] * scale.z;
         n += 4;
       }
     };
@@ -211,19 +216,27 @@ function pack(fixed, locks, coarse) {
   }
   return { buffer, sync, updates, index: new Uint32Array(indices) };
 }
-export function capture(session, cards, groups, skin) {
-  const locks = [
-    ...session.pieces
-      .filter((p) => p.id >= 3)
-      .map((p) => strand(p.mesh, p.id >= 7 ? 2 : 3, p.id < 7 ? "face" : "curl", p.id)),
-    ...cards.map((p) => strand(p.mesh, 3, p.name)),
-  ];
+export function capture(session, cards, groups, skin, settings) {
+  const pieces = session.pieces.filter((p) => settings || p.id >= 3);
+  const sources = [...pieces, ...cards];
+  const locks = sources.map((p) =>
+    strand(
+      p.mesh,
+      p.name ? 3 : p.id < 3 ? 1 : p.id >= 7 ? 2 : 3,
+      p.name || (p.id < 7 ? "face" : "curl"),
+      p.id
+    )
+  );
   const fixed = [
     ...skin.map((mesh) => ({ mesh, label: 0 })),
     { mesh: groups.crown.children[0], label: 3 },
-    ...session.locks.map(({ mesh }) => ({ mesh, label: 1 })),
+    ...(settings ? [] : session.locks.map(({ mesh }) => ({ mesh, label: 1 }))),
   ];
-  const baseline = locks.map((l) => l.rest);
+  const original = locks.map((l) => l.rest);
+  const rigs = settings
+    ? locks.map((l, i) => pattern(l, sources[i], settings, session.depth))
+    : null;
+  const baseline = rigs ? rigs.map((r) => sweep(r, zero())) : original;
   function apply(pose) {
     locks.forEach(({ mesh }, i) => {
       const g = mesh.geometry,
@@ -234,11 +247,45 @@ export function capture(session, cards, groups, skin) {
       g.computeBoundingSphere();
     });
   }
-  return { locks, fixed, baseline, apply, depth: session.depth };
+  return { locks, fixed, original, rigs, baseline, apply, depth: session.depth };
 }
+// Evaluate clearance without moving a vertex or changing a section width.
+// Quantize the expensive mesh depth lookup to the nearest two model units.
+function clearanceCost(depth) {
+  const cache = new Map();
+  return (lock, p) => {
+    if (lock.kind !== "face" && lock.kind !== "curl") return 0;
+    const { scale, position } = lock.mesh.parent;
+    let worst = 0;
+    for (let row = 0; row < lock.rows; row++) {
+      for (let col = 0; col < cols; col += 3) {
+        const i = 3 * (cols * row + col);
+        const x = Math.round((p[i] * scale.x) / 2) * 2,
+          y = Math.round((p[i + 1] * scale.y + position.y) / 2) * 2;
+        if (lock.kind === "curl") {
+          const h = 226 - p[i + 1];
+          if (h > 390)
+            worst = Math.max(
+              worst,
+              (120 + 20 * smoothstep(h, 480, 525)) * smoothstep(h, 388, 481) - p[i + 2]
+            );
+        } else if (y < 126 && Math.abs(x) < 136) {
+          const key = x + 1024 * y;
+          if (!cache.has(key)) cache.set(key, depth(x, y));
+          worst = Math.max(worst, cache.get(key) + 3 - p[i + 2] * scale.z);
+        }
+      }
+    }
+    return 8 * worst * worst;
+  };
+}
+
 export async function optimize(model, image, canvas, progress, active, holdout, seed = 7103) {
-  const { locks, fixed, baseline, depth } = model,
+  const { locks, fixed, baseline, depth, rigs } = model,
+    coeffs = rigs?.map(zero),
     pose = baseline.slice();
+  const clearance = clearanceCost(depth);
+  const prior = (i, p, c) => (c ? restraint(c) + clearance(locks[i], p) : regularity(locks[i], p));
   const coarse = pack(fixed, locks, true),
     full = pack(fixed, locks, false);
   const gpu = sixEvaluator(image, full.index);
@@ -255,19 +302,24 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
     progress({
       round,
       pose: pose.slice(),
+      coeffs: coeffs?.slice(),
       ...result,
       overlaps,
-      cost: result.loss + SEPARATION * overlaps,
+      cost:
+        result.loss +
+        SEPARATION * overlaps +
+        (coeffs?.reduce((s, c, i) => s + prior(i, pose[i], c), 0) || 0),
       trials,
       device: gpu.device,
     });
   }
   report(0);
-  locks.forEach((lock, i) => {
-    pose[i] = lock.prior = guided(lock);
-    guard(lock, pose[i]);
-    sections[i] = slices(pose[i]);
-  });
+  if (!rigs)
+    locks.forEach((lock, i) => {
+      pose[i] = lock.prior = guided(lock);
+      guard(lock, pose[i]);
+      sections[i] = slices(pose[i]);
+    });
   for (const [r, scale] of [1, 0.82, 0.62, 0.42, 0.28, 0.17].entries()) {
     gpu.setIndex(coarse.index);
     coarse.sync(pose);
@@ -277,9 +329,25 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
       const lock = locks[i],
         face = lock.kind === "face",
         tuft = lock.kind === "tuft";
-      const base = regularity(lock, pose[i]) + SEPARATION * collision(sections[i], sections, i);
+      const base =
+        prior(i, pose[i], coeffs?.[i]) + SEPARATION * collision(sections[i], sections, i);
       const candidates = [];
+      function enqueue(raw, coeff) {
+        const slice = slices(raw);
+        const penalty = prior(i, raw, coeff) + SEPARATION * collision(slice, sections, i);
+        const buffer = buffers[candidates.length];
+        buffer.set(coarse.buffer);
+        coarse.updates[i](buffer, raw);
+        candidates.push({ raw, slice, penalty, coeff });
+      }
       for (let j = 0; j < 4; j++) {
+        if (rigs) {
+          for (const sign of [-1, 1]) {
+            const coeff = propose(rigs[i], coeffs[i], r, j, sign * scale);
+            enqueue(sweep(rigs[i], coeff), coeff);
+          }
+          continue;
+        }
         const center = face || tuft ? 0.38 + 0.56 * random() : 0.18 + 0.78 * random(),
           width = 0.13 + random() * 0.26;
         const roll = signed() * (face ? 0.12 : tuft ? 0.24 : 0.72);
@@ -297,19 +365,14 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
             spread,
           });
           guard(lock, raw);
-          if (lock.id < 5) {
+          if (face && lock.id < 5) {
             const { scale, position } = lock.mesh.parent;
             for (let a = 0; a < raw.length; a += 3) {
               const z = depth(raw[a] * scale.x, raw[a + 1] * scale.y + position.y);
               raw[a + 2] = Math.max(raw[a + 2], (z + 2) / scale.z);
             }
           }
-          const slice = slices(raw);
-          const penalty = regularity(lock, raw) + SEPARATION * collision(slice, sections, i);
-          const buffer = buffers[candidates.length];
-          buffer.set(coarse.buffer);
-          coarse.updates[i](buffer, raw);
-          candidates.push({ raw, slice, penalty });
+          enqueue(raw);
         }
       }
       const results = gpu.evaluate(buffers).map((v) => score(v, holdout));
@@ -321,6 +384,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
         cost = v.loss + item.penalty;
         best = v;
         pose[i] = item.raw;
+        if (rigs) coeffs[i] = item.coeff;
         sections[i] = item.slice;
         coarse.updates[i](coarse.buffer, item.raw);
       });

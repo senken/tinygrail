@@ -651,7 +651,8 @@ async function startHair() {
     bust: [1620, 610],
     full: [2700, 1080],
   };
-  const requested = new URLSearchParams(location.search).get("shot");
+  const query = new URLSearchParams(location.search);
+  const requested = query.get("shot");
   let shot = Object.hasOwn(shots, requested) ? requested : "hair";
   let revision = 0;
   const cam = new T.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
@@ -799,7 +800,11 @@ async function startHair() {
     if (body) body.visible = !!dressed;
     groups.stand.visible = !dressed && $("stand").checked;
     $("stand").disabled = !!dressed;
-    const enabled = $("ribbons").checked,
+    const radial = $("hairMethod").value === "radial";
+    $("ribbons").parentElement.hidden = radial;
+    $("alignHair").parentElement.hidden = radial;
+    $("fork").closest(".row").hidden = radial;
+    const enabled = radial || $("ribbons").checked,
       twist = enabled ? +$("twist").value / 100 : 0,
       turns = +$("turns").value;
     $("twistValue").value = "扭转强度 " + Math.round(twist * 100) + "%";
@@ -820,30 +825,35 @@ async function startHair() {
       ].join()
     );
     resize(length, $("alignHair").checked);
-    ribbons(enabled, twist, turns, length, $("alignHair").checked);
+    ribbons(enabled, radial ? 0 : twist, radial ? 0 : turns, length, $("alignHair").checked);
     conform(currentSkull);
-    const method = $("hairMethod").value;
+    const method = radial ? "split" : $("hairMethod").value;
     $("hairBend").disabled = method === "flat" || method === "solid";
     $("bendValue").value = $("hairBend").disabled ? "—" : $("hairBend").value + "%";
     const bend = +$("hairBend").value / 100;
     applyCards(method, bend);
     $("hairGap").disabled = method !== "split";
     $("gapValue").value = method === "split" ? $("hairGap").value + " px" : "—";
-    $("fringeLeaves").hidden = method !== "split";
+    $("fringeLeaves").hidden = radial || method !== "split";
     const next = split(
       method === "split",
       head.mesh,
       bend,
       +$("hairGap").value,
       revision,
-      ["leftLock", "centerLock", "rightLock"].map((id) => $(id).checked),
-      $("searchFringe").checked,
+      ["leftLock", "centerLock", "rightLock"].map((id) => radial || $(id).checked),
+      !radial && $("searchFringe").checked,
       twist,
       turns,
-      enabled
+      !radial && enabled,
+      radial
     );
     if (next !== session) resetGPU(next);
-    strands.connect(enabled && method === "split" ? next : null, job);
+    strands.connect(
+      enabled && method === "split" ? next : null,
+      job,
+      radial ? { length, twist, turns, bend, gap: +$("hairGap").value } : null
+    );
     const fringe = next?.baseline;
     $("fringeScore").textContent = fringe
       ? "扭转前 · 中央三片轮廓采样平均偏差 " +
@@ -856,11 +866,12 @@ async function startHair() {
       : "使用原贴额曲线";
     $("fork").disabled = !enabled;
     $("forkValue").value = $("fork").value + "%";
-    fork(enabled, +$("fork").value / 100);
+    fork(enabled, radial ? 0 : +$("fork").value / 100);
     palette($("matchHair").checked);
     root.traverse((o) => {
       if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;
     });
+    strands.inspect();
     const bg = scene.background,
       planes = renderer.clippingPlanes;
     try {
@@ -919,6 +930,14 @@ async function startHair() {
       ((drag[1] + ((drag[0] - e.clientX) * 360) / box.clientWidth + 1980) % 360) - 180;
     preview();
   };
+  if (query.get("rig") === "free" || query.get("elastic") === "1") $("hairMethod").value = "split";
+  if (query.get("elastic") === "1") {
+    $("twist").value = 100;
+    $("turns").value = 1.4;
+  }
+  if (query.has("yaw") && Number.isFinite(+query.get("yaw")))
+    $("hairAngle").value = query.get("yaw");
+  $("zones").checked = query.get("zones") === "1";
   preview();
   loadOutfit().catch((e) => {
     $("bodyInfo").textContent = "服装加载失败";
@@ -928,7 +947,6 @@ async function startHair() {
     shot = "hair";
     preview();
   });
-  const query = new URLSearchParams(location.search);
   if (query.get("elastic") === "1") {
     await $("gpuRun").onclick();
     if (rounds.length !== 7) return;
@@ -1513,7 +1531,8 @@ async function run() {
     $("pair").checked = false;
     $("target").checked = false;
     $("mix").value = 100;
-    $("hairMethod").value = "split";
+    $("hairMethod").value = "radial";
+    $("lockSelect").value = "all";
     for (const el of $("hairPanel").querySelectorAll("input")) {
       if (el.type === "checkbox") el.checked = el.defaultChecked;
       else el.value = el.defaultValue;
