@@ -1,3 +1,4 @@
+import { rebuildCurls } from "./curl-solver.js";
 import { critic } from "./hair-critic.js";
 import { sweep } from "./radial-hair.js";
 import { detailTargets } from "./detail-targets.js";
@@ -209,7 +210,8 @@ function audit(r, model) {
 }
 async function assist(model, image, current, coeffs, holdout, assess, vision) {
   const retrieve = (...args) => ({ ...assess(...args), coeffs });
-  return critic({
+  const solve = vision.curls ? rebuildCurls : critic;
+  return solve({
     ...vision,
     model,
     image,

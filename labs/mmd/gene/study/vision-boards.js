@@ -136,11 +136,11 @@ export function board(rows, third = null) {
 export function viewGroups(holdout) {
   return [holdout ? [0] : [0, 1, 3], [2, 4], [5, 6]];
 }
-export async function ask(board, vote, signal) {
-  const res = await fetch("http://127.0.0.1:4189/vision/review", {
+export async function ask(board, vote, signal, remote = false, curl = false) {
+  const res = await fetch("http://127.0.0.1:" + (remote ? 4191 : 4189) + "/vision/review", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ board, vote }),
+    body: JSON.stringify({ board, vote, curl }),
     signal,
   });
   if (res.status === 404) throw Error("本地服务未更新，请重启 node serve.mjs");

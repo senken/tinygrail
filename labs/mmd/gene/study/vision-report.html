@@ -177,7 +177,7 @@
   <body>
     <header>
       <div>
-        <small>鲸蓝　 /　QWEN3-VL 4B</small>
+        <small id="model"></small>
         <h1>发型精修对照</h1>
       </div>
       <div>
@@ -222,11 +222,22 @@
         <tbody id="scores"></tbody>
       </table>
     </section>
+    <section id="local" hidden>
+      <h2>卷梢中心线与局部网格</h2>
+      <p id="curveStats"></p>
+      <div id="locks" class="tools" style="margin: 12px 0"></div>
+      <article id="strips"></article>
+      <p id="measure"></p>
+      <button id="guide" aria-pressed="true">显示中心线</button>
+      <p>
+        青线为参考图提取的中心线，橙线为实际发片中轴。投影坐标按对应原图像素计算，重叠或遮挡处可能误配。
+      </p>
+    </section>
     <div class="grid">
       <section>
         <h2 id="title"></h2>
         <ul id="findings"></ul>
-        <p>意见来自对原画和几何精修结果的比较，可能误判形状或方向。</p>
+        <p>意见来自对原画和渲染图的比较，可能误判形状或方向。</p>
       </section>
       <section>
         <h2>实际保留的调整</h2>
@@ -244,6 +255,7 @@
         v = d.vision;
       const pct = (x) => (x * 100).toFixed(2) + "%",
         angles = ["正面", "+45°", "+90°", "−45°", "−90°", "背面", "发尾"];
+      el("model").textContent = "鲸蓝　/　" + (v.model || "未调用视觉模型");
       const imgs = Array.from(document.images);
       let index = 1,
         fixed = false;
@@ -313,11 +325,19 @@
             add(
               el("findings"),
               "li",
-              (view.crop ? "放大 " + view.crop.part + "　" : "") + f.evidence
+              (view.pass ? "第 " + view.pass + " 轮复查 · " : "") +
+                (view.crop ? "放大 " + view.crop.part + "　" : "") +
+                f.evidence
             );
         }
         if (!el("findings").childElementCount)
-          add(el("findings"), "li", "留出视角，仅用于事后验证，未送入视觉模型。");
+          add(
+            el("findings"),
+            "li",
+            d.holdout && (i === 1 || i === 3)
+              ? "留出视角，仅用于事后验证，未送入视觉模型。"
+              : "此角度仅检查几何，未作局部视觉评审。"
+          );
       }
       el("control").hidden = !d.fixed;
       el("control").onclick = () => {
@@ -354,6 +374,88 @@
         box.onpointerleave = () => {
           for (const other of imgs) other.style.transform = "";
         };
+      }
+      if (v.topology && v.traces.length) {
+        el("local").hidden = false;
+        const fmt = (n) => n.toFixed(2);
+        el("curveStats").textContent =
+          "平均中心线误差　" +
+          [v.initial, ...v.rounds].map((s) => fmt(s.center)).join(" → ") +
+          " px　·　最终局部蓝色区域重合率 " +
+          pct(v.initial.iou) +
+          " → " +
+          pct(v.final.iou);
+        let active = 0,
+          lines = true,
+          version = 0;
+        const choices = v.traces.map((t, k) => {
+          const button = add(el("locks"), "button", t.name + (t.rebuilt ? " ✓" : ""));
+          button.onclick = () => draw(k);
+          return button;
+        });
+        async function draw(k) {
+          active = k;
+          const token = ++version;
+          const t = v.traces[k],
+            i = t.rear ? 6 : 0,
+            { x, y, size } = t.crop;
+          choices.forEach((b, n) => b.setAttribute("aria-pressed", n === k));
+          if (index !== i) show(i);
+          const stage = document.createDocumentFragment();
+          for (const [key, name, curve] of [
+            ["ref", "原画提取", null],
+            ["geometry", "重建前", t.old],
+            ["after", "重建后", t.new],
+          ]) {
+            const image = new Image();
+            image.src = d[key][i];
+            await image.decode();
+            if (version !== token) return;
+            const figure = add(stage, "figure", "");
+            add(figure, "figcaption", name);
+            const c = add(figure, "canvas", "");
+            c.width = c.height = 448;
+            c.style = "display:block;width:100%";
+            const g = c.getContext("2d");
+            g.drawImage(image, x, y, size, size, 0, 0, 448, 448);
+            function trace(path, color) {
+              g.beginPath();
+              for (const p of path) g.lineTo(((p.x - x) * 448) / size, ((p.y - y) * 448) / size);
+              g.lineWidth = 4;
+              g.strokeStyle = "#10234799";
+              g.stroke();
+              g.lineWidth = 2;
+              g.strokeStyle = color;
+              g.stroke();
+            }
+            if (lines) {
+              trace(t.path, "#33fff1");
+              if (curve) trace(curve, "#ffb650");
+            }
+          }
+          el("strips").replaceChildren(stage);
+          const after = v.final.errors.find((s) => s.i === t.i);
+          el("measure").textContent =
+            t.name +
+            "　·　" +
+            (t.rebuilt ? "局部重建" : "保留原网格") +
+            "　·　中心线 " +
+            fmt(t.before.center) +
+            " → " +
+            fmt(after.center) +
+            " px　·　投影半宽 " +
+            fmt(t.before.width) +
+            " → " +
+            fmt(after.width) +
+            " px";
+        }
+        el("guide").onclick = () => {
+          lines = !lines;
+          el("guide").setAttribute("aria-pressed", lines);
+          draw(active);
+        };
+        index = 0;
+        draw(0);
       }
       show(index);
     </script>

@@ -48,5 +48,6 @@ createServer(async (req, res) => {
   }
 }).listen(4178, "127.0.0.1", () => {
   startVision();
+  startVision(true);
   console.log("http://127.0.0.1:4178/");
 });

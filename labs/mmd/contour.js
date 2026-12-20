@@ -1107,7 +1107,9 @@ async function startHair(base) {
     await $("gpuRun").onclick();
     if (rounds.length !== 7) return;
   }
-  if (query.get("vision") === "1") $("strandVision").click();
+  if (query.get("critic") === "local") $("criticModel").value = "local";
+  if (query.get("curls") === "1") $("strandCurls").click();
+  else if (query.get("vision") === "1") $("strandVision").click();
   else if (query.get("auto") === "1") $("strandAuto").click();
   else if (query.get("strands") === "1") $("strandRun").click();
 }

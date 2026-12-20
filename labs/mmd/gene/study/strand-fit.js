@@ -2,6 +2,7 @@ import { rearSolver, jointSteps } from "./rear-fit.js";
 import { sectionIndex } from "./rear-cuts.js";
 import { lockTag } from "./visible-locks.js";
 import { sweepLabels } from "./profile-guides.js";
+import { expandedTip } from "./curl-mesh.js";
 import { leafSurface, updateFlow } from "./hair-surface.js";
 import { intrusion } from "./outfit-depth.js";
 import { pattern, sweep, zero, propose, restraint } from "./radial-hair.js";
@@ -273,12 +274,30 @@ export function capture(session, cards, groups, skin, settings) {
       locks[i].surface = leafSurface(locks[i], rigs[i], settings);
     });
   const baseline = rigs ? rigs.map((r) => sweep(r, zero())) : original;
+  // Keep the original cage for the editor. Only rebuilt ends use a
+  // higher resolution surface. Switching checkpoints restores both.
+  function topology(pose) {
+    let key = "";
+    locks.forEach((lock, i) => {
+      if (pose[i].length > lock.rest.length) {
+        if (!lock.tip) {
+          lock.standard = lock.surface;
+          lock.tip = expandedTip(lock, rigs[i], settings);
+        }
+        lock.surface = lock.tip.surface;
+        key += i + ",";
+      } else if (lock.tip) lock.surface = lock.standard;
+    });
+    return key;
+  }
   function apply(pose) {
-    locks.forEach(({ mesh, surface }, i) => {
+    topology(pose);
+    locks.forEach(({ mesh, surface, tip }, i) => {
       surface?.invalidate();
       const g = mesh.geometry,
         p = g.attributes.position;
-      p.array.set(pose[i]);
+      if (pose[i].length > p.array.length) tip.set(pose[i], p.array);
+      else p.array.set(pose[i]);
       p.needsUpdate = true;
       g.computeVertexNormals();
       if (rigs) updateFlow(g, locks[i].rows - 1);
@@ -292,6 +311,7 @@ export function capture(session, cards, groups, skin, settings) {
     rigs,
     baseline,
     apply,
+    topology,
     depth: session.depth,
     field: settings?.field,
     joint: settings?.joint,
@@ -509,13 +529,21 @@ function foldCost(lock, p, coil) {
 // neighbour. Re-render the complete thickened mesh for every comparison.
 function reviewer(model, image, holdout) {
   const { locks, rigs, fixed, field } = model;
-  const full = pack(fixed, locks, false);
+  let key = model.topology(model.original);
+  let full = pack(fixed, locks, false);
   const gpu = sixEvaluator(image, full.index, true, model.fitPieces);
   const pose = [];
   const order = layerOrder(locks, rigs, pose),
     cuts = sectionIndex(locks, rigs, pose);
   const cache = new WeakMap();
   return (next, canvas) => {
+    const nextKey = model.topology(next);
+    if (key !== nextKey) {
+      key = nextKey;
+      full = pack(fixed, locks, false);
+      gpu.setIndex(full.index);
+      pose.length = 0;
+    }
     let penetration = 0;
     next.forEach((p, i) => {
       const l = locks[i];

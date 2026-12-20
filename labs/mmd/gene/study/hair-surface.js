@@ -105,7 +105,7 @@ export function leafSurface(lock, rig, { thickness, subdivide }) {
     if (thickness)
       for (let j = 1; j < last; j++) {
         const i = j * stride,
-          t = j / last;
+          t = lock.sourceT ? lock.sourceT(j / last) : j / last;
         axis.fromArray(q, i + stride + 18).sub(tmp.fromArray(q, i - stride + 18));
         width.fromArray(q, i + 36).sub(tmp.fromArray(q, i));
         // The transported frame, not the camera or world Z, chooses the

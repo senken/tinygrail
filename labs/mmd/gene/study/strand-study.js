@@ -1,4 +1,4 @@
-import { comparison } from "./vision-boards.js";
+import { comparison, ask } from "./vision-boards.js";
 import { viewName } from "./hair-critic.js";
 import { review } from "./hair-review.js";
 import { traceFront } from "./front-outline.js";
@@ -226,6 +226,8 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
   function showVision(data, previous) {
     $("visionPanel").hidden = false;
     $("visionSave").hidden = !!data.error;
+    $("visionTitle").textContent =
+      (data.topology ? "卷梢重建" : "视觉评审") + " · " + (data.model || "未完成");
     const stat = $("visionStats"),
       log = $("visionLog");
     log.textContent = "";
@@ -235,8 +237,32 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
     }
     const mean = (o) => Object.values(o).reduce((a, b) => a + b, 0) / Object.keys(o).length;
     const fmt = (x) => x.toFixed(2);
+    const delta = (x, y) =>
+      x == null || y == null ? "无有效匹配" : fmt(x) + " → " + fmt(y) + " px";
+    const local = data.topology
+      ? [
+          "中心线偏差 " + delta(data.initial.center, data.final.center),
+          "投影半宽偏差 " + delta(data.initial.width, data.final.width),
+          ...data.rounds.map(
+            (r) =>
+              "第 " +
+              r.pass +
+              " 轮 · " +
+              r.changes.length +
+              " 组调整 · 中心线 " +
+              fmt(r.center) +
+              " px"
+          ),
+          "保留 " +
+            data.traces.filter((t) => t.rebuilt).length +
+            " / " +
+            data.traces.length +
+            " 处重建",
+        ]
+      : [];
     stat.textContent = [
-      data.views.length + " 张对照图 · " + data.trials + " 次几何复测",
+      ...local,
+      data.views.length + " 张对照图 · " + data.trials + " 个候选",
       "参与拟合视角 IoU " + percent(previous.train) + " → " + percent(data.result.train),
       "带材质蓝色区域重合 " + percent(mean(data.before)) + " → " + percent(mean(data.after)),
       "斜视外缘 " + fmt(previous.obliqueError) + " → " + fmt(data.result.obliqueError) + " px",
@@ -251,8 +277,9 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
       ...data.changes.map((c) => c.title + " · " + c.names.join("、")),
     ].join("\n");
     log.textContent = [
-      ...data.views.flatMap(({ i, findings, crop }) => [
+      ...data.views.flatMap(({ i, findings, crop, pass }) => [
         viewName(i) +
+          (pass ? " · 第 " + pass + " 轮复查" : "") +
           (crop ? " · 放大 " + crop.part : "") +
           " · 蓝区重合 " +
           percent(data.before[viewName(i)]) +
@@ -268,7 +295,7 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
           "\n" +
           v.evidence
       ),
-      "意见由本机视觉模型生成，可能误判部位和方向。只对通过复测的参数生效。",
+      "意见由所选视觉模型生成，可能误判部位和方向。只对通过复测的参数生效。",
     ].join("\n");
   }
   function addReviewButton(title, index) {
@@ -387,6 +414,8 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
     job?.abort();
     job = null;
     $("strandVision").textContent = "视觉评审精修";
+    $("strandCurls").textContent = "卷梢重建 · 3 轮";
+    $("criticModel").disabled = false;
     $("strandAuto").textContent = "自动迭代精修";
     $("strandRun").textContent = "六视图拟合 · 6 轮";
     $("gpuRun").disabled = false;
@@ -395,7 +424,10 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
     stop();
     if (model) {
       model.apply(model.original);
-      for (const lock of model.locks) lock.surface?.geometry.dispose();
+      for (const lock of model.locks) {
+        lock.surface?.geometry.dispose();
+        lock.tip?.surface.geometry.dispose();
+      }
     }
     coeffs = null;
     $("rearPair").replaceChildren();
@@ -433,7 +465,8 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
   $("strandRun").onclick = () => run(false);
   $("strandAuto").onclick = () => run(true);
   $("strandVision").onclick = () => run(true, true);
-  async function run(auto, useVision = false) {
+  $("strandCurls").onclick = () => run(true, true, true);
+  async function run(auto, useVision = false, curls = false) {
     if (job) {
       stop();
       $("strandStatus").textContent = "已停止";
@@ -442,7 +475,10 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
     if (!current) return;
     reset();
     const token = (job = new AbortController());
-    if (useVision) $("strandVision").textContent = "停止评审";
+    const remote = $("criticModel").value === "strata";
+    $("criticModel").disabled = true;
+    if (curls) $("strandCurls").textContent = "停止重建";
+    else if (useVision) $("strandVision").textContent = "停止评审";
     $("strandRun").textContent = "停止搜索";
     if (auto) $("strandAuto").textContent = "停止精修";
     $("gpuRun").disabled = true;
@@ -518,6 +554,9 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
           useVision
             ? {
                 capture: captureHair,
+                curls,
+                remote,
+                request: (image, vote, signal) => ask(image, vote, signal, remote, curls),
                 control: new URLSearchParams(location.search).get("control") === "1",
                 restore: restorePose,
                 signal: token.signal,
@@ -694,6 +733,8 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
       }
       current = session;
       $("strandPanel").hidden = !session;
+      $("strandCurls").hidden = $("criticModel").parentElement.hidden = !settings;
+      $("strandCurls").disabled = !!busy;
       $("strandVision").hidden = !settings;
       $("strandVision").disabled = !!busy;
       $("strandAuto").hidden = !settings;

@@ -12,6 +12,48 @@ async function save(p, id, file) {
   await download.saveAs(file);
 }
 
+// The exporter must contain the chosen control rows, not just the
+// original editor cage. Closed leaves share exactly two faces per edge.
+function checkRebuild(scene, bytes, report) {
+  const binary = 28 + bytes.readUInt32LE(12);
+  let total = 0;
+  for (const trace of report.vision.traces) {
+    if (!trace.rebuilt) continue;
+    const node = scene.nodes.find((v) => v.name === trace.name);
+    const primitive = scene.meshes[node.mesh].primitives[0];
+    const a = scene.accessors[primitive.indices];
+    const view = scene.bufferViews[a.bufferView];
+    const first = binary + (view.byteOffset || 0) + (a.byteOffset || 0);
+    const at = (k) =>
+      a.componentType === 5123
+        ? bytes.readUInt16LE(first + k * 2)
+        : bytes.readUInt32LE(first + k * 4);
+    const n = scene.accessors[primitive.attributes.POSITION].count;
+    const added = trace.new.length - trace.old.length;
+    assert.equal(added, trace.rear ? 28 : 22, "末端新增控制行数不符");
+    const detail = report.parameters[trace.i].detail;
+    assert.ok(detail.rebuild, "重建缺少参数");
+    assert.equal(scene.accessors[primitive.attributes.TEXCOORD_0].count, n);
+    if (report.settings.thickness) {
+      const edges = new Map();
+      for (let k = 0; k < a.count; k++) {
+        const u = at(k),
+          v = at(k % 3 === 2 ? k - 2 : k + 1);
+        assert.ok(u < n && v < n && u !== v, "局部索引异常");
+        const key = Math.min(u, v) * n + Math.max(u, v);
+        edges.set(key, (edges.get(key) || 0) + 1);
+      }
+      assert.ok(
+        [...edges.values()].every((x) => x === 2),
+        "卷梢网格存在开口或非流形边"
+      );
+      assert.equal(n - edges.size + a.count / 3, 2, "卷梢拓扑异常");
+    }
+    total += added;
+  }
+  console.log("局部叶片新增控制行", total);
+}
+
 async function run(p, job, directory, base) {
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
@@ -19,6 +61,14 @@ async function run(p, job, directory, base) {
     if (m.type() === "error") errors.push(m.text());
   });
   const resolve = (s) => path.resolve(base, s);
+  if (job.curls !== undefined) {
+    assert.equal(typeof job.curls, "boolean");
+    if (job.curls) {
+      assert.ok(!job.control, "卷梢重建与常规视觉对照需分开运行");
+      job.vision = true;
+    }
+  }
+  if (job.critic !== undefined) assert.ok(["local", "strata"].includes(job.critic));
   if (job.control !== undefined)
     assert.ok(
       typeof job.control === "boolean" && (!job.control || job.vision),
@@ -53,14 +103,16 @@ async function run(p, job, directory, base) {
   await p.goto(
     "http://127.0.0.1:4178/contour.html?shot=hair&yaw=180&holdStrands=" +
       (job.holdout ? 1 : 0) +
-      (job.control ? "&control=1" : "")
+      (job.control ? "&control=1" : "") +
+      "&critic=" +
+      (job.critic || (job.curls ? "strata" : "local"))
   );
   await p.waitForFunction(() =>
     document.querySelector("#bodyInfo").textContent.match(/Gene|VRoid|VRM|已适配|预制|失败/)
   );
   assert.deepEqual(errors, []);
   assert.ok(await p.isVisible("#strandAuto"), "缺少径向发片模板");
-  await p.click(job.vision ? "#strandVision" : "#strandAuto");
+  await p.click(job.curls ? "#strandCurls" : job.vision ? "#strandVision" : "#strandAuto");
   await p.waitForFunction(
     () => document.querySelector("#strandAuto").textContent === "自动迭代精修",
     null,
@@ -93,11 +145,27 @@ async function run(p, job, directory, base) {
   if (job.vision) {
     const v = report.vision;
     assert.ok(v && !v.error, v?.error || "没有视觉复核结果");
-    assert.deepEqual(
-      [...new Set(v.views.map((r) => r.i))].sort(),
-      job.holdout ? [0, 2, 4, 5, 6] : [0, 1, 2, 3, 4, 5, 6]
-    );
-    assert.ok(v.result.objective <= previous.objective + 1e-6);
+    if (job.curls) {
+      assert.ok(v.topology && v.traces.length && v.rounds.length === 3, "缺失卷梢匹配或迭代");
+      assert.ok(v.views.every((row) => row.i === 0 || row.i === 6));
+      for (const t of v.traces.filter((t) => t.rebuilt)) {
+        assert.ok(
+          v.final.errors.find((x) => x.i === t.i).center <= t.maxCenter,
+          "局部中轴误差过大"
+        );
+      }
+      assert.ok(v.final.center <= v.initial.center + 0.01, "卷梢中心线退化");
+      assert.ok(
+        v.result.train >= previous.train - 0.0018 && v.result.tail >= previous.tail - 0.002
+      );
+      assert.ok(v.result.hits <= previous.hits && v.result.reversed <= previous.reversed);
+    } else {
+      assert.deepEqual(
+        [...new Set(v.views.map((r) => r.i))].sort(),
+        job.holdout ? [0, 2, 4, 5, 6] : [0, 1, 2, 3, 4, 5, 6]
+      );
+      assert.ok(v.result.objective <= previous.objective + 1e-6);
+    }
     assert.ok(
       v.result.visible <= previous.visible && v.result.intrusion <= previous.intrusion + 0.001
     );
@@ -133,6 +201,7 @@ async function run(p, job, directory, base) {
   assert.equal(bytes.readUInt32LE(8), bytes.length);
   const scene = JSON.parse(bytes.toString("utf8", 20, 20 + bytes.readUInt32LE(12)));
   assert.equal(scene.meshes.length, 47);
+  if (job.curls) checkRebuild(scene, bytes, report);
   assert.ok(scene.images?.length > 0);
   assert.deepEqual(errors, []);
   return {
@@ -146,6 +215,13 @@ async function run(p, job, directory, base) {
           geometry: previous,
           visionTrials: report.vision.trials,
           controlIoU: report.vision.control?.train,
+          ...(job.curls
+            ? {
+                centerBefore: report.vision.initial.center,
+                centerAfter: report.vision.final.center,
+                rebuilt: report.vision.traces.filter((t) => t.rebuilt).length,
+              }
+            : {}),
         }
       : {}),
     after: report.vision?.result ?? previous,
