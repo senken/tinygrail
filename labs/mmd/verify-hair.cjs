@@ -238,14 +238,57 @@ async function verify(p) {
     const shown = check();
     pose[2] = rect(24, 24);
     const hidden = check();
+    const views = [0, Math.PI / 4, -Math.PI / 4].map((yaw) => {
+      const measure = sectionIndex(
+        locks,
+        pose.map(() => ({ layer: "curtain" })),
+        pose,
+        4,
+        -64,
+        yaw
+      );
+      return [measure().hits, measure().seen, measure(0, 1).hits];
+    });
     pose[0] = rect(20, 20);
-    return [shown, hidden, check()];
+    return [shown, hidden, check(), views];
   });
   assert.deepEqual(cuts, [
     [2, 2],
     [2, 0],
     [0, 0],
+    [
+      [4, 0, 4],
+      [4, 4, 4],
+      [4, 4, 4],
+    ],
   ]);
+  const repairs = await p.evaluate(async () => {
+    const { applyRepair } = await import("./gene/study/surface-fit.js");
+    const { auditTip, crease } = await import("./gene/study/curl-quality.js");
+    const p = new Float32Array(39 * 61);
+    for (let j = 0; j <= 60; j++)
+      for (let k = 0; k < 13; k++) p.set([k - 6, 226 - j * 6, j === 30 ? 3 : 0], 39 * j + k * 3);
+    const lock = {
+      rest: p,
+      mesh: { parent: { scale: { x: 1, y: 1, z: 1 }, position: { x: 0, y: 0, z: 0 } } },
+    };
+    const initial = p.slice(),
+      result = applyRepair(lock, {}, p, { passes: 5, protect: "tip", start: 0.62 });
+    const shifted = applyRepair(lock, {}, result, { h: 180, radius: 80, x: 5, z: 8, width: 0 });
+    return [
+      !!crease(auditTip(lock, p, 60)),
+      !!crease(auditTip(lock, result, 60)),
+      p.every((x, j) => x === initial[j]),
+      shifted[30 * 39 + 20] > 7,
+      shifted.slice(0, 39).every((v, i) => v === p[i]),
+      result.slice(-39).every((v, i) => v === p[p.length - 39 + i]),
+    ];
+  });
+  assert.deepEqual(
+    repairs,
+    [true, false, true, true, true, true],
+    "未重建发片的中段复拟与端点保持"
+  );
   const matches = await p.evaluate(async () => {
     const img = new Image();
     img.src = "gene/study/whale-hair-six.png";

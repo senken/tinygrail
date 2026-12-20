@@ -1,7 +1,15 @@
 // Slice the actual triangles (both sides of each thickened sheet) in
 // horizontal planes. Count a pair at most once per height. Visibility
-// is measured looking from the back in the absence of the head.
-export function sectionIndex(locks, rigs, pose, spacing = 8) {
+// is measured from the back plus yaw in radians, without the head.
+export function sectionIndex(
+  locks,
+  rigs,
+  pose,
+  spacing = 8,
+  origin = 64,
+  yaw = 0,
+  collectHeights = false
+) {
   const cache = new WeakMap(),
     ids = rigs.flatMap((r, i) => (isRear(r) ? [i] : []));
   function sheet(i) {
@@ -11,9 +19,13 @@ export function sectionIndex(locks, rigs, pose, spacing = 8) {
       p = surface ? surface.trial(pose[i]) : pose[i];
     const tri = (surface?.geometry || mesh.geometry).index.array;
     const { scale, position } = mesh.parent;
-    const x = (k) => p[k] * scale.x + position.x,
+    const sx = (k) => p[k] * scale.x + position.x,
       h = (k) => 226 - p[k + 1] * scale.y - position.y,
-      d = (k) => -p[k + 2] * scale.z - position.z;
+      sd = (k) => -p[k + 2] * scale.z - position.z;
+    const s = Math.sin(yaw),
+      c = Math.cos(yaw);
+    const x = yaw ? (k) => sx(k) * c - sd(k) * s : sx,
+      d = yaw ? (k) => sd(k) * c + sx(k) * s : sd;
     for (let j = 0; j < tri.length; j += 3) {
       let a = 3 * tri[j],
         b = 3 * tri[j + 1],
@@ -21,8 +33,12 @@ export function sectionIndex(locks, rigs, pose, spacing = 8) {
       if (h(a) > h(b)) [a, b] = [b, a];
       if (h(b) > h(c)) [c, b] = [b, c];
       if (h(a) > h(b)) [a, b] = [b, a];
-      for (let k = Math.max(0, Math.ceil((h(a) - 64) / spacing)); 64 + k * spacing < h(c); k++) {
-        const y = 64 + k * spacing;
+      for (
+        let k = Math.max(0, Math.ceil((h(a) - origin) / spacing));
+        origin + k * spacing < h(c);
+        k++
+      ) {
+        const y = origin + k * spacing;
         const u = y < h(b) ? a : b,
           v = y < h(b) ? b : c;
         const t = (y - h(a)) / (h(c) - h(a)),
@@ -70,7 +86,7 @@ export function sectionIndex(locks, rigs, pose, spacing = 8) {
         if (!(x >= f.l && x >= e.l && x <= e.r && x <= f.r)) continue;
         const d = e.slope * x + e.bias;
         if (!occluded(sections, k, x, d)) {
-          visible?.push([i, j, x, 64 + k * spacing, d]);
+          visible?.push([i, j, x, origin + k * spacing, d]);
           return 2;
         }
         result = 1;
@@ -86,7 +102,7 @@ export function sectionIndex(locks, rigs, pose, spacing = 8) {
       seen = 0;
     const pairs = [],
       visible = detail ? [] : null;
-    for (const a of detail ? ids : [i, j])
+    for (const a of detail ? ids : j == null ? [i] : [i, j])
       for (const b of ids) {
         if (detail ? a >= b : a === b || (a === j && b === i)) continue;
         const first = sections[a],
@@ -94,22 +110,27 @@ export function sectionIndex(locks, rigs, pose, spacing = 8) {
           last = Math.min(first.length, second.length);
         let n = 0,
           v = 0;
+        const heights = detail && collectHeights ? [] : null;
         for (let k = 0; k < last; k++) {
           const p = first[k],
             q = second[k];
           if (!p || !q || p.l > q.r || q.l > p.r) continue;
           const hit = intersect(sections, k, p, q, visible, a, b);
-          if (hit) n++;
+          if (hit) {
+            n++;
+            heights?.push(origin + k * spacing);
+          }
           if (hit === 2) v++;
         }
         hits += n;
         seen += v;
-        if (detail && n) pairs.push({ a, b, n, visible: v });
+        if (detail && n) pairs.push({ a, b, n, visible: v, ...(heights ? { heights } : {}) });
       }
     return {
       hits,
       visible,
       pairs: pairs.sort((a, b) => b.visible - a.visible || b.n - a.n),
+      seen,
       loss: seen * 24 + hits * 1.4,
     };
   }

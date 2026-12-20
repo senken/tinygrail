@@ -116,7 +116,7 @@ async function run(p, job, directory, base) {
   await p.waitForFunction(
     () => document.querySelector("#strandAuto").textContent === "自动迭代精修",
     null,
-    { timeout: 300000 }
+    { timeout: 540000 }
   );
   assert.deepEqual(errors, []);
   assert.ok(await p.isEnabled("#reviewSave"), await p.innerText("#strandStatus"));
@@ -179,13 +179,43 @@ async function run(p, job, directory, base) {
     await save(p, "visionSave", path.join(directory, "compare.html"));
     console.log(await p.innerText("#visionStats"));
   }
+  const s = report.surface;
+  assert.equal(s.initial.locks.length, 46);
+  assert.equal(s.final.locks.length, 46);
+  assert.ok(s.rounds.length && s.trials > 0);
+  for (const stage of [...s.rounds, s.final]) {
+    for (const k of ["hits", "left", "right", "back", "flagged"])
+      assert.ok(stage[k] <= s.initial[k], "全片复拟退化 " + k);
+    for (const q of stage.locks) {
+      assert.ok(Number.isFinite(q.normal + q.rail + q.jump + q.center));
+      if (q.reason) assert.ok(s.initial.locks[q.i].reason, "新折痕 " + q.name);
+    }
+  }
+  for (const x of s.rounds) {
+    assert.ok(x.result.intrusion <= previous.intrusion + 0.001);
+    for (const c of x.changes)
+      for (const q of c.after) assert.ok(!q.reason, "采纳未过检发片 " + q.name);
+    console.log(x.pass, x.flagged, "束超限", x.hits, "处相交", x.back, x.left, x.right);
+  }
+  assert.ok(s.final.validation && s.initial.validation);
+  assert.equal(await p.locator("#surfaceList button").count(), 46);
+  await p.locator("#surfacePanel summary").click();
+  await p.locator("#surfaceList button").first().click();
+  assert.equal(await p.isChecked("#solo"), true);
+  await p.click("#surfaceAll");
+  assert.equal(await p.isChecked("#solo"), false);
+  await p.locator("#surfacePanel summary").click();
+  assert.match(await p.innerText("#rearCount"), /2 单位错位复测/);
+  const preIndex = -1 - s.rounds.length;
   const checkpoints = [
     ["before", 0],
     ["after", -1],
   ];
-  if (job.vision) checkpoints.splice(1, 0, ["geometry", -2]);
+  checkpoints.splice(1, 0, ["preSurface", preIndex]);
+  if (job.vision) checkpoints.splice(1, 0, ["geometry", preIndex - 1]);
   for (const [step, button] of checkpoints) {
     await p.locator("#reviewRounds button").nth(button).click();
+    if (step === "preSurface") await save(p, "reviewMesh", path.join(directory, "preSurface.glb"));
     for (const [shot, angles] of [
       ["head", [0, 45, -45, 90, -90]],
       ["hair", [180]],
@@ -229,7 +259,17 @@ async function run(p, job, directory, base) {
             : {}),
         }
       : {}),
-    after: report.vision?.result ?? previous,
+    preSurface: report.vision?.result ?? previous,
+    surface: s.rounds.map(({ pass, trials, hits, back, left, right, flagged }) => ({
+      pass,
+      trials,
+      hits,
+      back,
+      left,
+      right,
+      flagged,
+    })),
+    after: s.result,
   };
 }
 

@@ -115,6 +115,13 @@ export function leafSurface(lock, rig, { thickness, subdivide }) {
         }
       }
     }
+    // A split temple tip spans two tines. Its end-to-end chord includes
+    // the gap, so it cannot be used as the thickness of either tine.
+    const tip = p.length - stride;
+    const split =
+      rig.layer === "temple" &&
+      rig.partId === 6 &&
+      Math.hypot(p[tip] - p[tip + 36], p[tip + 1] - p[tip + 37], p[tip + 2] - p[tip + 38]) > 8;
     if (thickness)
       for (let j = 1; j < last; j++) {
         const i = j * stride,
@@ -125,7 +132,11 @@ export function leafSurface(lock, rig, { thickness, subdivide }) {
         // inside. No sign changes when a helix turns through 90 degrees.
         const half = width.length() / 2;
         const depth =
-          thickness * half * smoothstep(t, 0, 0.15) * (1 - 0.94 * smoothstep(t, 0.83, 1));
+          thickness *
+          half *
+          (split ? 1 - 0.985 * smoothstep(t, 0.46, 0.91) : 1) *
+          smoothstep(t, 0, 0.15) *
+          (1 - 0.94 * smoothstep(t, 0.83, 1));
         axis
           .cross(width)
           .normalize()

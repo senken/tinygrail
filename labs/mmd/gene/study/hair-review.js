@@ -1,3 +1,4 @@
+import { refineSurfaces } from "./surface-fit.js";
 import { rebuildCurls } from "./curl-solver.js";
 import { critic } from "./hair-critic.js";
 import { sweep } from "./radial-hair.js";
@@ -304,7 +305,37 @@ export async function review(model, image, canvas, start, holdout, active, progr
       report.vision = { error: e.message };
     }
   }
+  // The surface pass also runs without a critic and after a failed or
+  // rolled-back visual review. It operates on the actual chosen pose.
+  if (!active()) return;
+  const surface = await refineSurfaces({
+    model,
+    start: current,
+    assess,
+    active,
+    holdout,
+    progress: (checkpoint, round) => {
+      const r = assess(checkpoint.pose, checkpoint.details, canvas);
+      round.result = metrics(r);
+      progress({ ...start, ...r, review: round }, base);
+    },
+  });
+  if (!active()) return;
+  current = surface.current;
+  report.surface = { ...surface.report, result: metrics(current) };
   report.issues = [...reference.warnings, ...audit(current, model)];
+  const last = report.surface.final;
+  if (
+    last.back ||
+    last.left ||
+    last.right ||
+    last.validation.visible.length ||
+    last.validation.left ||
+    last.validation.right
+  )
+    report.issues.push("加密横切仍有可见相交");
+  for (const q of report.surface.final.locks)
+    if (q.reason) report.issues.push(q.name + " " + q.reason);
   report.parameters = current.details.map((detail, i) => ({
     name: model.rigs[i].title,
     coeffs: start.coeffs[i],

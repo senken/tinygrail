@@ -157,7 +157,8 @@ export function comparison(html, report, snapshots, image, model, capture, resto
     .sort((a, b) => a - b);
   const shots = (pose) => frames(image, model, pose, all, capture, restore);
   const last = snapshots.at(-1);
-  const geometry = shots(snapshots.at(-2).pose);
+  const vision = snapshots.find((s) => s.review?.pass === "视觉");
+  const geometry = shots(snapshots[snapshots.indexOf(vision) - 1].pose);
   const encode = (rows) => rows.map((r) => r.render.toDataURL());
   const data = {
     holdout: report.holdout,
@@ -166,8 +167,10 @@ export function comparison(html, report, snapshots, image, model, capture, resto
     vision: report.vision,
     ref: geometry.map((r) => r.ref.toDataURL()),
     geometry: encode(geometry),
-    after: encode(shots(last.pose)),
-    fixed: last.controlPose && encode(shots(last.controlPose)),
+    after: encode(shots(vision.pose)),
+    repaired: encode(shots(last.pose)),
+    surface: report.surface,
+    fixed: vision.controlPose && encode(shots(vision.controlPose)),
   };
   return html.replace("__REVIEW_DATA__", () => JSON.stringify(data).replaceAll("<", "\\u003c"));
 }

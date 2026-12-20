@@ -128,10 +128,12 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
     reset();
   });
   function showContacts(result) {
-    const m = result.rear;
+    const fine = result.review?.validation || result.surface?.validation;
+    const m = fine || result.rear;
     $("rearAudit").hidden = !m;
     if (!m) return;
     $("rearCount").textContent =
+      (fine ? "2 单位错位复测 · " : "8 单位横切 · ") +
       "后发相交采样 " +
       m.hits +
       " · 背面可见 " +
@@ -172,7 +174,11 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
     ctx.fillStyle = "#ff8c28";
     ctx.strokeStyle = "#623521";
     ctx.lineWidth = 1.7;
-    for (const [i, j, x, h, d] of selected.rear.visible) {
+    for (const [i, j, x, h, d] of (
+      selected.review?.validation ||
+      selected.surface?.validation ||
+      selected.rear
+    ).visible) {
       if (filter && filter !== pairKey(i, j)) continue;
       if (!model.locks[i].mesh.material.visible || !model.locks[j].mesh.material.visible) continue;
       v.set(x, 226 - h, -d).project(camera);
@@ -189,7 +195,73 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
     }
     ctx.restore();
   }
+  function inspectLock(id) {
+    $("lockSelect").value = id;
+    $("lockSelect").oninput();
+    $("solo").checked = id !== "all";
+    $("coilFocus").checked = false;
+    preview();
+  }
+  $("surfaceAll").onclick = () => inspectLock("all");
+  function showSurfaces(value) {
+    const surface = value.review?.locks ? value.review : value.surface;
+    $("surfacePanel").hidden = !surface;
+    if (!surface) return;
+    const before = report?.surface.initial || surface;
+    const delta = (k) => before[k] + " → " + surface[k];
+    $("surfaceInfo").textContent = [
+      "全长检查 " + surface.locks.length + " 束 · 超限 " + delta("flagged") + " 束",
+      "4 单位横切 · 后发相交 " + delta("hits"),
+      "背面可见 " + delta("back") + " · 斜后方 " + delta("left") + " / " + delta("right"),
+      ...(surface.validation && before.validation
+        ? [
+            "2 单位错位复测 · 背面可见 " +
+              before.validation.visible.length +
+              " → " +
+              surface.validation.visible.length +
+              " · 斜后方 ±30° " +
+              before.validation.left +
+              " → " +
+              surface.validation.left +
+              " / " +
+              before.validation.right +
+              " → " +
+              surface.validation.right,
+          ]
+        : []),
+      "列表依次显示最大面夹角、边缘转角、转向变化",
+    ].join("\n");
+    const list = $("surfaceList");
+    list.replaceChildren();
+    const order = (q) =>
+      (q.reason ? 4 : 0) +
+      (before.locks[q.i].reason ? 2 : 0) +
+      (value.details?.[q.i]?.repairs?.length ? 1 : 0);
+    for (const q of surface.locks
+      .slice()
+      .sort((a, b) => order(b) - order(a) || b.normal - a.normal)) {
+      const b = document.createElement("button");
+      const old = before.locks[q.i];
+      const flag = q.reason
+        ? " · " + q.reason
+        : old.reason
+          ? " · 已修正"
+          : order(q)
+            ? " · 已调整"
+            : "";
+      b.textContent =
+        q.name +
+        flag +
+        "　" +
+        [q.normal, q.rail, q.jump].map((x) => x.toFixed(1) + "°").join(" / ");
+      b.style.textAlign = "left";
+      b.title = "调整前最大面夹角 " + old.normal.toFixed(1) + "°";
+      b.onclick = () => inspectLock(String(q.i));
+      list.append(b);
+    }
+  }
   function showReview(value) {
+    showSurfaces(value);
     const panel = $("reviewPanel");
     if (panel.hidden) return;
     const round = value.review;
@@ -211,7 +283,7 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
       "局部起伏 " + pair("ripplePx") + " px（参考 " + fmt(d.referenceRipple) + "）",
       "后发平均回勾高度 " + pair("returnPx") + " px",
       "鬓角分叉深度（模板） " + pair("notchUnits") + " 模型单位",
-      "背面可见相交采样 " + base.rear.visible.length + " → " + value.rear.visible.length,
+      "8 单位背面可见相交采样 " + base.rear.visible.length + " → " + value.rear.visible.length,
       ...(report?.issues?.length ? ["最终结果待复核 · " + report.issues.join("、")] : []),
     ].join("\n");
     $("reviewLog").textContent = round
@@ -553,7 +625,11 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
             }
             const index = snapshots.length;
             addReviewButton(
-              (value.review.pass === "视觉" ? "视觉复测" : "精修 " + value.review.pass) +
+              (value.review.locks
+                ? value.review.pass
+                : value.review.pass === "视觉"
+                  ? "视觉复测"
+                  : "精修 " + value.review.pass) +
                 " · " +
                 percent(value.train),
               index
@@ -563,7 +639,9 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
               mask: canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height),
             });
             choose(index);
-            $("strandStatus").textContent = "已复测第 " + value.review.pass + " 轮";
+            $("strandStatus").textContent = value.review.locks
+              ? value.review.pass + " · 超限 " + value.review.flagged + " 束"
+              : "已复测第 " + value.review.pass + " 轮";
           },
           useVision
             ? {
@@ -592,16 +670,16 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
             fitPieces: model.fitPieces,
           },
         };
+        snapshots.at(-1 - report.surface.rounds.length).surface = report.surface.initial;
         if (report.vision) showVision(report.vision, report.passes.at(-1).result);
         $("reviewSave").disabled = false;
         choose(snapshots.length - 1);
         $("strandStatus").textContent =
-          report.vision && !report.vision.error
-            ? "视觉复测结束 · 推荐" +
-              (report.vision.rollback || !report.vision.changes.length
-                ? "自动精修结果"
-                : "视觉精修结果")
-            : "自动精修 · " + report.trials + " 次复测 · 推荐第 " + report.passes.length + " 轮";
+          "已完成全发片复查 · " +
+          report.surface.trials +
+          " 次试算 · 待复核 " +
+          report.surface.final.flagged +
+          " 束";
       } else $("strandStatus").textContent += " · 推荐" + (pick ? "第 " + pick + " 轮" : "基线");
     } catch (error) {
       if (job === token) $("strandStatus").textContent = error.message;

@@ -722,6 +722,18 @@
                     <small id="visionLog"></small>
                   </details>
                 </section>
+                <section id="surfacePanel" hidden>
+                  <strong>全发片曲面检查</strong>
+                  <small id="surfaceInfo" style="display: block; white-space: pre-line"></small>
+                  <details>
+                    <summary>逐束检查 · 点击发片单独查看</summary>
+                    <div
+                      id="surfaceList"
+                      style="display: grid; gap: 4px; max-height: 320px; overflow: auto"
+                    ></div>
+                    <button id="surfaceAll">恢复全部发片</button>
+                  </details>
+                </section>
                 <small id="reviewInfo"></small>
                 <details>
                   <summary>查看本轮改动及淘汰原因</summary>
@@ -751,8 +763,8 @@
                   aria-label="单独查看相交的两片后发"
                 ></select>
                 <small
-                  >从头顶下方 64 个单位起，每隔 8
-                  个单位横切后发网格，同一高度每对只计一次。橙点仅标注背面可见的相交采样。选择一对可旋转查看。</small
+                  >初拟合每隔 8 个单位横切，全部发片复拟前后另用间隔 2
+                  的错位采样复查。每对发片在同一高度只计一次。橙点仅标注背面可见的相交采样。选择一对可旋转查看。</small
                 >
               </div>
               <small id="pieceHint"

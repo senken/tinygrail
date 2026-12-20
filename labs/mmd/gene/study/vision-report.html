@@ -188,7 +188,8 @@
     <nav>
       <div id="views" aria-label="选择角度"></div>
       <div class="tools">
-        <button id="control" hidden>对照固定规则</button><button id="press">按住切换右图</button>
+        <button id="surface" aria-pressed="true">全片复拟对照</button
+        ><button id="control" hidden>对照固定规则</button><button id="press">按住切换右图</button>
       </div>
     </nav>
     <article>
@@ -222,8 +223,33 @@
         <tbody id="scores"></tbody>
       </table>
     </section>
+    <section>
+      <h2>全发片几何检查与后发避让</h2>
+      <p id="surfaceSummary"></p>
+      <table>
+        <thead>
+          <tr>
+            <th>阶段</th>
+            <th>超限发束</th>
+            <th>相交采样</th>
+            <th>背面可见</th>
+            <th>斜后方一侧</th>
+            <th>另一侧</th>
+          </tr>
+        </thead>
+        <tbody id="surfaceRows"></tbody>
+      </table>
+      <details>
+        <summary>逐束最大面夹角及异常</summary>
+        <div id="surfaceLocks"></div>
+      </details>
+      <p>
+        每隔 4
+        个模型单位横切后发，同一对发片在同一高度计一次。三种方向分别检查可见性。不同方向可能看到同一处相交。下方中轴对照保留避让前的视觉评审记录。
+      </p>
+    </section>
     <section id="local" hidden>
-      <h2>卷梢中心线与局部网格</h2>
+      <h2>卷梢中心线与局部网格 · 视觉评审阶段</h2>
       <p id="curveStats"></p>
       <div id="locks" class="tools" style="margin: 12px 0"></div>
       <article id="strips"></article>
@@ -260,7 +286,8 @@
       el("model").textContent = "鲸蓝　/　" + (v.model || "未调用视觉模型");
       const imgs = Array.from(document.images);
       let index = 1,
-        fixed = false;
+        fixed = false,
+        surface = true;
       el("mode").textContent = d.holdout ? "留出 ±45° 验证" : "六视图联合拟合";
       el("summary").textContent =
         v.views.length +
@@ -291,6 +318,52 @@
       row("几何精修", "—", d.base);
       if (v.control) row("固定规则", v.control.trials, v.control);
       row("视觉评审", v.trials, v.result);
+      const s = d.surface;
+      row("全片复拟与避让", s.trials, s.result);
+      el("surfaceSummary").textContent =
+        s.final.locks.length +
+        " 束 · 全长检查　/　" +
+        s.trials +
+        " 个候选　/　" +
+        s.final.flagged +
+        " 束待复核";
+      for (const x of [{ ...s.initial, pass: "处理前" }, ...s.rounds]) {
+        const tr = add(el("surfaceRows"), "tr", "");
+        for (const y of [x.pass, x.flagged, x.hits, x.back, x.left, x.right]) add(tr, "td", y);
+      }
+      if (s.final.validation) {
+        const a = s.initial.validation,
+          b = s.final.validation;
+        el("surfaceSummary").textContent +=
+          "　/　2 单位错位复测 · 背面可见 " +
+          a.visible.length +
+          " → " +
+          b.visible.length +
+          "　/　斜后方 ±30° " +
+          a.left +
+          " → " +
+          b.left +
+          "、" +
+          a.right +
+          " → " +
+          b.right;
+      }
+      for (const q of s.final.locks) {
+        const b = s.initial.locks[q.i];
+        add(
+          el("surfaceLocks"),
+          "div",
+          q.name +
+            "　" +
+            b.normal.toFixed(1) +
+            "° → " +
+            q.normal.toFixed(1) +
+            "°　" +
+            (b.reason || "") +
+            "　" +
+            (q.reason ? "待复核 · " + q.reason : b.reason ? "已修正" : "")
+        );
+      }
       for (const c of v.rollback ? [] : v.changes)
         add(el("changes"), "li", c.title + "　" + c.names.join("、"));
       if (!el("changes").childElementCount)
@@ -303,10 +376,12 @@
             .join(" / ");
       if (d.issues.length) el("issues").textContent = "仍待复核　" + d.issues.join("、");
       function toggle(pressed) {
-        imgs[2].src = pressed ? imgs[1].src : d.after[index];
+        imgs[2].src = pressed ? imgs[1].src : (surface ? d.repaired : d.after)[index];
         el("right").textContent = pressed
           ? el("middle").textContent + " · 对照中"
-          : "视觉评审" + (v.rollback ? " · 已回退" : "");
+          : surface
+            ? "全片复拟与避让"
+            : "视觉评审" + (v.rollback ? " · 已回退" : "");
       }
       const buttons = angles.map((name, i) => {
         const b = add(el("views"), "button", name);
@@ -317,8 +392,8 @@
         index = i;
         buttons.forEach((b, j) => b.setAttribute("aria-pressed", i === j));
         imgs[0].src = d.ref[i];
-        imgs[1].src = (fixed ? d.fixed : d.geometry)[i];
-        el("middle").textContent = fixed ? "固定规则" : "几何精修";
+        imgs[1].src = (surface ? d.after : fixed ? d.fixed : d.geometry)[i];
+        el("middle").textContent = surface ? "全片复拟前" : fixed ? "固定规则" : "几何精修";
         toggle(false);
         el("title").textContent = angles[i] + " · 评审意见";
         el("findings").replaceChildren();
@@ -341,8 +416,15 @@
               : "此角度仅检查几何，未作局部视觉评审。"
           );
       }
+      el("surface").onclick = () => {
+        surface = !surface;
+        el("surface").setAttribute("aria-pressed", surface);
+        el("surface").textContent = surface ? "全片复拟对照" : "视觉评审对照";
+        show(index);
+      };
       el("control").hidden = !d.fixed;
       el("control").onclick = () => {
+        if (surface) el("surface").click();
         fixed = !fixed;
         el("control").textContent = fixed ? "对照几何精修" : "对照固定规则";
         show(index);
