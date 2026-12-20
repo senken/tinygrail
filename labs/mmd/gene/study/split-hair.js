@@ -1,3 +1,4 @@
+import { straightUV } from "./lock-pattern.js";
 import { rollCards } from "./ribbon-hair.js";
 import * as T from "three";
 import { fitFringe } from "./fringe-fit.js";
@@ -10,7 +11,8 @@ function lockProfiles(image) {
   const ctx = c.getContext("2d");
   ctx.drawImage(image, 0, 0);
   const { data } = ctx.getImageData(0, 0, c.width, c.height);
-  return Array.from({ length: 9 }, (_, k) => {
+  const opaque = (x, y) => data[4 * (Math.floor(x) + Math.floor(y) * c.width) + 3] > 220;
+  const profiles = Array.from({ length: 9 }, (_, k) => {
     const r = Math.floor(k / 3),
       left = (k % 3) * 418,
       rows = [];
@@ -55,6 +57,7 @@ function lockProfiles(image) {
       };
     };
   });
+  return { opaque, profiles };
 }
 
 // Query actual front-facing depth in the fitted mesh, including brow and nose.
@@ -94,7 +97,7 @@ function frontDepth(mesh) {
 }
 
 export function splitHair(image, groups) {
-  const profiles = lockProfiles(image);
+  const { profiles, opaque } = lockProfiles(image);
   const map = new T.Texture(image);
   map.flipY = false;
   map.colorSpace = T.SRGBColorSpace;
@@ -158,7 +161,9 @@ export function splitHair(image, groups) {
     const mesh = new T.Mesh(geo, material);
     mesh.userData.paint = material;
     groups[side ? "sides" : "bangs"].add(mesh);
-    pieces.push({ id, sign, profile: profiles[id], mesh, vertices, layer, params });
+    const originalUV = geo.attributes.uv;
+    const unbentUV = new T.Float32BufferAttribute(straightUV(id, n + 1, m + 1, opaque), 2);
+    pieces.push({ id, sign, mesh, vertices, layer, params, originalUV, unbentUV });
   }
   // Three offset roots and crossing tips. The outer leaves tuck under the central one.
   make(
@@ -286,9 +291,13 @@ export function splitHair(image, groups) {
     twist,
     turns,
     ribbons,
-    radial = false
+    radial = false,
+    straighten = true
   ) => {
-    for (const { mesh, id } of pieces) mesh.visible = active && (id > 2 || leaves[id]);
+    for (const { mesh, id, originalUV, unbentUV } of pieces) {
+      mesh.visible = active && (id > 2 || leaves[id]);
+      mesh.geometry.setAttribute("uv", radial && straighten ? unbentUV : originalUV);
+    }
     const key = [revision, bend, gap, search, twist, turns, ribbons, radial].join();
     if (!active || last === key) return report;
     last = key;

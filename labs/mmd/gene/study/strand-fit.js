@@ -280,12 +280,92 @@ function clearanceCost(depth) {
   };
 }
 
+// Compare real horizontal slices of the three tilted ribbons. Row
+// indices don't line up in space once the roots have different tilts.
+function fringeSections(p) {
+  const out = [];
+  for (let edge = 0; edge < 2; edge++) {
+    const stride = 3 * cols;
+    let i = edge * (cols - 1) * 3;
+    for (let h = 12; h <= 252; h += 6) {
+      const y = 226 - h;
+      while (i + stride < p.length && p[i + stride + 1] > y) i += stride;
+      if (i + stride >= p.length || p[i + 1] < y) continue;
+      const f = (y - p[i + 1]) / (p[i + stride + 1] - p[i + 1]);
+      (out[h] ??= []).push(
+        p[i] + f * (p[i + stride] - p[i]),
+        p[i + 2] + f * (p[i + stride + 2] - p[i + 2])
+      );
+    }
+  }
+  return out;
+}
+function fringeCost(strips) {
+  let cost = 0;
+  const z = (s, x) => s[1] + ((x - s[0]) * (s[3] - s[1])) / (s[2] - s[0]);
+  const main = strips[1];
+  for (let h = 12; h <= 252; h += 6) {
+    const a = main[h];
+    if (!a || a.length !== 4 || a[2] <= a[0]) continue;
+    for (const id of [0, 2]) {
+      const b = strips[id][h];
+      if (!b || b.length !== 4 || b[2] <= b[0]) continue;
+      // Keep the central layer in front at both ends of their overlap.
+      const lo = Math.max(a[0], b[0]),
+        hi = Math.min(a[2], b[2]);
+      if (hi > lo) {
+        const err = Math.max(0, 1.5 + z(b, lo) - z(a, lo), 1.5 + z(b, hi) - z(a, hi));
+        cost += 0.7 * err * err;
+      }
+      // A thin edge is visible as a line in profile. Discourage layers
+      // separating into disconnected slivers, also above the brow.
+      const gap = Math.min(a[1], a[3]) - Math.max(b[1], b[3]);
+      cost += 0.44 * Math.max(0, gap) ** 2;
+      if (h >= 100 && h <= 222) cost += 0.24 * Math.max(0, 14 - Math.abs(b[3] - b[1])) ** 2;
+    }
+    if (h >= 100 && h <= 222) cost += 0.18 * Math.max(0, 15 - Math.abs(a[3] - a[1])) ** 2;
+  }
+  return cost;
+}
+// Limit folds on both edges as well as along the centre. A smooth
+// centreline alone can hide a reversal on the inside of a tight bend.
+function foldCost(lock, p) {
+  if (lock.kind !== "face" && lock.kind !== "curl") return 0;
+  const limit = lock.kind === "curl" ? 18 : 7,
+    stride = cols * 3;
+  let cost = 0;
+  const n = new V(),
+    last = new V(),
+    chord = new V(),
+    along = new V();
+  for (const k of [0, 6, 12]) {
+    for (let j = 0; j < lock.rows - 1; j++) {
+      const row = j * stride,
+        i = row + k * 3;
+      chord.fromArray(p, row + stride - 3).sub(n.fromArray(p, row));
+      along.fromArray(p, i + stride).sub(n.fromArray(p, i));
+      n.crossVectors(chord, along).normalize();
+      if (j)
+        cost +=
+          Math.max(0, (Math.acos(T.MathUtils.clamp(n.dot(last), -1, 1)) * 180) / Math.PI - limit) **
+          2;
+      last.copy(n);
+    }
+  }
+  return cost;
+}
 export async function optimize(model, image, canvas, progress, active, holdout, seed = 7103) {
   const { locks, fixed, baseline, depth, rigs } = model,
     coeffs = rigs?.map(zero),
     pose = baseline.slice();
   const clearance = clearanceCost(depth);
-  const prior = (i, p, c) => (c ? restraint(c) + clearance(locks[i], p) : regularity(locks[i], p));
+  const fringe = [];
+  if (rigs)
+    locks.forEach((l, i) => {
+      if (l.label === 1) fringe[l.id] = fringeSections(pose[i]);
+    });
+  const prior = (i, p, c) =>
+    c ? restraint(c) + clearance(locks[i], p) + foldCost(locks[i], p) : regularity(locks[i], p);
   const coarse = pack(fixed, locks, true),
     full = pack(fixed, locks, false);
   const gpu = sixEvaluator(image, full.index);
@@ -308,6 +388,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
       cost:
         result.loss +
         SEPARATION * overlaps +
+        (rigs ? fringeCost(fringe) : 0) +
         (coeffs?.reduce((s, c, i) => s + prior(i, pose[i], c), 0) || 0),
       trials,
       device: gpu.device,
@@ -329,12 +410,20 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
       const lock = locks[i],
         face = lock.kind === "face",
         tuft = lock.kind === "tuft";
+      const central = rigs && lock.label === 1;
       const base =
-        prior(i, pose[i], coeffs?.[i]) + SEPARATION * collision(sections[i], sections, i);
+        prior(i, pose[i], coeffs?.[i]) +
+        SEPARATION * collision(sections[i], sections, i) +
+        (central ? fringeCost(fringe) : 0);
       const candidates = [];
       function enqueue(raw, coeff) {
         const slice = slices(raw);
-        const penalty = prior(i, raw, coeff) + SEPARATION * collision(slice, sections, i);
+        let penalty = prior(i, raw, coeff) + SEPARATION * collision(slice, sections, i);
+        if (central) {
+          const strips = fringe.slice();
+          strips[lock.id] = fringeSections(raw);
+          penalty += fringeCost(strips);
+        }
         const buffer = buffers[candidates.length];
         buffer.set(coarse.buffer);
         coarse.updates[i](buffer, raw);
@@ -388,6 +477,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
         sections[i] = item.slice;
         coarse.updates[i](coarse.buffer, item.raw);
       });
+      if (central) fringe[lock.id] = fringeSections(pose[i]);
       if (i % 4 === 3) await new Promise((resolve) => setTimeout(resolve, 0));
     }
     if (!active()) return;

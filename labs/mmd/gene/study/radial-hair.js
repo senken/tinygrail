@@ -1,3 +1,4 @@
+import { reparametrize } from "./lock-pattern.js";
 import { MathUtils } from "three";
 
 const { sin, cos, PI, hypot, max, min, abs } = Math;
@@ -15,73 +16,68 @@ const names = [
   "长鬓发",
   "短鬓发",
 ];
-// Every strip lives in one fixed meridian. Its two ink edges are measured
-// along the transverse axis. Neither edge is a search variable.
+// A straight, slightly inclined axis in the tangent plane fixes the parting.
+// The only displacement away from this axis is along one constant radial
+// vector per lock. The first three meridians fan out at the brow, then taper
+// back together. All points and widths use the same smooth arc coordinate.
+// Columns: meridian yaw (deg), start/end transverse offsets, control polygon
+// [drop, forward depth (0-4) or radius (5-8), half width, twist in degrees].
+// prettier-ignore
+const patterns=[
+ [-27,20,70,[[-11,61,6,9],[16,124,20,6],[71,168,24,-4],[147,180,25,-5],[201,179,19,2],[239,173,9,14],[253,168,.35,28]]],
+ [-19,17,83,[[-14,62,5,-19],[14,130,35,-14],[69,177,48,-12],[129,192,44,-10],[192,196,41,-6],[230,185,29,-1],[254,177,12,3],[269,162,.35,10]]],
+ [27,-23,-85,[[-11,61,6,-9],[16,125,20,-6],[72,168,25,4],[149,181,25,5],[212,180,20,-2],[248,174,13,-12],[264,167,.35,-21]]],
+ [12,-5,94,[[-11,61,5,-2],[11,130,28,-6],[70,171,57,-24],[131,177,59,-24],[184,159,47,-20],[218,138,25,-13],[234,111,.35,3]]],
+ [12,-5,94,[[-11,61,5,-2],[11,130,28,-6],[70,171,57,-24],[131,177,59,-24],[184,159,47,-20],[218,138,25,-13],[234,111,.35,3]]],
+ [99,-121,-125,[[16,18,5,25],[42,88,45,26],[91,143,71,32],[150,154,68,39],[193,151,52,58],[243,145,34,77],[282,135,33,81],[311,110,21,71],[324,75,.35,55]]],
+ [103,-50,-129,[[4,41,7,27],[34,109,41,30],[107,164,64,31],[185,166,63,31],[263,151,45,50],[310,130,43,40],[338,78,29,19],[352,49,.35,9]]],
+ [101,-32,-189,[[185,136,3,9],[240,164,23,18],[307,145,35,26],[366,106,33,46],[406,80,32,69],[449,101,30,100],[480,112,24,139],[502,90,13,169],[505,54,.35,190]]],
+ [94,-2,-146,[[201,150,3,0],[265,184,21,-14],[327,166,31,-30],[386,128,25,-53],[438,121,21,-102],[463,133,12,-147],[470,161,.35,-180]]]
+];
+
 function front(lock, piece, settings, depth) {
-  const { id, sign, vertices, profile, layer } = piece;
-  const a = (sign * [0, 0, 0, 26, 26, 49, 66, 42, 66][id] * PI) / 180;
-  const { scale, position } = lock.mesh.parent;
-  const points = lock.frames.map(({ t }, j) => {
-    const i = (j * cols + 6) * 3;
-    const x = vertices[i],
-      h = 226 - vertices[i + 1],
-      z = vertices[i + 2];
-    const across = x * cos(a) - z * sin(a);
-    const half = hypot(vertices[i - 18] - x, vertices[i - 16] - z);
-    return { t, h, across, half, ink: profile(t).width, r: x * sin(a) + z * cos(a) };
-  });
-  const peak = max(...points.map((p) => p.half)),
-    ink = max(...points.map((p) => p.ink));
-  for (const p of points) {
-    const { t, h } = p;
-    if (id === 5 || id === 6)
-      p.across += sign * (id === 5 ? 8 : 12) * ease(h, 115, 220) * (1 - ease(t, 0.76, 1));
-    const across = p.across;
-    // Retain the fine taper of the drawing. Blend in the part-specific
-    // paper pattern near roots and forks where the alpha run is ambiguous.
-    const weight = (id === 5 || id === 6 ? 0.26 : 0.5) * ease(t, 0, 0.23) * (1 - ease(t, 0.72, 1));
-    p.w =
-      max(0.25, lerp(p.half, (peak * p.ink) / ink, weight)) *
-      (id === 5 || id === 7 ? 1.12 : id < 5 ? 0.96 : 1);
-    const f = ease(t, 0.07, 0.38);
-    if (id < 7) {
-      const x = sin(a) * p.r + cos(a) * across;
-      const dome = 202 * Math.sqrt(max(0, 1 - (x / 185) ** 2 - ((177 - h) / 205) ** 2));
-      const outer = sin(a) * x + cos(a) * dome;
-      const clearance = (settings.gap + layer + 6) * (1 - 0.31 * ease(h, 170, 260));
-      const skin =
-        id < 5 ? depth(x * scale.x, (226 - h) * scale.y + position.y) / scale.z : -Infinity;
-      p.r = lerp(p.r, outer + lerp(-5, layer + 3, ease(h, 3, 65)), 1 - ease(h, 58, 149));
-      if (Number.isFinite(skin))
-        p.r = lerp(
-          p.r,
-          sin(a) * x + cos(a) * (skin + clearance),
-          ease(h, 60, 144) * (id < 3 ? 1 : 0.6)
-        );
-      p.r +=
-        (settings.bend - 1) * f * (24 - 56 * ease(t, 0.52, 1)) +
-        (id === 1 ? 5 : id === 5 ? 10 : id === 6 ? 11 : 2) * f;
-      p.spin =
-        settings.twist *
-        (id < 3 ? [0.18, -0.13, 0.15][id] : sign * 0.12) *
-        sin(4.8 * ease(t, 0.1, 1));
-    } else {
-      const long = id === 7;
-      const fall = ease(t, 0.23, 0.73);
-      p.r += fall * (long ? -6 : 20) + settings.bend * 13 * sin(tau * t) * f;
-      p.across -= sign * fall * (long ? 3 : 40);
-      if (long) p.h -= 10 * ease(t, 0.8, 1) + 15 * ease(t, 0.94, 1);
-      p.spin =
-        sign * settings.twist * (long ? 1 : -1) * tau * 0.38 * settings.turns * ease(t, 0.25, 1);
+  const { id, sign } = piece;
+  const [deg, lo, hi, keys] = patterns[id];
+  const a = (sign * deg * PI) / 180;
+  const h0 = keys[0][0],
+    h1 = keys[keys.length - 1][0];
+  const lean = (sign * (hi - lo)) / (h1 - h0);
+  const scale = (h) => sign * lo + lean * (h - h0);
+  const { scale: size, position } = piece.mesh.parent;
+  // Sample the fitted skull once. A global offset avoids copying local
+  // triangles and brow features into the smooth fringe.
+  let offset = 0;
+  if (id < 5) {
+    for (const [x, h, base] of [
+      [0, 140, 168],
+      [35, 160, 167],
+      [35, 200, 166],
+    ]) {
+      const z = depth(x * size.x, (226 - h) * size.y + position.y) / size.z;
+      if (Number.isFinite(z)) offset += clamp(z - base, -14, 14) / 3;
     }
   }
-  // Round transitions in the rest bend, never translate individual vertices.
-  for (let n = 0; n < 7; n++) {
-    const old = points.map((p) => p.r);
-    for (let j = 1; j < points.length - 1; j++)
-      points[j].r = (old[j - 1] + old[j] * 2 + old[j + 1]) / 4;
-  }
-  return { a, points, side: sign, title: (id > 4 ? (sign < 0 ? "左" : "右") : "") + names[id] };
+  const polygon = keys.map(([h, z, w, angle]) => {
+    const radius = id < 5 ? z / cos(a) + scale(h) * Math.tan(a) : z;
+    return [h, radius, w, angle];
+  });
+  const at = reparametrize(polygon, (p, q) => hypot((p[0] - q[0]) * hypot(1, lean), p[1] - q[1]));
+  const points = lock.frames.map(({ t }) => {
+    const [h, radius, w, angle] = at(t);
+    const f = ease(t, 0.04, 0.43);
+    const fit = id < 5 ? offset + settings.gap - 5 : 0;
+    const r = radius + f * (fit + (settings.bend - 1) * (24 - 52 * ease(t, 0.48, 1)));
+    const spin =
+      ((sign * settings.twist * angle * PI) / 180) * (id >= 7 ? settings.turns / 1.2 : 1);
+    return { t, h, r, across: scale(h), w, spin };
+  });
+  return {
+    a,
+    lean,
+    points,
+    side: sign,
+    title: (id > 4 ? (sign < 0 ? "左" : "右") : "") + names[id],
+  };
 }
 
 // Two staggered fans. The inner layer provides continuous coverage. Longer
@@ -171,13 +167,15 @@ export function pattern(lock, source, settings, depth) {
     hook = lock.kind === "tuft";
   const rig = hook
     ? tuft(lock, settings)
-    : source.profile
+    : short || lock.kind === "curl"
       ? front(lock, source, settings, depth)
       : rear(lock, settings);
-  const range = short ? 7 : hook ? 13 : lock.kind === "curl" ? 14 : 22;
-  const roll = (short ? 0.115 : hook ? 0.2 : 0.39) * abs(settings.twist);
+  const range = short ? 6 : hook ? 13 : lock.kind === "curl" ? 10 : 22;
+  const roll =
+    (short ? (lock.id < 3 ? 0.18 : 0.13) : hook ? 0.2 : lock.kind === "curl" ? 0.21 : 0.39) *
+    abs(settings.twist);
   for (const p of rig.points) {
-    const f = ease(p.t, 0.06, 0.36) * (hook ? 1 : short ? ease(p.h, 84, 173) : ease(p.h, 124, 224));
+    const f = ease(p.t, 0.06, 0.36) * (hook ? 1 : short ? ease(p.h, 57, 170) : ease(p.h, 124, 224));
     // Three overlapping low-frequency modes per channel. Zero at the root.
     p.basis = [0.31, 0.63, 0.97].map((v) => f * Math.exp(-0.5 * ((p.t - v) / 0.192) ** 2));
   }
@@ -194,14 +192,16 @@ export function sample(rig, coeff) {
     };
   });
 }
-// For D=(sin a,0,cos a) and U=(cos a,0,-sin a), the spine tangent
-// is dr D - dh Y. Rotating U about this tangent gives a unit chord.
-// The fixed left/right distances therefore survive even a full turn.
+// D = radial, U = transverse. In the inclined meridian the descent
+// vector is (lean U - Y) / g and the unrolled width is (U + lean Y) / g.
+// Rotate the latter about the true tangent; no sideways shear or arch.
 export function sweep(rig, coeff) {
   const rows = sample(rig, coeff),
     data = new Float32Array(rows.length * cols * 3);
   const s = sin(rig.a),
     c = cos(rig.a);
+  const lean = rig.lean || 0,
+    g = hypot(1, lean);
   let k = 0;
   for (let j = 0; j < rows.length; j++) {
     const { r, h, across, w, spin } = rows[j];
@@ -209,15 +209,16 @@ export function sweep(rig, coeff) {
       after = rows[min(rows.length - 1, j + 1)];
     const dh = after.h - before.h,
       dr = after.r - before.r;
-    const norm = hypot(dh, dr);
+    const norm = hypot(dh * g, dr);
     const f = norm ? sin(spin) / norm : 0;
     const x = s * r + c * across,
       y = 226 - h,
       z = c * r - s * across + (rig.z || 0);
     const transverse = norm ? cos(spin) : 1;
-    const dx = c * transverse + s * dh * f,
-      dy = dr * f,
-      dz = -s * transverse + c * dh * f;
+    const uAxis = (transverse - lean * dr * f) / g;
+    const dx = c * uAxis + s * dh * g * f,
+      dy = (lean * transverse + dr * f) / g,
+      dz = -s * uAxis + c * dh * g * f;
     for (let col = 0; col < cols; col++) {
       const u = (col / 6 - 1) * w * rig.side;
       data[k++] = x + dx * u;

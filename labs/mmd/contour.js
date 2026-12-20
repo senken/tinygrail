@@ -846,7 +846,8 @@ async function startHair() {
       twist,
       turns,
       !radial && enabled,
-      radial
+      radial,
+      $("straightUV").checked
     );
     if (next !== session) resetGPU(next);
     strands.connect(
@@ -938,7 +939,19 @@ async function startHair() {
   if (query.has("yaw") && Number.isFinite(+query.get("yaw")))
     $("hairAngle").value = query.get("yaw");
   $("zones").checked = query.get("zones") === "1";
+  $("fringeOnly").checked = query.get("fringe") === "1";
   preview();
+  const lock = query.get("lock");
+  if (
+    lock !== null &&
+    !$("fringeOnly").checked &&
+    $("hairMethod").value === "radial" &&
+    Array.from($("lockSelect").options).some((o) => o.value === lock && o.value !== "all")
+  ) {
+    $("lockSelect").value = lock;
+    $("solo").checked = true;
+    preview();
+  }
   loadOutfit().catch((e) => {
     $("bodyInfo").textContent = "服装加载失败";
     console.error(e);

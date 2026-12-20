@@ -64,6 +64,12 @@ export function strandStudy(image, groups, cards, skin, preview) {
     $("strandStatus").textContent = "";
   }
   $("strandHold").oninput = reset;
+  $("fringeOnly").oninput = () => {
+    if ($("fringeOnly").checked) $("lockSelect").value = "all";
+  };
+  $("lockSelect").oninput = () => {
+    $("fringeOnly").checked = false;
+  };
   $("strandRun").onclick = async () => {
     if (job) {
       stop();
@@ -129,20 +135,31 @@ export function strandStudy(image, groups, cards, skin, preview) {
         groups.crown.visible = false;
         model.locks[i].mesh.parent.visible = true;
       }
-      if ($("zones").checked || !all) {
-        model.locks.forEach(({ mesh }, k) => {
-          if (solo)
-            mesh.material = k !== i ? hidden : $("zones").checked ? colors[k] : mesh.material;
-          else mesh.material = all ? colors[k] : k === i ? focus : muted;
+      const triple = $("fringeOnly").checked;
+      if (triple) {
+        groups.crown.visible = false;
+        groups.bangs.visible = true;
+      }
+      const zones = $("zones").checked;
+      if (triple || zones || !all) {
+        model.locks.forEach(({ mesh, label }, k) => {
+          if ((triple && label !== 1) || (solo && k !== i)) mesh.material = hidden;
+          else if (!all && !solo) mesh.material = k === i ? focus : muted;
+          else if (zones) mesh.material = colors[k];
         });
       }
       const index = all
         ? model.locks.findIndex((lock) => lock.kind === "face" && lock.id === 1)
         : i;
       const rig = model.rigs[index];
-      draw($("patternView"), rig, coeffs?.[index] || zero());
+      const lock = model.locks[index];
+      draw($("patternView"), rig, coeffs?.[index] || zero(), lock);
       $("patternInfo").textContent =
-        model.locks.length + " 片 · " + rig.title + " · 虚线为初始值，实线为当前值";
+        (triple ? "中央三片" : model.locks.length + " 片") +
+        " · " +
+        rig.title +
+        (rig.lean != null ? " · 方位 " + Math.round((rig.a * 180) / Math.PI) + "°" : "") +
+        " · 虚线为初始值，实线为当前值";
     },
     connect(session, busy, config) {
       settings = config;
@@ -165,7 +182,57 @@ export function strandStudy(image, groups, cards, skin, preview) {
   };
 }
 
-function draw(canvas, rig, coeff) {
+// Draw the current UVs on the flat paper silhouette, before any bend
+// or twist. Cache by UV attribute so switching mappings preserves the pose.
+const flatViews = new WeakMap(),
+  sources = new WeakMap();
+function flatView(mesh, rows) {
+  const uv = mesh.geometry.attributes.uv;
+  if (flatViews.has(uv)) return flatViews.get(uv);
+  const image = mesh.userData.paint.map.image;
+  if (!sources.has(image)) {
+    const c = document.createElement("canvas");
+    c.width = image.width;
+    c.height = image.height;
+    const ctx = c.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    sources.set(image, ctx.getImageData(0, 0, c.width, c.height).data);
+  }
+  const pixels = sources.get(image),
+    view = document.createElement("canvas");
+  view.width = 170;
+  view.height = 202;
+  const ctx = view.getContext("2d"),
+    frame = ctx.createImageData(view.width, view.height);
+  const peak = Math.max(...rows.map((p) => p.w));
+  const cols = uv.count / rows.length;
+  for (let y = 0; y < view.height; y++) {
+    const q = ((y + 0.5) * (rows.length - 1)) / view.height,
+      j = Math.floor(q),
+      f = q - j;
+    const half = (85 * (rows[j].w * (1 - f) + rows[j + 1].w * f)) / peak;
+    // Interpolate the UV grid at this row, including the interior ink anchors.
+    const at = (i, axis) =>
+      uv.array[2 * (j * cols + i) + axis] * (1 - f) + uv.array[2 * ((j + 1) * cols + i) + axis] * f;
+
+    for (let x = 0; x < view.width; x++) {
+      const s = 0.5 + (x + 0.5 - 85) / (2 * half);
+      if (s < 0 || s > 1) continue;
+      const k = s * (cols - 1),
+        lo = Math.min(cols - 2, Math.floor(k)),
+        u = k - lo;
+      const coord = (axis) => at(lo, axis) * (1 - u) + at(lo + 1, axis) * u;
+      const i =
+        4 *
+        (Math.floor(coord(0) * image.width) + Math.floor(coord(1) * image.height) * image.width);
+      frame.data.set(pixels.subarray(i, i + 4), 4 * (y * view.width + x));
+    }
+  }
+  ctx.putImageData(frame, 0, 0);
+  flatViews.set(uv, view);
+  return view;
+}
+function draw(canvas, rig, coeff, lock) {
   const g = canvas.getContext("2d"),
     rows = sample(rig, coeff),
     base = rig.points;
@@ -179,7 +246,11 @@ function draw(canvas, rig, coeff) {
     span = Math.max(1, Math.max(...radii) - start);
   const turn = Math.max(0.1, ...[...rows, ...base].map((p) => Math.abs(p.spin)));
   const y = (i) => 48 + (201 * i) / (rows.length - 1);
-  for (const [j, title] of ["展开轮廓", "径向弯曲", "扭转角度"].entries()) {
+  for (const [j, title] of [
+    rig.lean != null ? "展开纹理" : "展开轮廓",
+    "径向弯曲",
+    "扭转角度",
+  ].entries()) {
     const x = 100 + j * 200;
     g.fillStyle = "#dae7fb";
     g.fillText(title, x, 30);
@@ -190,13 +261,18 @@ function draw(canvas, rig, coeff) {
     g.lineTo(x, 253);
     g.stroke();
   }
-  g.beginPath();
-  rows.forEach((p, i) => g.lineTo(100 + (85 * (p.across - p.w)) / width, y(i)));
-  for (let i = rows.length - 1; i >= 0; i--)
-    g.lineTo(100 + (85 * (rows[i].across + rows[i].w)) / width, y(i));
-  g.closePath();
-  g.fillStyle = "#7396e6";
-  g.fill();
+  if (rig.lean != null) {
+    const w = lock.kind === "curl" ? 76 : 122;
+    g.drawImage(flatView(lock.mesh, rows), 100 - w / 2, 48, w, 202);
+  } else {
+    g.beginPath();
+    rows.forEach((p, i) => g.lineTo(100 + (85 * (p.across - p.w)) / width, y(i)));
+    for (let i = rows.length - 1; i >= 0; i--)
+      g.lineTo(100 + (85 * (rows[i].across + rows[i].w)) / width, y(i));
+    g.closePath();
+    g.fillStyle = "#7396e6";
+    g.fill();
+  }
   for (const [i, seq] of [base, rows].entries()) {
     g.setLineDash(i ? [] : [8, 6]);
     g.lineWidth = i ? 3 : 5;

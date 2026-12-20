@@ -52,6 +52,79 @@ async function verify(p) {
     assert.ok(metrics.width < 0.0001 && metrics.plane < 0.0001, JSON.stringify(metrics));
     return metrics;
   };
+  // Use the rendered front buffers. Measure in local units to exclude
+  // group scaling and calculate the actual tangent, including root lean.
+  const checkFront = async () => {
+    const metrics = await p.evaluate(() => {
+      const { locks, rigs } = window.testHair;
+      const spans = [],
+        yaw = [];
+      let shear = 0,
+        turn = 0,
+        flips = 0,
+        count = 0;
+      for (const [i, lock] of locks.entries()) {
+        if (lock.kind !== "face" && lock.kind !== "curl") continue;
+        count++;
+        const geo = lock.mesh.geometry,
+          { uv, position: p } = geo.attributes,
+          tri = geo.index.array;
+        const vec = (j, k) => [p.getX(k) - p.getX(j), p.getY(k) - p.getY(j), p.getZ(k) - p.getZ(j)];
+        const dot = (u, v) => u.reduce((s, a, k) => s + a * v[k], 0);
+        const unit = (v) => v.map((x) => x / Math.hypot(...v));
+        const normals = [];
+        let sign;
+        for (let j = 0; j < tri.length; j += 3) {
+          const a = tri[j],
+            b = tri[j + 1],
+            c = tri[j + 2];
+          const det =
+            (uv.getX(b) - uv.getX(a)) * (uv.getY(c) - uv.getY(a)) -
+            (uv.getY(b) - uv.getY(a)) * (uv.getX(c) - uv.getX(a));
+          sign ??= Math.sign(det);
+          if (!(sign * det > 0)) throw Error("Degenerate or reversed UV on " + rigs[i].title);
+          const [x, y, z] = vec(a, b),
+            [u, v, w] = vec(a, c);
+          const normal = unit([y * w - z * v, z * u - x * w, x * v - y * u]);
+          normals.push(normal);
+          // Compare corresponding triangles one longitudinal step apart.
+          if (normals.length > 24) {
+            const cosine = dot(normal, normals[normals.length - 25]);
+            if (!(cosine > 0)) flips++;
+            if (lock.label === 1)
+              turn = Math.max(turn, (Math.acos(Math.min(1, cosine)) * 180) / Math.PI);
+          }
+        }
+        let width = 0,
+          n = 0;
+        for (let row = 0; row < lock.rows; row++) {
+          const mid = 13 * row + 6,
+            h = 226 - p.getY(mid);
+          const tangent = vec(row ? mid - 13 : mid, row < lock.rows - 1 ? mid + 13 : mid);
+          const across = vec(mid - 6, mid + 6);
+          shear = Math.max(shear, Math.abs(dot(unit(tangent), unit(across))));
+          if (h >= 120 && h <= 240) {
+            width += Math.abs(across[2]);
+            n++;
+          }
+        }
+        if (lock.label === 1) {
+          spans[lock.id] = width / n;
+          yaw[lock.id] = Math.round((rigs[i].a * 180) / Math.PI);
+        }
+      }
+      return { spans, yaw, count, flips, turn, shear };
+    });
+    assert.equal(metrics.count, 13);
+    assert.deepEqual(metrics.yaw, [-27, -19, 27]);
+    assert.equal(metrics.flips, 0);
+    assert.ok(metrics.turn < 10 && metrics.shear < 0.0002, JSON.stringify(metrics));
+    assert.ok(
+      metrics.spans.every((v) => v > 10),
+      JSON.stringify(metrics.spans)
+    );
+    return metrics;
+  };
   await p.goto("http://127.0.0.1:4178/contour.html");
   await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("°"));
   const matches = await p.evaluate(async () => {
@@ -172,10 +245,33 @@ async function verify(p) {
       }, hold);
       assert.ok((await b.textContent()).includes(percent + "%"));
       const metrics = await checkPattern();
-      if (i === 6) console.log(metrics);
+      const front = await checkFront();
+      if (i === 6) console.log(metrics, front);
       console.log(i, await p.innerText("#strandStats"));
     }
     assert.match(await p.innerText("#strandStatus"), /1920/);
+    await p.click("#fringeOnly");
+    await p.click('[data-shot="detail"]');
+    await p.click('[data-yaw="90"]');
+    const isolated = await render();
+    assert.equal(
+      await p.evaluate(() => window.testHair.locks.filter((l) => l.mesh.material.visible).length),
+      3
+    );
+    await p.click("#straightUV");
+    assert.ok(isolated !== (await render()));
+    await p.click("#straightUV");
+    assert.ok(isolated === (await render()));
+    assert.equal(await p.locator("#strandRounds button").count(), 7);
+    await p.selectOption("#lockSelect", "9");
+    assert.ok(!(await p.isChecked("#fringeOnly")));
+    await p.click("#solo");
+    const temple = await render();
+    await p.click("#straightUV");
+    assert.ok(temple !== (await render()));
+    await p.click("#straightUV");
+    assert.ok(temple === (await render()));
+    await p.selectOption("#lockSelect", "all");
     await p.click("#strandViews button:nth-child(4)");
     assert.equal(await p.inputValue("#hairAngle"), "-45");
   }
@@ -207,6 +303,9 @@ async function verify(p) {
   await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("180°"));
   assert.ok(await p.isChecked("#zones"));
   assert.equal(await p.inputValue("#hairAngle"), "180");
+  await p.goto("http://127.0.0.1:4178/contour.html?lock=9&shot=detail&yaw=45");
+  await p.waitForFunction(() => document.getElementById("solo").checked);
+  assert.equal(await p.inputValue("#lockSelect"), "9");
   await p.goto("http://127.0.0.1:4178/contour.html?rig=free&yaw=-45");
   await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("-45°"));
   assert.equal(await p.inputValue("#hairMethod"), "split");
