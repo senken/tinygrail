@@ -1,3 +1,5 @@
+import { visibleLocks } from "./visible-locks.js";
+import { hairCenters } from "./fringe-gpu.js";
 import { profileBand, sweepLabels } from "./profile-guides.js";
 
 // Rasterize the full-resolution triangle mesh in
@@ -10,24 +12,28 @@ export function traceFront(
   showArcs,
   view = 0,
   showBrow = true,
-  showSweep = true
+  showSweep = true,
+  tag = 0
 ) {
   const g = canvas.getContext("2d");
   g.setTransform(canvas.width / 512, 0, 0, canvas.height / 512, 0, 0);
   const angle = ([0, 45, 90, -45, -90, 180][view] * Math.PI) / 180;
   const c = Math.cos(angle),
     s = Math.sin(angle),
-    cx = [277, 258, 256, 238, 257, 250][view];
+    cx = hairCenters[view];
   const drawCell = (ctx) =>
     ctx.drawImage(image, (view % 3) * 512, view >= 3 ? 512 : 0, 512, 512, 0, 0, 512, 512);
   drawCell(g);
   const sweep = showSweep && model.rigs && sweepLabels[view];
   const face = showBrow && view !== 5;
+  const piece = tag && visibleLocks(image).find((p) => p.view === view && p.tag === tag);
   const visible = new Uint8Array(512 * 512);
   const depth = new Float32Array(visible.length).fill(-Infinity);
+  const posterior = view >= 1 && view <= 4;
+  const from = posterior && view >= 3 ? 84 : 96;
   const left = new Float32Array(486).fill(Infinity);
   const right = new Float32Array(486).fill(-Infinity);
-  function scan({ mesh, surface, label }, arc) {
+  function scan({ mesh, surface, label, tag: part }, arc) {
     const { scale, position } = mesh.parent;
     const geo = surface?.render() ?? mesh.geometry,
       p = geo.attributes.position;
@@ -37,7 +43,7 @@ export function traceFront(
     const edges = geo.index.array;
     // Depth-test each triangle against the fitted head. Drawing only the
     // front ribbons would also trace the hidden fringe on the far cheek.
-    if (face || sweep)
+    if (face || sweep || piece)
       for (let k = 0; k < edges.length; k += 3) {
         const a = edges[k],
           b = edges[k + 1],
@@ -45,11 +51,11 @@ export function traceFront(
         const ya = y(a),
           yb = y(b),
           yd = y(d);
-        const top = Math.max(142, Math.ceil(Math.min(ya, yb, yd) - 0.5)),
+        const top = Math.max(piece ? 0 : 142, Math.ceil(Math.min(ya, yb, yd) - 0.5)),
           // The GPU clips the skin at world Y = -239. Skip the untrimmed
           // shoulder triangles when extending the side trace past the chin.
           limit = label ? 488 : Math.ceil(388 - (view >= 3 ? 12 : 0) + 69 / 1.35 - 0.5),
-          bottom = Math.min(sweep ? limit : 345, Math.ceil(Math.max(ya, yb, yd) - 0.5));
+          bottom = Math.min(sweep || piece ? limit : 345, Math.ceil(Math.max(ya, yb, yd) - 0.5));
         if (top >= bottom) continue;
         const xa = x(a),
           xb = x(b),
@@ -72,7 +78,17 @@ export function traceFront(
               t = za + v * (zb - za) + w * (zd - za);
             if (t > depth[index]) {
               depth[index] = t;
-              visible[index] = label === sweep ? 3 : label ? 2 : 1;
+              visible[index] = piece
+                ? part === tag
+                  ? 3
+                  : label
+                    ? 2
+                    : 1
+                : label === sweep
+                  ? 3
+                  : label
+                    ? 2
+                    : 1;
             }
           }
       }
@@ -82,7 +98,7 @@ export function traceFront(
         b = edges[k % 3 === 2 ? k - 2 : k + 1];
       const ya = y(a),
         yb = y(b);
-      const lo = Math.max(96, Math.ceil(Math.min(ya, yb) - 0.5)),
+      const lo = Math.max(from, Math.ceil(Math.min(ya, yb) - 0.5)),
         hi = Math.min(486, Math.ceil(Math.max(ya, yb) - 0.5));
       if (lo >= hi) continue;
       const xa = x(a),
@@ -119,7 +135,9 @@ export function traceFront(
   const pixels = ctx.getImageData(0, 0, 512, 512).data;
   let total = 0,
     count = 0;
-  for (let h = 96; h < left.length; h++) {
+  let rear = 0,
+    rearCount = 0;
+  for (let h = from; h < left.length; h++) {
     if (!Number.isFinite(left[h])) continue;
     let lo = 512,
       hi = 0;
@@ -134,12 +152,18 @@ export function traceFront(
       }
     }
     if (lo >= hi) continue;
+    if (posterior && h < from + 220) {
+      rear += Math.abs(view < 3 ? right[h] - hi : left[h] - lo);
+      rearCount++;
+    }
+    if (h < 96) continue;
     total += Math.abs(left[h] - lo) + Math.abs(right[h] - hi);
     count += 2;
   }
   for (const edge of [left, right]) {
     g.beginPath();
-    for (let h = 96; h < edge.length; h++) if (Number.isFinite(edge[h])) g.lineTo(edge[h], h + 0.5);
+    for (let h = from; h < edge.length; h++)
+      if (Number.isFinite(edge[h])) g.lineTo(edge[h], h + 0.5);
     g.strokeStyle = "#ff692b";
     g.lineWidth = 1.75;
     g.stroke();
@@ -159,10 +183,12 @@ export function traceFront(
           g.fillRect(x - 0.35, h - 0.35, 1.7, 1.7);
       }
   }
-  if (sweep) {
+  if (sweep || piece) {
     const edges = [new Path2D(), new Path2D()];
-    for (let y = 142; y < 487; y++) {
-      const band = profileBand(view, y + 0.5);
+    const from = piece ? piece.rows[0][0] : 142;
+    const to = piece ? piece.rows.at(-1)[0] : 486;
+    for (let y = from; y <= to; y++) {
+      const band = piece ? piece.rows[y - from].slice(1) : profileBand(view, y + 0.5);
       if (!band) continue;
       band.forEach((x, i) => edges[i].lineTo(x, y + 0.5));
       for (let x = 1; x < 511; x++) {
@@ -184,5 +210,5 @@ export function traceFront(
     edges.forEach((line) => g.stroke(line));
     g.setLineDash([]);
   }
-  return { count, mae: count ? total / count : NaN };
+  return { count, rearMae: rearCount ? rear / rearCount : null, mae: count ? total / count : NaN };
 }

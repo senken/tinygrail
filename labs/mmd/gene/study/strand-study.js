@@ -32,16 +32,33 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
   const drawFront = () => {
     const view = +$("traceAngle").value;
     $("traceBrow").disabled = view === 5;
+    const selector = $("tracePiece");
+    const options = selected.pieces.filter((p) => p.view === view).sort((a, b) => a.tag - b.tag);
+    const chosen =
+      selector.dataset.view === String(view) && options.some((p) => p.tag === +selector.value)
+        ? +selector.value
+        : 0;
+    selector.dataset.view = String(view);
+    $("pieceLegend").hidden = !options.length;
+    selector.replaceChildren(
+      new Option("选择发束检查", "0"),
+      ...options.map(({ tag, iou }) => {
+        const index = model.locks.findIndex((l) => l.tag === tag);
+        return new Option(model.rigs[index].title + " · " + percent(iou), String(tag));
+      })
+    );
+    selector.value = String(chosen);
     const side = selected.sideIoU && (view === 2 || view === 4);
-    $("sweepLegend").hidden = !side;
-    const { mae, count } = traceFront(
+    $("sweepLegend").hidden = !side || !!chosen;
+    const { mae, count, rearMae } = traceFront(
       $("frontTrace"),
       image.six,
       model,
       $("arcPaths").checked,
       view,
       $("traceBrow").checked,
-      $("traceSweep").checked
+      $("traceSweep").checked && !chosen,
+      chosen
     );
     $("nativeEdge").textContent =
       "原图复核 · 512 × 512 · " +
@@ -49,13 +66,16 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       " 个边缘采样点 · 外缘平均偏差 " +
       mae.toFixed(2) +
       " px" +
+      (rearMae == null ? "" : " · 后脑外缘 " + rearMae.toFixed(2) + " px") +
       (model.rigs && view !== 5
         ? " · 额前错位 " + selected.brow[view] + " 像素（192 × 192 遮罩）"
         : "") +
+      (chosen ? " · 所选发束局部 IoU " + percent(options.find((p) => p.tag === chosen).iou) : "") +
       (side ? " · 侧后主发束可见区 IoU " + percent(selected.sideIoU[view === 2 ? 0 : 1]) : "");
   };
   $("frontInspect").onclick = () => {
     $("arcLegend").hidden = !model.rigs;
+    $("tracePiece").value = "0";
     $("traceAngle").value = $("hairRef").dataset.view;
     drawFront();
     dialog.showModal();
@@ -63,6 +83,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
   $("closeFront").onclick = () => dialog.close();
   $("arcPaths").oninput =
     $("traceBrow").oninput =
+    $("tracePiece").oninput =
     $("traceSweep").oninput =
     $("traceAngle").oninput =
       (e) => {
@@ -80,6 +101,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       caption.textContent =
         (k < 6 ? "" : "发尾 ") + angle + "° · " + (100 * value.iou[k]).toFixed(1) + "%";
     });
+    $("pieceHint").hidden = !value.pieces.length;
     $("strandStats").textContent =
       "拟合 " +
       percent(value.train) +
@@ -108,6 +130,12 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
           percent(value.sideIoU[0]) +
           " / −90° " +
           percent(value.sideIoU[1])
+        : "") +
+      (value.pieces.length
+        ? " · " +
+          value.pieces.length +
+          " 个发束可见区平均 IoU " +
+          percent(value.pieces.reduce((s, p) => s + p.iou, 0) / value.pieces.length)
         : "") +
       " · 截面接近量 " +
       value.overlaps.toFixed(1) +
@@ -140,7 +168,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     $("strandResults").hidden = true;
     $("strandStatus").textContent = "";
   }
-  $("strandHold").oninput = $("strandSeparation").oninput = reset;
+  $("fitPieces").oninput = $("strandHold").oninput = $("strandSeparation").oninput = reset;
   $("layerSelect").oninput = () => {
     $("fringeOnly").checked = false;
     $("lockSelect").value = "all";
@@ -172,6 +200,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
         skin(),
         settings
       );
+      model.fitPieces = $("fitPieces").checked;
       if (settings) model.separation = +$("strandSeparation").value;
       await optimize(
         model,

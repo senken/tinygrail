@@ -18,7 +18,7 @@ const templePaths = [
 // Coordinates for the back and free arches use positive posterior depth.
 // prettier-ignore
 const shield = [
- [0,-19,41,6,0],[0,-7,127,31,0],[0,65,214,50,0],[0,142,243,65,0],
+ [0,-19,41,6,0],[0,-7,131,34,0],[0,65,209,54,0],[0,142,237,61,0],
  [0,245,239,60,0],[0,307,246,45,0],[0,365,255,22,0],[0,414,262,.45,0]
 ];
 // In the front cell three separate silhouettes cross on each side. The

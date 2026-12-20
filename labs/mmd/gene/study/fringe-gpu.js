@@ -5,11 +5,14 @@
 // prettier-ignore
 export const fringeViews=[
  [277,[[234,141],[306,141],[314,171],[315,209],[312,233],[306,254],[291,279],[301,295],[279,289],[262,294],[270,285],[252,269],[257,282],[242,260],[232,232],[228,206],[229,172]]],
- [770,[[673,141],[713,141],[725,184],[726,205],[723,233],[715,256],[705,278],[719,295],[696,289],[685,294],[690,286],[673,268],[678,283],[662,257],[654,231],[652,208],[658,176]]],
- [1280,[[1152,141],[1202,141],[1190,195],[1180,225],[1174,249],[1173,275],[1181,295],[1169,293],[1144,279],[1155,296],[1139,283],[1126,247],[1124,271],[1132,289],[1119,278],[1115,258],[1116,233],[1122,205],[1134,172]]],
- [238,[[296,141],[341,141],[353,173],[357,200],[356,231],[350,254],[337,279],[346,295],[325,288],[310,294],[317,285],[301,268],[310,282],[290,258],[281,228],[277,196],[283,164]]],
- [769,[[849,141],[900,141],[918,170],[929,204],[935,234],[935,259],[930,277],[920,289],[926,270],[926,247],[915,279],[900,297],[911,279],[887,294],[876,297],[885,274],[886,247],[879,220],[868,193]]]
+ [768,[[673,141],[713,141],[725,184],[726,205],[723,233],[715,256],[705,278],[719,295],[696,289],[685,294],[690,286],[673,268],[678,283],[662,257],[654,231],[652,208],[658,176]]],
+ [1281,[[1152,141],[1202,141],[1190,195],[1180,225],[1174,249],[1173,275],[1181,295],[1169,293],[1144,279],[1155,296],[1139,283],[1126,247],[1124,271],[1132,289],[1119,278],[1115,258],[1116,233],[1122,205],[1134,172]]],
+ [256,[[296,141],[341,141],[353,173],[357,200],[356,231],[350,254],[337,279],[346,295],[325,288],[310,294],[317,285],[301,268],[310,282],[290,258],[281,228],[277,196],[283,164]]],
+ [770,[[849,141],[900,141],[918,170],[929,204],[935,234],[935,259],[930,277],[920,289],[926,270],[926,247],[915,279],[900,297],[911,279],[887,294],[876,297],[885,274],[886,247],[879,220],[868,193]]]
 ]
+// The paired oblique eyes/chins sum to ~512 in cell coordinates. Use
+// the same registration for the fringe, the depth pass and native traces.
+export const hairCenters = [...fringeViews.map(([x]) => x % 512), 250];
 const W = 176,
   H = 192,
   N = 5,
@@ -77,12 +80,19 @@ function compareRows(W, H, profile) {
     bool bothSides=p.x<6&&p.x!=${profile.left}&&p.x!=${profile.right}&&y>=${profile.frontStart}&&y<${profile.frontEnd};
     float distanceX=abs(extent.x-extent.y);
     if(${profile.layered ? "true" : "false"} && sideView && y>=110) sum.a+=min(52.,abs(other.x-other.y));
+    // Isolate the back of the head from the near-face edge and the
+    // free curls. +45 measures the right edge, -45 the left. Lower
+    // reference cells are displaced by 12/512 of a tile vertically.
+    int h=y+(p.x>=3?4:0);
+    if(${profile.layered ? "true" : "false"} && p.x>=1 && p.x<=4 && h>=36 && h<118)
+      sum.a+=min(100.,9.*(p.x==1?abs(other.x-other.y):distanceX));
     if(bothSides) distanceX+=abs(other.x-other.y);
     sum.rg=vec2(sum.r+sum.g,(bothSides||sideView)?distanceX:0.);`
     : "";
   return `#version 300 es
 precision highp float;
 uniform highp sampler2D mask,goal;
+uniform float pieceWeight;
 out vec4 counts;
 void main(){
  ivec2 p=ivec2(gl_FragCoord.xy);
@@ -99,8 +109,16 @@ void main(){
  ${
    profile
      ? `// B encodes the forehead (1), visible sweep (.50) or its surroundings (.25).
+ // White holes at the crown come from isolated strips lifting off the cap.
+ if(${profile.layered ? "true" : "false"} && p.x>=1 && p.x<=4 && p.y%${H}<68 && b>a) wrong+=6.;
  if(dst.b>.9) wrong+=(p.x==0?2.:1.)*abs(a-b);
- else if(dst.b>.2) wrong+=2.*abs(step(.4,dst.b)-step(.5,src.b));`
+ else if(dst.b>.2) wrong+=5.*abs(step(.4,dst.b)-step(.5,src.b));
+ float code=floor(dst.a*255.+.5);
+ if(code>=128. && code<255.){
+    float tag=mod(floor(src.b*255.+.5),128.);
+    float hit=1.-step(.5,abs(tag-mod(code,64.)));
+    wrong+=pieceWeight*(p.x==2||p.x==4?1.5:1.)*abs(hit-(code<192.?1.:0.));
+ }`
      : ""
  }
  sum+=vec4((1.-a)*b,a*(1.-b),a*b,wrong)*step(.5,dst.a);
@@ -220,6 +238,7 @@ export function maskEvaluator({
         N
       );
     });
+    const pieces = new Map();
     const brow = Array(N).fill(0),
       sweepHit = [0, 0],
       sweepUnion = [0, 0];
@@ -241,6 +260,20 @@ export function maskEvaluator({
             found = d[i + 2] > 127;
           if (expected || found) sweepUnion[side]++;
           if (expected && found) sweepHit[side]++;
+        }
+        // Count each labelled visible interval and its local negative
+        // samples, even when piece fitting is disabled for comparison.
+        const code = ref[i + 3];
+        if (profile?.layered && code >= 128 && code < 255) {
+          const view = Math.floor(i / (4 * W)) % N,
+            tag = code % 64,
+            key = view * 64 + tag;
+          if (!pieces.has(key)) pieces.set(key, { view, tag, hit: 0, union: 0 });
+          const metric = pieces.get(key),
+            found = d[i + 2] % 128 === tag,
+            expected = code < 192;
+          if (found && expected) metric.hit++;
+          if (found || expected) metric.union++;
         }
         d.set(
           ref[i + 3] < 128
@@ -298,6 +331,11 @@ export function maskEvaluator({
         edge: profile ? edges[profile.right] + edges[profile.left] : 0,
         frontEdge: edges[0],
         brow: canvas ? brow : null,
+        pieces: Array.from(pieces.values(), ({ view, tag, hit, union }) => ({
+          view,
+          tag,
+          iou: hit / Math.max(1, union),
+        })),
         sideIoU:
           canvas && profile?.layered
             ? sweepHit.map((n, k) => n / Math.max(1, sweepUnion[k]))
@@ -306,5 +344,9 @@ export function maskEvaluator({
       };
     });
   }
-  return { evaluate, device, gl, setIndex };
+  function setPieceWeight(weight) {
+    gl.useProgram(reduce);
+    gl.uniform1f(gl.getUniformLocation(reduce, "pieceWeight"), weight);
+  }
+  return { evaluate, device, gl, setIndex, setPieceWeight };
 }

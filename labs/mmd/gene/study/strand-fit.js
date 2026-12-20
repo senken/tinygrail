@@ -1,3 +1,4 @@
+import { lockTag } from "./visible-locks.js";
 import { sweepLabels } from "./profile-guides.js";
 import { leafSurface, updateFlow } from "./hair-surface.js";
 import { intrusion } from "./outfit-depth.js";
@@ -187,7 +188,8 @@ function pack(fixed, locks, coarse) {
       verts.push(arr[i] * scale.x, arr[i + 1] * scale.y + offsetY, arr[i + 2] * scale.z, label);
     for (const v of geo.index.array) indices.push(offset + v);
   }
-  const updates = locks.map(({ rows, label, mesh, surface }) => {
+  const updates = locks.map(({ rows, label: group, tag = 0, mesh, surface }) => {
+    const label = group + 16 * tag;
     const { scale, position } = mesh.parent;
     const step = coarse ? 3 : 1,
       offset = verts.length;
@@ -265,6 +267,7 @@ export function capture(session, cards, groups, skin, settings) {
         ? { ear: 7, shoulder: 8, outer: 9, back: 10, trail: 11 }[arc]
         : { temple: 4, shield: 5, curtain: 6 }[layer];
       if (label) locks[i].label = sideSweep ? sweepLabels[side > 0 ? 2 : 4] : label;
+      locks[i].tag = lockTag(locks[i], side);
       locks[i].surface = leafSurface(locks[i], rigs[i], settings);
     });
   const baseline = rigs ? rigs.map((r) => sweep(r, zero())) : original;
@@ -482,7 +485,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
     c ? restraint(c) + clearance(locks[i], p) + foldCost(locks[i], p) : regularity(locks[i], p);
   const coarse = pack(fixed, locks, true),
     full = pack(fixed, locks, false);
-  const gpu = sixEvaluator(image, full.index, !!rigs);
+  const gpu = sixEvaluator(image, full.index, !!rigs, model.fitPieces);
   const evaluate = (v) => score(v, holdout, !!rigs);
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const signed = () => random() * 2 - 1;

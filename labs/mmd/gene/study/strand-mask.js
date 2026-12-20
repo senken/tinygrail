@@ -1,5 +1,6 @@
+import { markLocks, visibleLocks } from "./visible-locks.js";
 import { profileBand, sweepLabels } from "./profile-guides.js";
-import { fringeViews, maskEvaluator } from "./fringe-gpu.js";
+import { fringeViews, hairCenters, maskEvaluator } from "./fringe-gpu.js";
 
 // Original 512 px cells, cropped at the painted shoulder line. The lower
 // row is offset by 500 in the drawing, not 512. The obliques can be held out.
@@ -18,7 +19,7 @@ flat out float label;
 out float worldY;
 const float c[6]=float[6](1.,.70710678,0.,.70710678,0.,-1.);
 const float s[6]=float[6](0.,.70710678,1.,-.70710678,-1.,0.);
-const float cx[6]=float[6](277.,258.,256.,238.,257.,250.);
+const float cx[6]=float[6](${hairCenters.map((x) => x + ".").join(",")});
 void main(){
  int i=gl_InstanceID;
  tile=row*8+i;
@@ -46,9 +47,12 @@ void main(){
  // Match the lab's skin pass. Its VRM neck includes stray shoulder
  // triangles below the clipping plane. Hair renders in the second pass.
  if(label<.5&&worldY< -239.) discard;
+ // Low nibble = group. B contains the visible tag and one profile flag.
+ float groupId=mod(label,16.);
+ float tag=floor(label/16.);
  // Keep the curtain label for the rear checks, expose its outer leaf separately.
- bool sweep=(tile%8==2 && label==${sweepLabels[2]}.) || (tile%8==4 && label==${sweepLabels[4]}.);
- color=vec4(step(.5,label),(label>11.5?6.:label)/12.,sweep?1.:0.,1.);
+ bool sweep=(tile%8==2 && groupId==${sweepLabels[2]}.) || (tile%8==4 && groupId==${sweepLabels[4]}.);
+ color=vec4(step(.5,groupId),(groupId>11.5?6.:groupId)/12.,(tag+(sweep?128.:0.))/255.,1.);
 }`;
 // Only score strand identity in confidently visible regions. Exclude
 // blue irises and ignore the uniform below the chin. Sheet x / local y.
@@ -328,13 +332,14 @@ function targets({ six: image, sheet }, layered) {
     }
     ref[k + 3] = regions[k + 1] > 75 || y > (i < 3 ? 487 : 485) ? 0 : 255;
   }
+  if (layered) markLocks(ref, visibleLocks(image), W, H, N);
   return ref;
 }
 // The profile uses the posterior edge and a separate capped near-face
 // penalty. The other four head views compare both silhouette endpoints.
 const profile = { right: 2, left: 4, start: 42, end: 177, frontStart: 36, frontEnd: 182 };
 const evaluators = new Map();
-export function sixEvaluator(image, index, layered) {
+export function sixEvaluator(image, index, layered, fitPieces = true) {
   let gpu = evaluators.get(layered);
   if (!gpu || gpu.gl.isContextLost())
     gpu = maskEvaluator({
@@ -350,6 +355,7 @@ export function sixEvaluator(image, index, layered) {
       profile: { ...profile, layered },
     });
   else gpu.setIndex(index);
+  gpu.setPieceWeight(layered && fitPieces ? 2 : 0);
   evaluators.set(layered, gpu);
   return gpu;
 }

@@ -31,8 +31,8 @@ const patterns=[
  [12,outer],
  [12,outer],
  null, null, // Folded temples use the crown guides in hair-layers.js.
- [36,[[185,20,3,3,165],[239,44,21,-5,148],[304,44,30,-10,137],[350,28,30,5,134],[390,44,31,12,120],[430,103,29,20,126],[462,142,24,27,149],[493,151,16,26,142],[510,136,.35,25,115]]],
- [56,[[108,83,2,-4,121],[162,93,11,-11,142],[216,68,13,-14,148],[269,50,19,0,131],[312,28,21,6,128],[351,10,24,0,143],[387,15,29,-8,166],[420,37,28,-9,187],[453,69,24,-14,206],[481,84,13,-18,201],[495,74,.35,-18,182]]]
+ [24,[[185,40,3,3,169],[239,52,17,-5,161],[293,38,20,-14,152],[321,8,23,-16,146],[358,1,32,-19,127],[390,33,33,-8,110],[412,81,34,9,107],[430,119,32,17,113],[462,145,28,25,131],[493,151,17,26,138],[510,136,.35,25,115]]],
+ [56,[[108,88,2,-4,135],[162,93,11,-11,150],[216,68,13,-14,157],[269,37,15,0,153],[312,14,12,6,140],[339,23,12,16,133],[365,46,14,26,134],[394,83,16,37,139],[420,113,17,48,143],[453,140,15,57,151],[479,143,10,43,151],[495,133,.35,24,135]]]
 ];
 
 function front(lock, piece, settings, depth) {
@@ -117,7 +117,10 @@ function rear(lock, { length, bend, twist, turns }) {
       root -
       // Leave space underneath the fitted rear shield at the crown.
       (!inner && j < 2 ? 10 * ease(h, -16, 44) * (1 - ease(h, 92, 175)) : 0) -
-      (1 - back) * (sign > 0 ? 20 : 13) * ease(h, 0, 45) * (1 - ease(h, 100, 183)) +
+      (1 - back) * (inner ? 16 : sign > 0 ? 12 : 13) * ease(h, 0, 62) * (1 - ease(h, 95, 203)) +
+      // Spread the turn from the part over several sheets. The positive
+      // oblique in the drawing is slightly fuller near the part.
+      (outer ? (sign > 0 ? 6 : 1) * ease(h, -21, 3) * (1 - ease(h, 4, 104)) : 0) +
       (inner ? 66 : 98) * fan +
       (1 - back) * (54 * fan + 44 * shoulder) +
       (inner ? -9 : 0) * ease(h, 40, 230) -
@@ -156,7 +159,10 @@ function rear(lock, { length, bend, twist, turns }) {
       ((inner ? 0.09 : 0.11) * sin(t * 9 + phase) +
         tau * turns * (inner ? 0.05 : 0.69) * ease(q, 0.48, 1));
     if (outerSweep && h < 655) {
-      const [, x, d, width, roll] = sideAt(clamp(h / sidePath.at(-1)[0], 0, 1));
+      const [, x, rearDepth, width, roll] = sideAt(clamp(h / sidePath.at(-1)[0], 0, 1));
+      // The negative profile crosses behind the ear earlier and its
+      // visible sweep passes farther behind the shoulder.
+      const d = rearDepth + (sign < 0 ? 17 * ease(h, 285, 419) * (1 - ease(h, 479, 560)) : 0);
       const weight = ease(h, -15, 55) * (1 - ease(h, 498, 655));
       r = lerp(r, sin(a) * sign * x - cos(a) * d, weight);
       across = lerp(across, cos(a) * sign * x + sin(a) * d, weight);
@@ -255,7 +261,13 @@ export function pattern(lock, source, settings, depth) {
           : rig.layer === "arch"
             ? 0.15
             : 0.39) * abs(settings.twist);
+  // The shoulder modes start below the occiput. Give the visible
+  // posterior layers two independent radial bends above this point.
+  const dome = rig.layer === "shield" || rig.layer === "curtain";
   for (const p of rig.points) {
+    const anchor = dome ? ease(p.h, rig.points[0].h, 10) : 0;
+    p.crown = anchor * (1 - ease(p.h, 5, 122)) * 0.63;
+    p.occiput = anchor * ease(p.h, 5, 107) * (1 - ease(p.h, 129, 270));
     const f = ease(p.t, 0.06, 0.36) * (hook ? 1 : short ? ease(p.h, 57, 170) : ease(p.h, 124, 224));
     // Three overlapping low-frequency modes per channel. Zero at the root.
     p.basis = [0.31, 0.63, 0.97].map((v) => f * Math.exp(-0.5 * ((p.t - v) / 0.192) ** 2));
@@ -271,9 +283,15 @@ export function pattern(lock, source, settings, depth) {
             ? 4
             : 6
           : 1.5;
-  return { ...rig, range, roll, yaw: (rig.side * limit * PI * (settings.directions ?? 1)) / 180 };
+  return {
+    ...rig,
+    dome,
+    range,
+    roll,
+    yaw: (rig.side * limit * PI * (settings.directions ?? 1)) / 180,
+  };
 }
-export const zero = () => [0, 0, 0, 0, 0, 0, 0];
+export const zero = () => [0, 0, 0, 0, 0, 0, 0, 0, 0];
 export function meridian(rig, coeff) {
   return rig.a + rig.yaw * coeff[6];
 }
@@ -282,7 +300,10 @@ export function sample(rig, coeff) {
     const [u, v, w] = p.basis;
     return {
       ...p,
-      r: p.r + rig.range * (u * coeff[0] + v * coeff[1] + w * coeff[2]),
+      r:
+        p.r +
+        14 * (p.crown * coeff[7] + p.occiput * coeff[8]) +
+        rig.range * (u * coeff[0] + v * coeff[1] + w * coeff[2]),
       spin: p.spin + rig.roll * (u * coeff[3] + v * coeff[4] + w * coeff[5]),
     };
   });
@@ -332,6 +353,11 @@ export function propose(rig, coeff, round, pair, step) {
   const next = coeff.slice();
   // Alternate pure bend, pure twist and coupled changes in each batch.
   const k = (pair + round) % 3;
+  if (pair === 3 && rig.dome && round % 3 !== 2) {
+    const slot = 7 + (round % 3);
+    next[slot] = clamp(next[slot] + step, -1.35, 1.35);
+    return next;
+  }
   if (pair === 3 && rig.yaw) {
     next[6] = clamp(next[6] + step, -1.35, 1.35);
     return next;

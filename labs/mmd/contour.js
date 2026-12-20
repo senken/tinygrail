@@ -581,7 +581,7 @@ function buildPatch() {
 }
 let refreshHair = () => {},
   currentSkull;
-async function startHair() {
+async function startHair(base) {
   const { sin, cos, PI } = Math;
   const sheet = new Image();
   sheet.src = "sheet.jpg";
@@ -616,35 +616,13 @@ async function startHair() {
     original.traverse((m) => {
       if (m.isMesh) parts.push(m);
     });
-    let model = original;
-    try {
-      const { fitGene } = await import("./gene-fit.js");
-      model = (await fitGene(parts, sheet)).root;
-      $("bodyInfo").textContent = "Gene 素体 · 鲸蓝原稿服装";
-    } catch (error) {
-      console.warn(error);
-      $("bodyInfo").textContent = "Gene 暂不可用 · 使用 Astra 服装";
-    }
-    const hidden = new Set([
-      "GeneFace",
-      "GeneEyes",
-      "Face",
-      "Eyes",
-      "Scalp",
-      "Hair",
-      "Waves",
-      "Headpiece",
-    ]);
-    const color = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide });
+    const { presetBody } = await import("./gene/study/preset-body.js");
+    const model = presetBody(base, parts, sheet);
     model.traverse((m) => {
       m.layers.set(1);
-      if (!m.isMesh) return;
-      m.visible = !hidden.has(m.name);
-      m.userData.paint =
-        m.name.startsWith("Gene") || m.material.map || ["Lining", "Sash"].includes(m.name)
-          ? m.material
-          : color;
+      if (m.isMesh) m.userData.paint = m.material;
     });
+    $("bodyInfo").textContent = "VRoid 微调素体 · 鲸蓝原稿服装";
     const scale = 2.28;
     model.scale.setScalar(scale / 0.002);
     model.position.y = 226 - (1094 - 87) * scale;
@@ -658,6 +636,8 @@ async function startHair() {
     hair: [1350, 475],
     bust: [1620, 610],
     full: [2700, 1080],
+    hands: [270, 1112],
+    legs: [1060, 1830],
   };
   const query = new URLSearchParams(location.search);
   const requested = query.get("shot");
@@ -792,6 +772,12 @@ async function startHair() {
     const y = 226 - center;
     cam.left = cam.bottom = -size / 2;
     cam.right = cam.top = size / 2;
+    if (shot === "hands") {
+      // Frame the near hand on either side of the turntable.
+      const x = (sin(a) < 0 ? -408 : 408) * cos(a) - 16 * sin(a);
+      cam.left += x;
+      cam.right += x;
+    }
     cam.position.set(1500 * sin(a), y, 1500 * cos(a));
     // Keep the relief readable when inspecting the back of the clay model.
     key.position.set(4 * sin(a) - 3 * cos(a), 5, 4 * cos(a) + 3 * sin(a));
@@ -810,7 +796,10 @@ async function startHair() {
     $("stand").disabled = !!dressed;
     const radial = $("hairMethod").value === "radial";
     $("ribbons").parentElement.hidden = radial;
-    $("bendDirections").parentElement.hidden = $("strandSeparation").parentElement.hidden = !radial;
+    $("fitPieces").parentElement.hidden =
+      $("bendDirections").parentElement.hidden =
+      $("strandSeparation").parentElement.hidden =
+        !radial;
     $("alignHair").parentElement.hidden = radial;
     $("fork").closest(".row").hidden = radial;
     const enabled = radial || $("ribbons").checked,
@@ -849,7 +838,7 @@ async function startHair() {
       $("alignHair").checked,
       radial
     );
-    conform(currentSkull);
+    conform(currentSkull, radial);
     // Retain clearance under the narrower sweep at both temples.
     if (radial) groups.crown.scale.x *= 0.94;
     const method = radial ? "split" : $("hairMethod").value;
@@ -964,7 +953,7 @@ async function startHair() {
     // Keep the six-view crop for the head. Show the actual lower reference
     // separately on long shots, including the mirrored profile at -90°.
     const tail = $("tailRef"),
-      long = shot !== "head" && shot !== "detail";
+      long = ["hair", "bust", "full"].includes(shot);
     tail.hidden = !long;
     const rear = index === 5,
       side = index === 2 || index === 4;
@@ -1029,6 +1018,7 @@ async function startHair() {
   }
   if (query.has("yaw") && Number.isFinite(+query.get("yaw")))
     $("hairAngle").value = query.get("yaw");
+  $("fitPieces").checked = query.get("pieces") !== "0";
   $("zones").checked = query.get("zones") === "1";
   $("sideProfile").checked = query.get("profile") === "1";
   $("fringeOnly").checked = query.get("fringe") === "1";
@@ -1058,7 +1048,7 @@ async function startHair() {
     preview();
   });
   await loadOutfit().catch((e) => {
-    $("bodyInfo").textContent = "服装加载失败";
+    $("bodyInfo").textContent = "素体或服装加载失败";
     console.error(e);
   });
   outfitReady = true;
@@ -1667,7 +1657,7 @@ async function run() {
     select($("modes").lastElementChild.disabled ? 0 : 4);
   };
   select(mode);
-  startHair().catch((e) => {
+  startHair(data.scene).catch((e) => {
     $("hairInfo").textContent = "发型加载失败，请检查三视图、六视图和拆件贴图。" + e.message;
   });
 }

@@ -327,7 +327,7 @@
       background: #172844;
       color: #eef3ff;
       border: 1px solid #445c80;
-      width: min(max(340px, 96vh - 186px), 95vw, 800px);
+      width: min(max(340px, 96vh - 222px), 95vw, 800px);
       border-radius: 16px;
       padding: 12px;
     }
@@ -341,6 +341,7 @@
     #frontDialog .row {
       justify-content: space-between;
     }
+    #tracePiece,
     #traceAngle,
     #layerSelect,
     #lockSelect,
@@ -392,7 +393,8 @@
           <div class="row" role="group" aria-label="预设镜头">
             <button data-shot="detail">刘海特写</button><button data-shot="head">头肩</button
             ><button class="active" data-shot="hair">全发</button
-            ><button data-shot="bust">半身</button><button data-shot="full">全身</button>
+            ><button data-shot="bust">半身</button><button data-shot="full">全身</button
+            ><button data-shot="hands">手部</button><button data-shot="legs">腿部</button>
           </div>
           <div class="row"><b>拖动转头</b><output id="hairDegrees"></output></div>
           <input
@@ -588,6 +590,7 @@
                   <option value="8">原权重 · 8</option>
                 </select></label
               >
+              <label><input id="fitPieces" type="checkbox" checked />逐片拟合可见区</label>
               <label><input id="strandHold" type="checkbox" />留出 ±45° 验证</label>
             </div>
             <div class="row">
@@ -600,7 +603,10 @@
               <div id="tailViews" role="group" aria-label="原三视图发尾误差"></div>
               <small>点图切换角度 · 蓝重合，橙多出，绿缺失，灰忽略</small>
               <p id="strandStats"></p>
-              <button id="frontInspect" type="button">放大检查轮廓、刘海与侧后发</button>
+              <small id="pieceHint"
+                >局部 IoU 只统计标注区和相邻边带。可在下方放大查看每片的遮挡情况。</small
+              >
+              <button id="frontInspect" type="button">放大检查后脑、刘海与逐片可见区</button>
               <dialog id="frontDialog" aria-label="六面轮廓与参考图对照">
                 <div class="row">
                   <select aria-label="选择轮廓角度" id="traceAngle">
@@ -614,6 +620,10 @@
                   <b>橙线为外缘</b>
                   <label><input id="traceBrow" type="checkbox" checked />粉线为贴脸发缘</label>
                   <button id="closeFront" type="button">关闭</button>
+                </div>
+                <div class="row" id="pieceLegend" hidden>
+                  <select aria-label="检查发束可见区" id="tracePiece"></select>
+                  <small>金色虚线为引导提取的原图边界，青色为网格可见区。</small>
                 </div>
                 <canvas
                   width="1024"
@@ -681,10 +691,9 @@
           </div>
           <label><input type="checkbox" id="alignHair" checked /> 侧面与背面轮廓拟合</label>
           <small
-            >试戴不参与下方六视图测量。手脚改编自
-            <a href="https://github.com/mmdagent-ex/gene">CG-CA Gene</a> © 2023 Nagoya Institute of
-            Technology ·
-            <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。</small
+            >试戴不参与下方脸型测量。素体与脸模来自
+            <a href="https://handy.moe/3d/base-female/">VRoid Base Female</a> ·
+            CC0，已按三视图调整身形和手脚。</small
           >
         </div>
       </div>

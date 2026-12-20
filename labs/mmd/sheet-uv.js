@@ -445,7 +445,7 @@ function panel(n, m, fn) {
   g.computeVertexNormals();
   return g;
 }
-function dress(sheet, root) {
+export function dress(sheet, root) {
   const skirt = root.getObjectByName("Skirt");
   // Rectify the curved embroidered hem. Across occlusions, borrow plain
   // pleats from the uncovered panel on the right of the front view.
@@ -1218,7 +1218,29 @@ export function hairStudy(sheet) {
     }
     previous = state;
   }
-  function conform(fit) {
+  const cap = groups.crown.children[0].geometry;
+  const originalCap = cap.attributes.position.clone();
+  let rounded = false;
+  function conform(fit, radial = false) {
+    // Backing under the roots only. Blend out before the temples and the
+    // visible mid-lengths, and restore the exact old cap for other modes.
+    if (rounded !== radial) {
+      rounded = radial;
+      const p = cap.attributes.position;
+      p.copy(originalCap);
+      if (radial)
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i),
+            z = p.getZ(i),
+            h = 226 - p.getY(i);
+          const f =
+            smoothstep(-z / (Math.hypot(x, z) + 0.01), 0.18, 0.63) * (1 - smoothstep(h, 18, 118));
+          p.setXYZ(i, x * (1 + 0.235 * f), p.getY(i), z * (1 + 0.12 * f));
+        }
+      p.needsUpdate = true;
+      cap.computeVertexNormals();
+      cap.computeBoundingSphere();
+    }
     const sx = fit ? (fit.rx + 25) / 185 : 1,
       sy = fit ? (fit.ry + 32) / 205 : 1,
       sz = fit ? (fit.rz + 30) / 202 : 1;

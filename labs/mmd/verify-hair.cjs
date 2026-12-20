@@ -22,6 +22,12 @@ async function verify(p) {
       ].join("\n"),
     })
   );
+  await p.route("**/preset-body.js", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: 'import {presetBody as make} from "./preset-body.js?implementation"; export function presetBody(...args){return window.testBody=make(...args)}',
+    })
+  );
   const checkPattern = async (round) => {
     const metrics = await p.evaluate((round) => {
       const { locks, rigs, baseline } = window.testHair;
@@ -186,9 +192,28 @@ async function verify(p) {
     }
     return n;
   });
-  assert.equal(matches, 60);
+  assert.equal(matches, 84);
   await p.click("#reset");
-  await p.waitForFunction(() => document.getElementById("bodyInfo").textContent.includes("Gene"));
+  await p.waitForFunction(() => document.getElementById("bodyInfo").textContent.includes("VRoid"));
+  const body = await p.evaluate(() =>
+    window.testBody.children.map((m) => ({
+      name: m.name,
+      valid:
+        m.geometry.index.count > 0 && m.geometry.attributes.position.array.every(Number.isFinite),
+      top: Math.max(
+        ...Array.from(m.geometry.index.array, (id) => m.geometry.attributes.position.getY(id))
+      ),
+    }))
+  );
+  assert.deepEqual(
+    body
+      .filter((m) => m.name.startsWith("VRoid"))
+      .map((m) => m.name)
+      .sort(),
+    ["VRoidBody", "VRoidFeet", "VRoidHands"]
+  );
+  assert.ok(body.every((m) => m.valid && !m.name.startsWith("Gene") && m.name !== "Legs"));
+  assert.ok(body.find((m) => m.name === "ShoesAndSocks").top < 0.4);
   // WebGL can round an isolated edge sample one level differently
   // after a material change. Compare the actual pixels, not PNG bytes.
   const render = () =>
@@ -431,6 +456,12 @@ async function verify(p) {
     }
     assert.match(await p.innerText("#strandStatus"), /2208/);
     await checkLeaves();
+    const pieces = await p.evaluate(() => window.testRounds[6].pieces);
+    assert.equal(pieces.length, 22);
+    assert.equal(new Set(pieces.map((p) => p.tag)).size, 14);
+    assert.ok(pieces.every((m) => m.iou >= 0 && m.iou <= 1));
+    const avg = pieces.reduce((s, m) => s + m.iou, 0) / pieces.length;
+    assert.ok((await p.innerText("#strandStats")).includes((100 * avg).toFixed(2) + "%"));
     const overlap = await p.evaluate(() => window.testRounds[6].sideIoU);
     assert.equal(overlap.length, 2);
     assert.ok(
@@ -598,6 +629,22 @@ async function verify(p) {
       await p.selectOption("#traceAngle", String(i));
       assert.notEqual(outline, await trace());
       assert.equal(await p.isDisabled("#traceBrow"), i === 5);
+      if (i !== 5) {
+        const edge = (await p.innerText("#nativeEdge")).match(/后脑外缘 ([0-9.]+) px/);
+        assert.ok(edge, "Missing posterior error");
+        if (!hold) assert.ok(+edge[1] < 4, "posterior " + i + " " + edge[1]);
+      }
+      const option = pieces.find((m) => m.view === i),
+        before = await trace();
+      await p.selectOption("#tracePiece", String(option.tag));
+      assert.notEqual(before, await trace());
+      assert.ok(
+        (await p.innerText("#nativeEdge")).includes(
+          "所选发束局部 IoU " + (100 * option.iou).toFixed(2) + "%"
+        )
+      );
+      await p.selectOption("#tracePiece", "0");
+      assert.equal(before, await trace());
       const profileView = i === 2 || i === 4;
       assert.equal(await p.isVisible("#sweepLegend"), profileView);
       if (profileView) {
@@ -685,6 +732,9 @@ async function verify(p) {
     assert.equal(await p.locator("#strandRounds button").count(), 7);
     await p.click("#strandViews button:nth-child(4)");
     assert.equal(await p.inputValue("#hairAngle"), "-45");
+    await p.uncheck("#fitPieces");
+    assert.ok(!(await p.isVisible("#strandResults")));
+    await p.check("#fitPieces");
   }
   await p.click("#reset");
   assert.ok(!(await p.isVisible("#strandResults")));
