@@ -418,8 +418,13 @@
           </div>
           <div id="patternPanel" hidden>
             <div class="row">
-              <label><input type="checkbox" id="straightUV" checked /> 拉直前发纹理</label>
+              <label><input type="checkbox" id="straightUV" checked /> 拉直纹理</label>
+              <label><input type="checkbox" id="flatAtlas" checked /> 全发片用 Image 展开图</label>
+              <a href="gene/study/locks-flat.png" target="_blank">六束纹理 ↗</a>
+            </div>
+            <div class="row">
               <label><input type="checkbox" id="fringeOnly" /> 只看中央三片</label>
+              <label><input type="checkbox" id="sideProfile" /> 显示 90° 中线</label>
             </div>
             <div class="row">
               <strong>发片检查</strong
@@ -438,7 +443,25 @@
             <small id="patternInfo"></small>
           </div>
           <div id="strandPanel">
-            <label><input id="strandHold" type="checkbox" />留出 ±45° 验证</label>
+            <div class="row">
+              <label
+                >弯曲方位
+                <select id="bendDirections">
+                  <option value="0">固定</option>
+                  <option value="1">搜索</option>
+                  <option value="1.6" selected>扩大搜索</option>
+                </select></label
+              >
+              <label
+                >发片间避让
+                <select id="strandSeparation">
+                  <option value="0" selected>允许重叠</option>
+                  <option value="1">弱 · 1</option>
+                  <option value="8">原权重 · 8</option>
+                </select></label
+              >
+              <label><input id="strandHold" type="checkbox" />留出 ±45° 验证</label>
+            </div>
             <div class="row">
               <button id="strandRun">六视图拟合 · 6 轮</button><small id="strandStatus"></small>
             </div>

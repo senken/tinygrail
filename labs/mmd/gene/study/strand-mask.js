@@ -116,6 +116,8 @@ function targets(image) {
   }
   return ref;
 }
+// Compare the back edge below the crown and above the shoulder crop.
+const profile = { right: 2, left: 4, start: 42, end: 177 };
 let gpu;
 export function sixEvaluator(image, index) {
   if (!gpu || gpu.gl.isContextLost())
@@ -129,17 +131,21 @@ export function sixEvaluator(image, index) {
       ref: targets(image),
       index,
       depth: true,
+      profile,
     });
   else gpu.setIndex(index);
   return gpu;
 }
-export function score(result, holdout) {
+export function score(result, holdout, fitProfile) {
   const train = holdout ? cardinal : all;
   const { iou, mismatch, labels } = result;
   return {
     ...result,
     train: train.reduce((s, i) => s + iou[i], 0) / train.length,
     check: (iou[1] + iou[3]) / 2,
-    loss: train.reduce((s, i) => s + mismatch[i] + 1.35 * labels[i], 0),
+    profileError: (result.edge * 512) / (2 * W * (profile.end - profile.start)),
+    loss:
+      train.reduce((s, i) => s + mismatch[i] + 1.35 * labels[i], 0) +
+      (fitProfile ? 1.2 * result.edge : 0),
   };
 }

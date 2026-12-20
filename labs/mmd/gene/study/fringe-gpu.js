@@ -59,7 +59,20 @@ void main(){
 }`;
 // Each output pixel stores counts of missing, excess and intersecting
 // pixels along one scanline. W < 256, so RGBA8 suffices, even on mobile.
-function compareRows(W, H) {
+function compareRows(W, H, profile) {
+  // The optional side-view metric uses the two first channels for the
+  // total XOR (at most W) and the distance between outermost pixels.
+  const scan = profile
+    ? `
+    float d=float(p.x==${profile.right}?k+1:${W}-k);
+    extent=max(extent,d*vec2(a,b)*step(.5,dst.a));`
+    : "";
+  const finish = profile
+    ? `
+    int y=p.y%${H};
+    bool sideView=(p.x==${profile.left}||p.x==${profile.right})&&y>=${profile.start}&&y<${profile.end};
+    sum.rg=vec2(sum.r+sum.g,sideView?abs(extent.x-extent.y):0.);`
+    : "";
   return `#version 300 es
 precision highp float;
 uniform highp sampler2D mask,goal;
@@ -67,14 +80,17 @@ out vec4 counts;
 void main(){
  ivec2 p=ivec2(gl_FragCoord.xy);
  vec4 sum=vec4(0.);
+ vec2 extent=vec2(0.);
  for(int k=0;k<${W};k++){
  int x=p.x*${W}+k;
  vec4 src=texelFetch(mask,ivec2(x,p.y),0);
  vec4 dst=texelFetch(goal,ivec2(x,p.y%${H}),0);
  float a=step(.5,src.r), b=step(.5,dst.r);
+ ${scan}
  float wrong=step(.1,dst.g)*step(.1,abs(dst.g-src.g));
  sum+=vec4((1.-a)*b,a*(1.-b),a*b,wrong)*step(.5,dst.a);
  }
+ ${finish}
  counts=sum/255.;
 }`;
 }
@@ -89,7 +105,18 @@ export function evaluator(index) {
   }
   return (gpu = maskEvaluator({ W, H, N, batch, vertex, paint, ref, index }));
 }
-export function maskEvaluator({ W, H, N, batch, vertex, paint, ref, index, depth = false }) {
+export function maskEvaluator({
+  W,
+  H,
+  N,
+  batch,
+  vertex,
+  paint,
+  ref,
+  index,
+  depth = false,
+  profile,
+}) {
   const gl = document
     .createElement("canvas")
     .getContext("webgl2", { antialias: false, powerPreference: "high-performance" });
@@ -116,7 +143,7 @@ export function maskEvaluator({ W, H, N, batch, vertex, paint, ref, index, depth
     return p;
   }
   const draw = program(vertex, paint),
-    reduce = program(quad, compareRows(W, H));
+    reduce = program(quad, compareRows(W, H, profile));
   const row = gl.getUniformLocation(draw, "row");
   gl.useProgram(draw);
   gl.uniform1i(gl.getUniformLocation(draw, "count"), batch);
@@ -213,6 +240,7 @@ export function maskEvaluator({ W, H, N, batch, vertex, paint, ref, index, depth
     if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error("GPU 遮罩比较失败");
     return list.map((_, i) => {
       let loss = 0;
+      let edge = 0;
       const mismatch = [],
         labels = [];
       const iou = Array.from({ length: N }, (v, j) => {
@@ -222,7 +250,8 @@ export function maskEvaluator({ W, H, N, batch, vertex, paint, ref, index, depth
           union = 0;
         for (let y = 0; y < H; y++) {
           const k = 4 * ((i * H + y) * N + j),
-            diff = pixels[k] + pixels[k + 1];
+            diff = pixels[k] + (profile ? 0 : pixels[k + 1]);
+          if (profile) edge += pixels[k + 1];
           loss += diff * (y > 139 ? 3 : 1) * (j === 0 ? 2 : 1);
           err += diff;
           wrong += pixels[k + 3];
@@ -233,7 +262,7 @@ export function maskEvaluator({ W, H, N, batch, vertex, paint, ref, index, depth
         labels.push(wrong);
         return intersect / union;
       });
-      return { loss, iou, mismatch, labels, mean: iou.reduce((s, v) => s + v, 0) / N };
+      return { loss, iou, mismatch, labels, edge, mean: iou.reduce((s, v) => s + v, 0) / N };
     });
   }
   return { evaluate, device, gl, setIndex };

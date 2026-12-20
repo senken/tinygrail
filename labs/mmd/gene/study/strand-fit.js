@@ -1,3 +1,4 @@
+import { intrusion } from "./outfit-depth.js";
 import { pattern, sweep, zero, propose, restraint } from "./radial-hair.js";
 import * as T from "three";
 import { score, sixEvaluator } from "./strand-mask.js";
@@ -148,7 +149,7 @@ function guard(lock, p) {
   for (let j = 0; j < lock.rows; j++)
     for (let k = 0; k < cols; k++) p[3 * (j * cols + k) + 2] += offsets[j];
 }
-const SEPARATION = 8;
+
 function regularity(lock, a) {
   let total = 0;
   const stride = 3 * cols,
@@ -247,29 +248,39 @@ export function capture(session, cards, groups, skin, settings) {
       g.computeBoundingSphere();
     });
   }
-  return { locks, fixed, original, rigs, baseline, apply, depth: session.depth };
+  return {
+    locks,
+    fixed,
+    original,
+    rigs,
+    baseline,
+    apply,
+    depth: session.depth,
+    field: settings?.field,
+  };
 }
 // Evaluate clearance without moving a vertex or changing a section width.
 // Quantize the expensive mesh depth lookup to the nearest two model units.
-function clearanceCost(depth) {
+function clearanceCost(depth, field) {
   const cache = new Map();
   return (lock, p) => {
-    if (lock.kind !== "face" && lock.kind !== "curl") return 0;
+    const contact = Math.max(0, intrusion(lock, p, field) + 4);
+    if (lock.kind !== "face" && lock.kind !== "curl") return 12 * contact ** 2;
     const { scale, position } = lock.mesh.parent;
-    let worst = 0;
+    let worst = contact;
     for (let row = 0; row < lock.rows; row++) {
       for (let col = 0; col < cols; col += 3) {
         const i = 3 * (cols * row + col);
         const x = Math.round((p[i] * scale.x) / 2) * 2,
           y = Math.round((p[i + 1] * scale.y + position.y) / 2) * 2;
-        if (lock.kind === "curl") {
+        if (lock.kind === "curl" && !field && y < -150) {
           const h = 226 - p[i + 1];
           if (h > 390)
             worst = Math.max(
               worst,
               (120 + 20 * smoothstep(h, 480, 525)) * smoothstep(h, 388, 481) - p[i + 2]
             );
-        } else if (y < 126 && Math.abs(x) < 136) {
+        } else if (y < 126 && y > -176 && Math.abs(x) < 136) {
           const key = x + 1024 * y;
           if (!cache.has(key)) cache.set(key, depth(x, y));
           worst = Math.max(worst, cache.get(key) + 3 - p[i + 2] * scale.z);
@@ -330,8 +341,7 @@ function fringeCost(strips) {
 // Limit folds on both edges as well as along the centre. A smooth
 // centreline alone can hide a reversal on the inside of a tight bend.
 function foldCost(lock, p) {
-  if (lock.kind !== "face" && lock.kind !== "curl") return 0;
-  const limit = lock.kind === "curl" ? 18 : 7,
+  const limit = lock.kind === "curl" ? 18 : lock.kind === "face" ? 7 : 34,
     stride = cols * 3;
   let cost = 0;
   const n = new V(),
@@ -358,7 +368,8 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
   const { locks, fixed, baseline, depth, rigs } = model,
     coeffs = rigs?.map(zero),
     pose = baseline.slice();
-  const clearance = clearanceCost(depth);
+  const separation = model.separation ?? 8;
+  const clearance = clearanceCost(depth, model.field);
   const fringe = [];
   if (rigs)
     locks.forEach((l, i) => {
@@ -369,6 +380,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
   const coarse = pack(fixed, locks, true),
     full = pack(fixed, locks, false);
   const gpu = sixEvaluator(image, full.index);
+  const evaluate = (v) => score(v, holdout, !!rigs);
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const signed = () => random() * 2 - 1;
   const sections = pose.map(slices);
@@ -377,7 +389,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
   function report(round) {
     gpu.setIndex(full.index);
     full.sync(pose);
-    const result = score(gpu.evaluate([full.buffer], canvas)[0], holdout);
+    const result = evaluate(gpu.evaluate([full.buffer], canvas)[0]);
     const overlaps = sections.reduce((s, v, i) => s + collision(v, sections, i), 0) / 2;
     progress({
       round,
@@ -385,9 +397,12 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
       coeffs: coeffs?.slice(),
       ...result,
       overlaps,
+      intrusion: model.field
+        ? Math.max(0, ...locks.map((l, i) => intrusion(l, pose[i], model.field)))
+        : null,
       cost:
         result.loss +
-        SEPARATION * overlaps +
+        separation * overlaps +
         (rigs ? fringeCost(fringe) : 0) +
         (coeffs?.reduce((s, c, i) => s + prior(i, pose[i], c), 0) || 0),
       trials,
@@ -404,7 +419,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
   for (const [r, scale] of [1, 0.82, 0.62, 0.42, 0.28, 0.17].entries()) {
     gpu.setIndex(coarse.index);
     coarse.sync(pose);
-    let best = score(gpu.evaluate([coarse.buffer])[0], holdout);
+    let best = evaluate(gpu.evaluate([coarse.buffer])[0]);
     for (let i = 0; i < locks.length; i++) {
       if (!active()) return;
       const lock = locks[i],
@@ -413,12 +428,13 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
       const central = rigs && lock.label === 1;
       const base =
         prior(i, pose[i], coeffs?.[i]) +
-        SEPARATION * collision(sections[i], sections, i) +
+        (separation ? separation * collision(sections[i], sections, i) : 0) +
         (central ? fringeCost(fringe) : 0);
       const candidates = [];
       function enqueue(raw, coeff) {
         const slice = slices(raw);
-        let penalty = prior(i, raw, coeff) + SEPARATION * collision(slice, sections, i);
+        let penalty =
+          prior(i, raw, coeff) + (separation ? separation * collision(slice, sections, i) : 0);
         if (central) {
           const strips = fringe.slice();
           strips[lock.id] = fringeSections(raw);
@@ -464,7 +480,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
           enqueue(raw);
         }
       }
-      const results = gpu.evaluate(buffers).map((v) => score(v, holdout));
+      const results = gpu.evaluate(buffers).map(evaluate);
       trials += results.length;
       let cost = best.loss + base;
       results.forEach((v, j) => {

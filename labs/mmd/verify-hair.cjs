@@ -15,14 +15,17 @@ async function verify(p) {
       contentType: "text/javascript",
       body: [
         'import * as fit from "./strand-fit.js?implementation";',
-        "export const optimize = fit.optimize;",
+        "export function optimize(model,image,canvas,progress,...rest){",
+        "window.testRounds=[];",
+        "return fit.optimize(model,image,canvas,result=>{window.testRounds[result.round]=result;progress(result)},...rest)}",
         "export function capture(...args){return window.testHair=fit.capture(...args)}",
       ].join("\n"),
     })
   );
-  const checkPattern = async () => {
-    const metrics = await p.evaluate(() => {
+  const checkPattern = async (round) => {
+    const metrics = await p.evaluate((round) => {
       const { locks, rigs, baseline } = window.testHair;
+      const result = window.testRounds?.[round];
       let rows = 0,
         width = 0,
         plane = 0,
@@ -31,7 +34,9 @@ async function verify(p) {
         const p = lock.mesh.geometry.attributes.position.array,
           b = baseline[i],
           rig = rigs[i];
-        for (let k = 0; k < 39; k++) root = Math.max(root, Math.abs(p[k] - b[k]));
+        const angle = rig.a + rig.yaw * (result?.coeffs[i][6] ?? 0);
+        // Searching the meridian rotates the root section about its centre.
+        for (let k = 18; k < 21; k++) root = Math.max(root, Math.abs(p[k] - b[k]));
         for (const [j, point] of rig.points.entries()) {
           rows++;
           const k = j * 39,
@@ -41,20 +46,25 @@ async function verify(p) {
           plane = Math.max(
             plane,
             Math.abs(p[m + 1] - b[m + 1]),
-            Math.abs((p[m] - b[m]) * Math.cos(rig.a) - (p[m + 2] - b[m + 2]) * Math.sin(rig.a))
+            Math.abs(
+              (p[m] - p[18]) * Math.cos(angle) -
+                (p[m + 2] - p[20]) * Math.sin(angle) -
+                (point.across - rig.points[0].across)
+            )
           );
         }
       }
-      return { count: locks.length, rows, width, plane, root };
-    });
+      return { count: locks.length, rows, width, plane, root, intrusion: result?.intrusion };
+    }, round);
+    if (round != null) assert.equal(metrics.intrusion, 0);
     assert.equal(metrics.count, 40);
     assert.equal(metrics.root, 0);
     assert.ok(metrics.width < 0.0001 && metrics.plane < 0.0001, JSON.stringify(metrics));
     return metrics;
   };
-  // Use the rendered front buffers. Measure in local units to exclude
+  // Use the rendered strip buffers. Measure in local units to exclude
   // group scaling and calculate the actual tangent, including root lean.
-  const checkFront = async () => {
+  const checkStrips = async () => {
     const metrics = await p.evaluate(() => {
       const { locks, rigs } = window.testHair;
       const spans = [],
@@ -64,7 +74,8 @@ async function verify(p) {
         flips = 0,
         count = 0;
       for (const [i, lock] of locks.entries()) {
-        if (lock.kind !== "face" && lock.kind !== "curl") continue;
+        if (!lock.mesh.userData.paint.userData.flatAtlas)
+          throw Error("Missing straight texture " + i);
         count++;
         const geo = lock.mesh.geometry,
           { uv, position: p } = geo.attributes,
@@ -115,7 +126,7 @@ async function verify(p) {
       }
       return { spans, yaw, count, flips, turn, shear };
     });
-    assert.equal(metrics.count, 13);
+    assert.equal(metrics.count, 40);
     assert.deepEqual(metrics.yaw, [-27, -19, 27]);
     assert.equal(metrics.flips, 0);
     assert.ok(metrics.turn < 10 && metrics.shear < 0.0002, JSON.stringify(metrics));
@@ -230,8 +241,22 @@ async function verify(p) {
       await b.click();
       // Recount the visible mask entirely on CPU. Exclude grey ignored areas.
       const percent = await p.evaluate((hold) => {
-        const scores = Array.from(document.querySelectorAll("#strandViews canvas"), (el) => {
+        let edges = 0;
+        const scores = Array.from(document.querySelectorAll("#strandViews canvas"), (el, view) => {
           const d = el.getContext("2d").getImageData(0, 0, el.width, el.height).data;
+          if (view === 2 || view === 4) {
+            for (let y = 42; y < 177; y++) {
+              let model = 0,
+                target = 0;
+              for (let x = 0; x < el.width; x++) {
+                const red = d[4 * (x + y * el.width)],
+                  distance = view === 2 ? x + 1 : el.width - x;
+                if (red === 69 || red === 235) model = Math.max(model, distance);
+                if (red === 69 || red === 46) target = Math.max(target, distance);
+              }
+              edges += Math.abs(model - target);
+            }
+          }
           let both = 0,
             union = 0;
           for (let k = 0; k < d.length; k += 4) {
@@ -240,16 +265,44 @@ async function verify(p) {
           }
           return both / union;
         });
+        const error = ((edges * 512) / (2 * 135 * 192)).toFixed(2);
+        if (!document.getElementById("strandStats").innerText.includes(error + " px"))
+          throw Error("Incorrect rear edge error: " + error);
         const train = hold ? scores.filter((v, k) => k !== 1 && k !== 3) : scores;
         return ((100 * train.reduce((a, b) => a + b, 0)) / train.length).toFixed(2);
       }, hold);
       assert.ok((await b.textContent()).includes(percent + "%"));
-      const metrics = await checkPattern();
-      const front = await checkFront();
+      const metrics = await checkPattern(i);
+      const front = await checkStrips();
       if (i === 6) console.log(metrics, front);
       console.log(i, await p.innerText("#strandStats"));
     }
     assert.match(await p.innerText("#strandStatus"), /1920/);
+    const profile = await p.evaluate(() => {
+      const { locks } = window.testHair;
+      return locks
+        .filter((l) => l.kind === "tuft" || (l.kind === "curl" && l.id === 7))
+        .map(({ mesh }) => {
+          const a = mesh.geometry.attributes.position,
+            k = a.count - 7;
+          const dy = a.getY(k) - a.getY(6),
+            dz = a.getZ(k) - a.getZ(6);
+          let bend = 0;
+          for (let j = 6; j <= k; j += 13)
+            bend = Math.max(
+              bend,
+              Math.abs((a.getZ(j) - a.getZ(6)) * dy - (a.getY(j) - a.getY(6)) * dz) /
+                Math.hypot(dy, dz)
+            );
+          return { bend, dz };
+        });
+    });
+    assert.equal(profile.length, 3);
+    assert.ok(
+      profile[0].bend > 25 && profile[1].bend > 25 && profile[2].dz > 100,
+      JSON.stringify(profile)
+    );
+    console.log("Profile", profile);
     await p.click("#fringeOnly");
     await p.click('[data-shot="detail"]');
     await p.click('[data-yaw="90"]');
@@ -272,12 +325,32 @@ async function verify(p) {
     await p.click("#straightUV");
     assert.ok(temple === (await render()));
     await p.selectOption("#lockSelect", "all");
+    const expanded = await render();
+    const pattern = () => p.locator("#patternView").evaluate((el) => el.toDataURL());
+    const radial = await pattern();
+    await p.click("#sideProfile");
+    assert.ok(radial !== (await pattern()));
+    assert.ok(expanded === (await render()));
+    await p.click("#sideProfile");
+    await p.click("#flatAtlas");
+    assert.ok(expanded !== (await render()));
+    await p.click("#flatAtlas");
+    assert.ok(expanded === (await render()));
+    assert.equal(await p.locator("#strandRounds button").count(), 7);
     await p.click("#strandViews button:nth-child(4)");
     assert.equal(await p.inputValue("#hairAngle"), "-45");
   }
   await p.click("#reset");
   assert.ok(!(await p.isVisible("#strandResults")));
   assert.ok(initial === (await render()));
+  assert.equal(await p.inputValue("#strandSeparation"), "0");
+  assert.equal(await p.inputValue("#bendDirections"), "1.6");
+  await p.selectOption("#bendDirections", "0");
+  assert.ok(await p.evaluate(() => window.testHair.rigs.every((r) => r.yaw === 0)));
+  await p.selectOption("#strandSeparation", "8");
+  await p.click("#reset");
+  assert.equal(await p.inputValue("#strandSeparation"), "0");
+  assert.equal(await p.inputValue("#bendDirections"), "1.6");
   // Reset a running job, then run the previous solver on the same page.
   await p.click("#strandRun");
   await p.selectOption("#hairMethod", "split");

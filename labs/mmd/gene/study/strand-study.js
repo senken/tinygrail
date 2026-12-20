@@ -1,5 +1,5 @@
 import * as T from "three";
-import { sample, zero } from "./radial-hair.js";
+import { sample, zero, meridian } from "./radial-hair.js";
 import { capture, optimize } from "./strand-fit.js";
 
 export function strandStudy(image, groups, cards, skin, preview) {
@@ -40,8 +40,13 @@ export function strandStudy(image, groups, cards, skin, preview) {
       percent(value.train) +
       ($("strandHold").checked ? " · 留出 ±45° " : " · 其中 ±45° ") +
       percent(value.check) +
-      " · 截面重叠惩罚 " +
-      value.overlaps.toFixed(1);
+      " · 两侧后缘平均偏差 " +
+      value.profileError.toFixed(2) +
+      " px · 截面接近量 " +
+      value.overlaps.toFixed(1) +
+      (value.intrusion == null
+        ? ""
+        : " · 身体及服装最大侵入 " + value.intrusion.toFixed(1) + "（顶点采样）");
     Array.from($("strandRounds").children).forEach((b, k) => b.classList.toggle("active", k === i));
     preview();
   }
@@ -63,7 +68,7 @@ export function strandStudy(image, groups, cards, skin, preview) {
     $("strandResults").hidden = true;
     $("strandStatus").textContent = "";
   }
-  $("strandHold").oninput = reset;
+  $("strandHold").oninput = $("strandSeparation").oninput = reset;
   $("fringeOnly").oninput = () => {
     if ($("fringeOnly").checked) $("lockSelect").value = "all";
   };
@@ -83,6 +88,7 @@ export function strandStudy(image, groups, cards, skin, preview) {
     $("gpuRun").disabled = true;
     try {
       model = capture(current, cards, groups, skin(), settings);
+      if (settings) model.separation = +$("strandSeparation").value;
       await optimize(
         model,
         image,
@@ -153,12 +159,20 @@ export function strandStudy(image, groups, cards, skin, preview) {
         : i;
       const rig = model.rigs[index];
       const lock = model.locks[index];
-      draw($("patternView"), rig, coeffs?.[index] || zero(), lock);
+      draw(
+        $("patternView"),
+        rig,
+        coeffs?.[index] || zero(),
+        lock,
+        $("sideProfile").checked ? model.baseline[index] : null
+      );
       $("patternInfo").textContent =
         (triple ? "中央三片" : model.locks.length + " 片") +
         " · " +
         rig.title +
-        (rig.lean != null ? " · 方位 " + Math.round((rig.a * 180) / Math.PI) + "°" : "") +
+        (" · 方位 " +
+          Math.round((meridian(rig, coeffs?.[index] || zero()) * 180) / Math.PI) +
+          "°") +
         " · 虚线为初始值，实线为当前值";
     },
     connect(session, busy, config) {
@@ -232,7 +246,28 @@ function flatView(mesh, rows) {
   flatViews.set(uv, view);
   return view;
 }
-function draw(canvas, rig, coeff, lock) {
+// Project the actual centre vertices into a side view. Width, texture
+// and twist do not contribute. Both poses share a single uniform scale.
+function sideLines(rest, lock) {
+  const lines = [rest, lock.mesh.geometry.attributes.position.array].map((a) =>
+    lock.frames.map((_, j) => [-a[39 * j + 20], -a[39 * j + 19]])
+  );
+  const bounds = [0, 1].map((axis) => {
+    const v = lines.flat().map((p) => p[axis]);
+    const lo = Math.min(...v),
+      hi = Math.max(...v);
+    return { center: (lo + hi) / 2, size: hi - lo };
+  });
+  const scale = Math.min(164 / Math.max(bounds[0].size, 1), 195 / Math.max(bounds[1].size, 1));
+  return lines.map((line) =>
+    line.map(([x, y]) => [
+      300 + scale * (x - bounds[0].center),
+      149 + scale * (y - bounds[1].center),
+    ])
+  );
+}
+function draw(canvas, rig, coeff, lock, rest) {
+  const profile = rest && sideLines(rest, lock);
   const g = canvas.getContext("2d"),
     rows = sample(rig, coeff),
     base = rig.points;
@@ -245,10 +280,11 @@ function draw(canvas, rig, coeff, lock) {
     start = Math.min(0, ...radii),
     span = Math.max(1, Math.max(...radii) - start);
   const turn = Math.max(0.1, ...[...rows, ...base].map((p) => Math.abs(p.spin)));
+  const textured = rig.lean != null || lock.mesh.userData.paint.userData.flatAtlas;
   const y = (i) => 48 + (201 * i) / (rows.length - 1);
   for (const [j, title] of [
-    rig.lean != null ? "展开纹理" : "展开轮廓",
-    "径向弯曲",
+    textured ? "展开纹理" : "展开轮廓",
+    profile ? "90° 中线" : "径向弯曲",
     "扭转角度",
   ].entries()) {
     const x = 100 + j * 200;
@@ -261,8 +297,8 @@ function draw(canvas, rig, coeff, lock) {
     g.lineTo(x, 253);
     g.stroke();
   }
-  if (rig.lean != null) {
-    const w = lock.kind === "curl" ? 76 : 122;
+  if (textured) {
+    const w = lock.kind === "curl" ? 76 : rig.lean != null ? 122 : 44;
     g.drawImage(flatView(lock.mesh, rows), 100 - w / 2, 48, w, 202);
   } else {
     g.beginPath();
@@ -279,12 +315,14 @@ function draw(canvas, rig, coeff, lock) {
     for (const axis of [0, 1]) {
       g.strokeStyle = i ? (axis ? "#ffbc71" : "#73e2dc") : "#9eaecb";
       g.beginPath();
-      seq.forEach((p, j) =>
-        g.lineTo(
-          axis ? 500 + (85 * p.spin) / turn : 300 + 80 * ((2 * (p.r - start)) / span - 1),
-          y(j)
-        )
-      );
+      if (!axis && profile) profile[i].forEach(([x, y]) => g.lineTo(x, y));
+      else
+        seq.forEach((p, j) =>
+          g.lineTo(
+            axis ? 500 + (85 * p.spin) / turn : 300 + 80 * ((2 * (p.r - start)) / span - 1),
+            y(j)
+          )
+        );
       g.stroke();
     }
   }
@@ -295,7 +333,7 @@ function draw(canvas, rig, coeff, lock) {
   g.fillStyle = "#acbefa";
   g.fillText("最宽 " + Math.round(2 * Math.max(...rows.map((p) => p.w))), 100, 285);
   g.fillStyle = "#73e2dc";
-  g.fillText(extent(rows.map((p) => p.r)), 300, 285);
+  g.fillText(profile ? "← 面朝左" : extent(rows.map((p) => p.r)), 300, 285);
   g.fillStyle = "#ffbc71";
   g.fillText(
     extent(

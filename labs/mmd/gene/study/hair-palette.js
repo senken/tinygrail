@@ -8,12 +8,21 @@ const midtones = {
   waves: [85, 85, 85, 83, 91, 111],
   wisps: [95, 95, 91, 96, 102, 110],
 };
-export function hairPalette(groups) {
+// The flat atlas has its own value gradient baked into the long strokes.
+// Estimate the paper colour by UV, so the omitted highlight band survives.
+const flatProfile = `
+      float v=vMapUv.y*887.;
+      float slot=floor(vMapUv.x*6.);
+      float lift=slot<3.?0.:30.+9.*(slot-3.);
+      mid=55.+25.*smoothstep(25.,118.,v)+20.*smoothstep(155.,655.,v)
+          +lift*smoothstep(412.,757.,v);
+`;
+export function hairPalette(groups, flat) {
   const enabled = { value: true };
   const seen = new Set();
-  for (const [name, values] of Object.entries(midtones)) {
-    for (const m of groups[name].children) {
-      const material = m.userData.paint;
+  for (const [name, values] of Object.entries({ ...midtones, flat: midtones.bangs })) {
+    const paints = name === "flat" ? [flat] : groups[name].children.map((m) => m.userData.paint);
+    for (const material of paints) {
       if (seen.has(material)) continue;
       seen.add(material);
       material.customProgramCacheKey = () => "whale-hair-" + name;
@@ -38,7 +47,9 @@ export function hairPalette(groups) {
       float mid=mix(lightProfile[n],lightProfile[n+1],smoothstep(0.,1.,fract(t)));
       vec3 rgb=sRGBTransferOETF(vec4(diffuseColor.rgb,1.)).rgb;
       float light=dot(rgb,vec3(.2126,.7152,.0722))*255.;
+      ${name === "flat" ? flatProfile : ""}
       float delta=light-mid;
+      ${name === "flat" ? "delta*=mix(.66,1.,smoothstep(0.,18.,delta));" : ""}
       ${name === "crown" ? "delta=min(delta,0.)+.42*max(delta,0.);" : ""}
       vec3 base=mix(vec3(67.,83.,158.),vec3(88.,128.,211.),smoothstep(315.,1000.,hairDrop));
       vec3 ink=vec3(20.,24.,62.);

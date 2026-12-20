@@ -1,3 +1,5 @@
+import { outfitDepth } from "./gene/study/outfit-depth.js";
+import { flatAtlas } from "./gene/study/flat-atlas.js";
 import { strandStudy } from "./gene/study/strand-study.js";
 import { hairPalette } from "./gene/study/hair-palette.js";
 import { forkEnds, ribbonHair } from "./gene/study/ribbon-hair.js";
@@ -587,13 +589,16 @@ async function startHair() {
   six.src = "gene/study/whale-hair-six.png";
   const atlas = new Image();
   atlas.src = "gene/study/locks.png";
-  await Promise.all([sheet.decode(), six.decode(), atlas.decode()]);
+  const straight = new Image();
+  straight.src = "gene/study/locks-flat.png";
+  await Promise.all([sheet.decode(), six.decode(), atlas.decode(), straight.decode()]);
+  const flat = flatAtlas(straight);
   const { root, groups, resize, conform } = hairStudy(sheet);
   const applyCards = hairCards(six, groups);
   const split = splitHair(atlas, groups);
   const ribbons = ribbonHair(groups);
   const fork = forkEnds(ribbons.cards);
-  const palette = hairPalette(groups);
+  const palette = hairPalette(groups, flat.material);
   const strands = strandStudy(
     six,
     groups,
@@ -601,7 +606,9 @@ async function startHair() {
     () => parts.filter((p) => p.skin).map((p) => p.mesh),
     preview
   );
-  let body;
+  let body,
+    field,
+    outfitReady = false;
   async function loadOutfit() {
     const { scene: original } = await new GLTFLoader().loadAsync("astra.glb");
     const parts = [];
@@ -642,7 +649,7 @@ async function startHair() {
     model.position.y = 226 - (1094 - 87) * scale;
     body = model;
     root.add(model);
-    preview();
+    field = outfitDepth(model);
   }
   const shots = {
     detail: [465, 180],
@@ -802,6 +809,7 @@ async function startHair() {
     $("stand").disabled = !!dressed;
     const radial = $("hairMethod").value === "radial";
     $("ribbons").parentElement.hidden = radial;
+    $("bendDirections").parentElement.hidden = $("strandSeparation").parentElement.hidden = !radial;
     $("alignHair").parentElement.hidden = radial;
     $("fork").closest(".row").hidden = radial;
     const enabled = radial || $("ribbons").checked,
@@ -820,10 +828,12 @@ async function startHair() {
         enabled,
         $("hairMethod").value,
         $("hairBend").value,
+        $("bendDirections").value,
         $("hairGap").value,
         $("searchFringe").checked,
       ].join()
     );
+    flat.restore();
     resize(length, $("alignHair").checked);
     ribbons(enabled, radial ? 0 : twist, radial ? 0 : turns, length, $("alignHair").checked);
     conform(currentSkull);
@@ -852,8 +862,18 @@ async function startHair() {
     if (next !== session) resetGPU(next);
     strands.connect(
       enabled && method === "split" ? next : null,
-      job,
-      radial ? { length, twist, turns, bend, gap: +$("hairGap").value } : null
+      job || !outfitReady,
+      radial
+        ? {
+            length,
+            twist,
+            turns,
+            bend,
+            field,
+            directions: +$("bendDirections").value,
+            gap: +$("hairGap").value,
+          }
+        : null
     );
     const fringe = next?.baseline;
     $("fringeScore").textContent = fringe
@@ -868,6 +888,9 @@ async function startHair() {
     $("fork").disabled = !enabled;
     $("forkValue").value = $("fork").value + "%";
     fork(enabled, radial ? 0 : +$("fork").value / 100);
+    $("flatAtlas").disabled = !$("straightUV").checked;
+    if (radial && $("straightUV").checked && $("flatAtlas").checked)
+      flat.apply([...next.pieces, ...ribbons.cards]);
     palette($("matchHair").checked);
     root.traverse((o) => {
       if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;
@@ -939,6 +962,7 @@ async function startHair() {
   if (query.has("yaw") && Number.isFinite(+query.get("yaw")))
     $("hairAngle").value = query.get("yaw");
   $("zones").checked = query.get("zones") === "1";
+  $("sideProfile").checked = query.get("profile") === "1";
   $("fringeOnly").checked = query.get("fringe") === "1";
   preview();
   const lock = query.get("lock");
@@ -952,14 +976,17 @@ async function startHair() {
     $("solo").checked = true;
     preview();
   }
-  loadOutfit().catch((e) => {
-    $("bodyInfo").textContent = "服装加载失败";
-    console.error(e);
-  });
   $("reset").addEventListener("click", () => {
     shot = "hair";
     preview();
   });
+  await loadOutfit().catch((e) => {
+    $("bodyInfo").textContent = "服装加载失败";
+    console.error(e);
+  });
+  outfitReady = true;
+  strands.reset();
+  preview();
   if (query.get("elastic") === "1") {
     await $("gpuRun").onclick();
     if (rounds.length !== 7) return;
@@ -1546,6 +1573,8 @@ async function run() {
     $("mix").value = 100;
     $("hairMethod").value = "radial";
     $("lockSelect").value = "all";
+    $("strandSeparation").value = "0";
+    $("bendDirections").value = "1.6";
     for (const el of $("hairPanel").querySelectorAll("input")) {
       if (el.type === "checkbox") el.checked = el.defaultChecked;
       else el.value = el.defaultValue;

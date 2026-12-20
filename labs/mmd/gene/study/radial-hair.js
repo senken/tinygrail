@@ -31,8 +31,8 @@ const patterns=[
  [12,-5,94,[[-11,61,5,-2],[11,130,28,-6],[70,171,57,-24],[131,177,59,-24],[184,159,47,-20],[218,138,25,-13],[234,111,.35,3]]],
  [99,-121,-125,[[16,18,5,25],[42,88,45,26],[91,143,71,32],[150,154,68,39],[193,151,52,58],[243,145,34,77],[282,135,33,81],[311,110,21,71],[324,75,.35,55]]],
  [103,-50,-129,[[4,41,7,27],[34,109,41,30],[107,164,64,31],[185,166,63,31],[263,151,45,50],[310,130,43,40],[338,78,29,19],[352,49,.35,9]]],
- [101,-32,-189,[[185,136,3,9],[240,164,23,18],[307,145,35,26],[366,106,33,46],[406,80,32,69],[449,101,30,100],[480,112,24,139],[502,90,13,169],[505,54,.35,190]]],
- [94,-2,-146,[[201,150,3,0],[265,184,21,-14],[327,166,31,-30],[386,128,25,-53],[438,121,21,-102],[463,133,12,-147],[470,161,.35,-180]]]
+ [36,135,4,[[185,105,3,3],[239,148,23,-5],[304,170,30,-10],[350,131,28,-9],[388,113,26,-6],[434,191,26,-4],[471,218,22,-5],[498,205,15,5],[503,178,.35,25]]],
+ [154,-140,-192,[[201,65,3,110],[265,90,18,119],[328,71,22,123],[379,43,22,125],[414,4,17,122],[436,-6,10,112],[443,23,.35,102]]]
 ];
 
 function front(lock, piece, settings, depth) {
@@ -90,53 +90,73 @@ function rear(lock, { length, bend, twist, turns }) {
   const slot = id % (fine ? 2 : 11),
     inner = !fine && slot < 6,
     j = inner || fine ? slot : slot - 6;
-  const angle = fine ? [85, 73][j] : inner ? 7.7 + j * 15.45 : 9 + j * 17.7;
+  const temple = inner && j === 5;
+  const angle = fine ? [74, 16][j] : temple ? 87 : inner ? 6.3 + j * 13.5 : 7 + j * 17.35;
   const a = PI - (sign * angle * PI) / 180;
   const end = fine
     ? [866, 753][j]
     : inner
       ? [952, 980, 945, 907, 911, 859][j]
       : [1017, 965, 991, 937, 907][j];
-  const start = fine ? 107 + j * 70 : inner ? 42 : -16;
-  const phase = (inner ? 0.7 : 0) + 0.53 * j + 0.09 * sign;
+  const start = fine ? 106 + j * 55 : temple ? 0 : inner ? 33 : -22;
+  // Incline the temple and outermost sheets towards the back. Their
+  // roots meet the side fringe and their tips clear the sleeve.
+  const drift = temple ? 0.29 : !fine && angle > 70 ? 0.16 : 0;
+  const phase = (inner ? 0.7 : 0) + 0.65 * j + 0.09 * sign;
   const points = lock.frames.map(({ t }) => {
     const h = lerp(start, end, t),
       f = ease(h, 251, 813);
     const s = ease(h, 260, 520);
-    const dome =
-      (inner ? 199 : 198 + 7 * ease(h, -6, 52) + 16 * ease(h, 76, 189)) -
-      16 * sin(a) ** 2 +
-      (inner ? 14 : 12) * cos(a) ** 2 * ease(h, 83, 169) * (1 - ease(h, 183, 326)) -
-      (fine ? 34 * (1 - ease(t, 0.02, 0.18)) : 0);
-    const root = dome * Math.sqrt(max(0.015, 1 - ((min(h, 177) - 177) / 205) ** 2));
-    const fan = (inner ? 97 : 124) + (fine ? 32 : 0) + sin(a) ** 2 * 32;
+    // A rounded occiput and a separate, fine loop traced in profile.
+    // Keep the slower outer waves behind the shoulder rather than fanning
+    // out over the sleeve. Blend the root cap into the fall before twisting.
+    const back = cos(a) ** 2;
+    const dome = (temple ? 192 : inner ? 181 : 195) + (inner ? 50 : 48) * back;
+    const root =
+      dome * Math.sqrt(max(0.01, 1 - ((min(h, 169) - 169) / 196) ** 2)) -
+      10 * (1 - ease(h, 4, 81)) -
+      (temple ? 29 * (1 - ease(h, 55, 161)) : 0);
+    const fan = (inner ? 80 : 101) + 54 * (1 - back) + (fine ? 35 : 0);
     const wave =
-      (inner ? 15 : fine ? 45 : 27) * s * sin((tau * (h - 303)) / (fine ? 266 : 350) + phase);
+      (inner ? 13 : fine ? 27 : 21) * s * sin((tau * (h - 306)) / (fine ? 285 : 395) + phase);
     const hook = ease(t, inner ? 0.77 : 0.8, 1);
     const inward = (inner ? 27 : 58) * sin(hook * 2.29);
     const r =
       root +
-      fan * f +
+      fan * f -
+      (fine ? 0 : 14) * back * ease(h, 235, 355) * (1 - ease(h, 389, 510)) +
+      (fine ? 61 : inner ? 49 : 77) *
+        ease(h, 238, 444) *
+        (1 - ease(h, 466, 669)) *
+        (1 - back) ** 1.6 +
       (wave - inward) * bend +
-      (fine && j === 0
-        ? 17 * sin(tau * t * 2.5) * ease(t, 0, 0.16) * (1 - ease(t, 0.21, 0.38))
+      (fine
+        ? (j === 0 ? 48 : 59) *
+            sin((tau * (h - (j === 0 ? 246 : 298))) / 333) *
+            ease(h, 255, 328) *
+            (1 - ease(h, 406, 534)) -
+          25 * (1 - ease(t, 0, 0.17))
         : 0);
-    const drop = h - (inner ? 18 : 36) * ease(t, 0.938, 1);
-    const peak = fine ? 16 : inner ? 60 : 63;
+    // Leave a positive descent rate even for the shortest wisp.
+    const drop = h - (inner ? 18 : fine ? 21 : 34) * ease(t, 0.885, 1);
+    const peak = fine ? 13 : temple ? 67 : inner ? 60 : 64;
     const w =
       0.32 +
       peak *
-        (0.6 + 0.4 * s) *
-        (0.07 + 0.93 * ease(t, 0, fine ? 0.24 : 0.18)) *
+        (0.74 + 0.26 * s) *
+        (0.08 + 0.92 * ease(t, 0, fine ? 0.24 : 0.073)) *
         (1 - ease(t, 0.724, 1) ** 1.25);
     const spin =
       sign *
       twist *
       (inner
         ? 0.31 * s * sin(tau * t + phase)
-        : tau * turns * (fine ? 0.86 : 0.69) * ease(t, fine ? 0.16 : 0.4, 1) +
-          0.23 * s * sin(10 * t + phase));
-    const across = sign * (inner ? 34 : j === 0 ? -40 : 57) * ease(t, 0.84, 1);
+        : tau * turns * (fine ? 0.59 : 0.5) * ease(t, fine ? 0.37 : 0.43, 1) +
+          (fine ? 0.08 : 0.23) * s * sin(10 * t + phase) +
+          (fine ? 0.72 : 0));
+    const across =
+      sign *
+      (drift * (h - 165) + (temple ? 0 : inner ? 18 : j === 0 ? -23 : 31) * ease(t, 0.82, 1));
     return { t, h: drop + (length - 1) * max(0, drop - 352), r, spin, across, w };
   });
   return {
@@ -148,18 +168,21 @@ function rear(lock, { length, bend, twist, turns }) {
   };
 }
 function tuft(lock, settings) {
+  // A negative X displacement towards the tip must also move forward
+  // (+Z). Leave the plane oblique to the -45 degree inspection camera.
+  const a = PI * 0.697;
   const points = lock.frames.map(({ t }) => {
     const b = lerp(-0.35, PI * 0.97, t);
     return {
       t,
       across: 0,
       h: -23 - 85 * sin(b),
-      r: 76 * cos(b) - 52,
-      w: 0.32 + 10 * (1 - ease(t, 0.61, 1)),
-      spin: settings.twist * (0.91 + 0.18 * sin(6 * t)),
+      r: (83 * cos(b) - 61) / sin(a),
+      w: 0.32 + 12 * (1 - ease(t, 0.61, 1)),
+      spin: settings.twist * (1.52 + 0.12 * sin(t * 6)),
     };
   });
-  return { points, a: PI * 0.395, side: 1, z: 70, title: "呆毛" };
+  return { points, a, side: 1, z: 48, title: "呆毛" };
 }
 
 export function pattern(lock, source, settings, depth) {
@@ -170,7 +193,7 @@ export function pattern(lock, source, settings, depth) {
     : short || lock.kind === "curl"
       ? front(lock, source, settings, depth)
       : rear(lock, settings);
-  const range = short ? 6 : hook ? 13 : lock.kind === "curl" ? 10 : 22;
+  const range = short ? 6 : hook ? 10 : lock.kind === "curl" ? 15 : 22;
   const roll =
     (short ? (lock.id < 3 ? 0.18 : 0.13) : hook ? 0.2 : lock.kind === "curl" ? 0.21 : 0.39) *
     abs(settings.twist);
@@ -179,9 +202,23 @@ export function pattern(lock, source, settings, depth) {
     // Three overlapping low-frequency modes per channel. Zero at the root.
     p.basis = [0.31, 0.63, 0.97].map((v) => f * Math.exp(-0.5 * ((p.t - v) / 0.192) ** 2));
   }
-  return { ...rig, range, roll };
+  const yaw = short
+    ? 0
+    : hook
+      ? 2
+      : lock.kind === "curl"
+        ? lock.id === 7
+          ? 9
+          : 6
+        : lock.kind === "wisps"
+          ? 11
+          : 5;
+  return { ...rig, range, roll, yaw: (rig.side * yaw * PI * (settings.directions ?? 1)) / 180 };
 }
-export const zero = () => [0, 0, 0, 0, 0, 0];
+export const zero = () => [0, 0, 0, 0, 0, 0, 0];
+export function meridian(rig, coeff) {
+  return rig.a + rig.yaw * coeff[6];
+}
 export function sample(rig, coeff) {
   return rig.points.map((p) => {
     const [u, v, w] = p.basis;
@@ -198,10 +235,17 @@ export function sample(rig, coeff) {
 export function sweep(rig, coeff) {
   const rows = sample(rig, coeff),
     data = new Float32Array(rows.length * cols * 3);
-  const s = sin(rig.a),
-    c = cos(rig.a);
-  const lean = rig.lean || 0,
-    g = hypot(1, lean);
+  // Pivot the complete bend plane around its root, preserving section
+  // length and orthogonality at every row, including the first one.
+  const a = meridian(rig, coeff),
+    s = sin(a),
+    c = cos(a);
+  const root = rows[0],
+    ds = sin(rig.a) - s,
+    dc = cos(rig.a) - c;
+  const ox = ds * root.r + dc * root.across;
+  const oz = dc * root.r - ds * root.across + (rig.z || 0);
+
   let k = 0;
   for (let j = 0; j < rows.length; j++) {
     const { r, h, across, w, spin } = rows[j];
@@ -209,11 +253,13 @@ export function sweep(rig, coeff) {
       after = rows[min(rows.length - 1, j + 1)];
     const dh = after.h - before.h,
       dr = after.r - before.r;
+    const lean = rig.lean ?? (dh ? (after.across - before.across) / dh : 0);
+    const g = hypot(1, lean);
     const norm = hypot(dh * g, dr);
     const f = norm ? sin(spin) / norm : 0;
-    const x = s * r + c * across,
+    const x = s * r + c * across + ox,
       y = 226 - h,
-      z = c * r - s * across + (rig.z || 0);
+      z = c * r - s * across + oz;
     const transverse = norm ? cos(spin) : 1;
     const uAxis = (transverse - lean * dr * f) / g;
     const dx = c * uAxis + s * dh * g * f,
@@ -232,6 +278,10 @@ export function propose(rig, coeff, round, pair, step) {
   const next = coeff.slice();
   // Alternate pure bend, pure twist and coupled changes in each batch.
   const k = (pair + round) % 3;
+  if (pair === 3 && rig.yaw) {
+    next[6] = clamp(next[6] + step, -1.35, 1.35);
+    return next;
+  }
   if (!rig.roll) {
     if (pair < 3) next[k] = clamp(next[k] + step, -1.35, 1.35);
     else for (let j = 0; j < 3; j++) next[j] = clamp(next[j] + 0.5 * step, -1.35, 1.35);
