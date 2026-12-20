@@ -149,6 +149,11 @@ async function run(p, job, directory, base) {
       assert.ok(v.topology && v.traces.length && v.rounds.length === 3, "缺失卷梢匹配或迭代");
       assert.ok(v.views.every((row) => row.i === 0 || row.i === 6));
       for (const t of v.traces.filter((t) => t.rebuilt)) {
+        const q = v.final.errors.find((x) => x.i === t.i).quality;
+        assert.ok(
+          q.fold === 0 && q.normal <= 22 && q.rail <= 30 && q.jump <= 14 && q.center <= 20,
+          t.name + " 平滑性未通过"
+        );
         assert.ok(
           v.final.errors.find((x) => x.i === t.i).center <= t.maxCenter,
           "局部中轴误差过大"

@@ -162,6 +162,56 @@ async function verify(p) {
     return metrics;
   };
   await p.goto("http://127.0.0.1:4178/contour.html");
+  const [smooth, sharp, dense] = await p.evaluate(async () => {
+    const { auditTip, crease } = await import("./gene/study/curl-quality.js");
+    const { Vector3 } = await import("three");
+    const { project } = await import("./gene/study/curl-trace.js");
+    const lock = { mesh: { parent: { scale: new Vector3(1, 1, 1), position: new Vector3() } } };
+    // Identical straight spines. One section turns edge-on gradually,
+    // the other makes the same turn abruptly, even at triple density.
+    function check(smooth, density) {
+      const rows = 60 * density;
+      const p = new Float32Array((rows + 1) * 39);
+      for (let j = 0; j <= rows; j++) {
+        const t = j / rows;
+        const angle = (Math.PI / 2) * (smooth ? t : Math.min(1, Math.max(0, (t - 0.5) * 15)));
+        for (let k = 0; k < 13; k++) {
+          const x = 1.4 * (k - 6);
+          p.set([x * Math.cos(angle), -120 * t, x * Math.sin(angle)], j * 39 + k * 3);
+        }
+      }
+      const q = auditTip(lock, p, rows);
+      const line = project(lock, p, true);
+      return { axis: q.center, defect: crease(q), width: [line[0].w, line.at(-1).w] };
+    }
+    return [check(true, 1), check(false, 1), check(false, 3)];
+  });
+  assert.equal(smooth.defect, null, "平缓扭转被误判为折痕");
+  assert.ok(smooth.width[0] > 3 && smooth.width[1] < 1e-5, "定宽截面侧转未投影成细边");
+  // A line stays straight in UV time at the switch from 1x to 3x.
+  const midpoints = await p.evaluate(async () => {
+    const { leafSurface } = await import("./gene/study/hair-surface.js");
+    const net = {
+      rows: 6,
+      sourceT(t) {
+        const i = t * 5;
+        return (i <= 2 ? i : 2 + (i - 2) / 3) / 3;
+      },
+    };
+    const p = new Float32Array(6 * 39);
+    for (let i = 0; i < 6; i++) p[i * 39] = net.sourceT(i / 5);
+    const s = leafSurface(net, { side: 1 }, { subdivide: true });
+    const q = s.trial(p);
+    return Array.from({ length: 5 }, (_, i) => q[(i * 2 + 1) * 39] - net.sourceT((i + 0.5) / 5));
+  });
+  assert.ok(
+    midpoints.every((x) => Math.abs(x) < 1e-6),
+    "加密接缝的插值改变了直线速度"
+  );
+  assert.ok(
+    [sharp, dense].every((x) => x.axis === 0 && x.defect),
+    "中轴不变的截面急折未拦截"
+  );
   await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("°"));
   // Two crossing sheets, then an opaque sheet closer to the rear
   // camera. A projected overlap alone must not produce a contact.

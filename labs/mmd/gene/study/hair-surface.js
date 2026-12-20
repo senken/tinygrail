@@ -93,14 +93,27 @@ export function leafSurface(lock, rig, { thickness, subdivide }) {
     for (let j = 0; j <= last; j++) {
       const i = Math.floor(j / steps) * stride;
       if (j % steps === 0) q.set(p.subarray(i, i + stride), j * stride);
-      else
+      else {
+        // The first refined interval can be one third as long as its
+        // predecessor. Evaluate the Hermite tangents in original UV time.
+        const knot = (d) => lock.sourceT((j + d) / last);
+        const width = lock.sourceT ? knot(1) - knot(-1) : 1;
+        const prev = lock.sourceT && i ? (knot(-1) - knot(-3)) / width : 1;
+        const next = lock.sourceT && j < last - 1 ? (knot(3) - knot(1)) / width : 1;
         for (let k = i; k < i + stride; k++) {
           const a = p[k],
             b = p[k + stride],
             lo = i ? p[k - stride] : 2 * a - b;
           const hi = j === last - 1 ? 2 * b - a : p[k + 2 * stride];
-          q[j * stride + k - i] = (9 * (a + b) - lo - hi) / 16;
+          if (Math.abs(prev - 1) + Math.abs(next - 1) < 1e-6)
+            q[j * stride + k - i] = (9 * (a + b) - lo - hi) / 16;
+          else {
+            const ma = ((a - lo) / prev + prev * (b - a)) / (1 + prev);
+            const mb = ((hi - b) / next + next * (b - a)) / (1 + next);
+            q[j * stride + k - i] = (a + b) / 2 + (ma - mb) / 8;
+          }
         }
+      }
     }
     if (thickness)
       for (let j = 1; j < last; j++) {

@@ -143,6 +143,24 @@ export function project(lock, p, rear) {
       z: p[k + 2] * s.z,
       w: hypot((p[k + 18] - p[k]) * s.x, (p[k + 19] - p[k + 1]) * s.y) / pitch,
     });
+  // Apparent half-width is measured perpendicular to the projected
+  // tangent. A rotating ribbon can become narrow without losing area.
+  for (let j = 0; j < line.length; j++) {
+    const a = line[max(0, j - 1)],
+      b = line[min(line.length - 1, j + 1)];
+    const dx = b.x - a.x,
+      dy = b.y - a.y,
+      len = hypot(dx, dy);
+    if (len < 0.01) continue;
+    const index = j * 39 + 18;
+    let radius = 0;
+    for (let k = -18; k <= 18; k += 3) {
+      const x = (p[index + k] - p[index]) * s.x * (rear ? -1 : 1);
+      const y = -(p[index + k + 1] - p[index + 1]) * s.y;
+      radius = max(radius, abs(x * dy - y * dx) / (len * pitch));
+    }
+    line[j].w = radius;
+  }
   return line;
 }
 
@@ -192,5 +210,12 @@ export function deviation(lock, p, { path, rear }) {
   const mean = (fn) => arr.reduce((s, v, i) => s + fn(v, path[i]), 0) / arr.length;
   const center = mean(distance),
     width = mean((v, t) => abs(v.w - t.w));
-  return { center, width, tip: distance(arr.at(-1), path.at(-1)) };
+  // One narrow sample may be a natural edge-on turn. A long, nearly
+  // invisible return is suspect if the painting still has width there.
+  // Ignore the sharp endpoint and cap the influence of merged strokes.
+  const hook = arr.slice(-7, -1);
+  const thin =
+    hook.reduce((sum, p, j) => sum + max(0, min(1.5, path[path.length - 7 + j].w) - p.w), 0) /
+    hook.length;
+  return { center, width, thin, tip: distance(arr.at(-1), path.at(-1)) };
 }

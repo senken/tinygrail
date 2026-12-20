@@ -228,9 +228,11 @@
       <div id="locks" class="tools" style="margin: 12px 0"></div>
       <article id="strips"></article>
       <p id="measure"></p>
+      <p id="quality"></p>
       <button id="guide" aria-pressed="true">显示中心线</button>
       <p>
-        青线为参考图提取的中心线，橙线为实际发片中轴。投影坐标按对应原图像素计算，重叠或遮挡处可能误配。
+        青线为参考图提取的中心线，橙线为实际发片中轴。投影坐标按对应原图像素计算，重叠或遮挡处可能误配。夹角测量使用实际细分表面，排除发片正反面交界。边缘转角按每
+        4 个模型单位采样。
       </p>
     </section>
     <div class="grid">
@@ -448,6 +450,17 @@
             " → " +
             fmt(after.width) +
             " px";
+          const a = t.before.quality,
+            b = after.quality;
+          const angles = (k) => fmt(a[k]) + "° → " + fmt(b[k]) + "°";
+          el("quality").textContent =
+            "相邻面最大夹角 " +
+            angles("normal") +
+            "　·　边缘最大转角 " +
+            angles("rail") +
+            "　·　转角变化峰值 " +
+            angles("jump") +
+            (t.warning ? "　·　待复核（" + t.warning + "）" : "");
         }
         el("guide").onclick = () => {
           lines = !lines;

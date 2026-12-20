@@ -243,6 +243,20 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
       ? [
           "中心线偏差 " + delta(data.initial.center, data.final.center),
           "投影半宽偏差 " + delta(data.initial.width, data.final.width),
+          ...data.traces
+            .filter((t) => t.rebuilt || t.warning)
+            .map((t) => {
+              const q = data.final.errors.find((x) => x.i === t.i).quality;
+              return (
+                t.name +
+                (t.warning ? " · 原网格待复核（" + t.warning + "）" : "") +
+                " · 最大面夹角 " +
+                fmt(q.normal) +
+                "° · 边缘转角 " +
+                fmt(q.rail) +
+                "°"
+              );
+            }),
           ...data.rounds.map(
             (r) =>
               "第 " +

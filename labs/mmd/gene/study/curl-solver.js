@@ -1,6 +1,7 @@
+import { auditTip, qualityPenalty, crease } from "./curl-quality.js";
 import { ask, board, frames, viewGroups } from "./vision-boards.js";
 import { pairTraces, project, deviation, distance } from "./curl-trace.js";
-import { reconstruct, tipSegments } from "./curl-mesh.js";
+import { reconstruct, tipSegments, twistCue } from "./curl-mesh.js";
 
 const { min, max, round } = Math;
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
@@ -56,12 +57,22 @@ function overlap(frame, t) {
 }
 
 function variants(t, pass, prev) {
-  const spread = t.issue === "width" ? 1.28 : t.rear ? 1.08 : 1.18;
+  const spread = t.issue === "width" ? 1.1 : 1;
   if (pass === 1 || !prev) {
-    const weights = pass === 1 ? [0.7, 1] : pass === 2 ? [0.45, 0.86] : [0.32, 0.58];
-    return weights.flatMap((weight) =>
+    const weights = pass === 1 ? [0, 0.68, 1] : pass === 2 ? [0.42, 0.92] : [0.28, 0.78];
+    const options = weights.flatMap((weight) =>
       (t.rear ? [0, 33, -29, 60] : [0, 14, -10]).flatMap((depth) =>
-        [0, 0.55, -0.55].map((roll) => ({
+        [
+          [0, 0],
+          [0.75, 0],
+          [-0.75, 0],
+          [0.32, 0.75],
+          [-0.32, -0.75],
+          [0.5, -0.7],
+          [-0.5, 0.7],
+        ].map(([roll, twist]) => ({
+          twist: twist * (t.issue === "twist" ? 1.25 : 1),
+          focus: t.focus,
           weight,
           roll,
           depth,
@@ -71,14 +82,23 @@ function variants(t, pass, prev) {
         }))
       )
     );
+    if (!t.rear || pass === 1) return options;
+    // When the first pass found no safe match, keep the same depth
+    // budget and change how the curl approaches its final depth.
+    const delayed = options
+      .filter((o) => o.depth > 0)
+      .map((o) => ({ ...o, reach: pass === 2 ? 1 : 0.6 }));
+    return options.concat(delayed);
   }
   const s = pass === 2 ? 1 : 0.5;
   return [-1, 1].flatMap((sign) => [
     { ...prev, weight: min(1.1, max(0.2, prev.weight + 0.16 * s * sign)) },
     { ...prev, roll: prev.roll + 0.42 * s * sign },
-    { ...prev, width: prev.width + 0.34 * s * sign },
+    { ...prev, twist: prev.twist + 0.44 * s * sign },
+    ...(prev.twist ? [{ ...prev, focus: max(0.18, min(0.8, prev.focus + 0.16 * s * sign)) }] : []),
+    { ...prev, width: prev.width + 0.14 * s * sign },
     { ...prev, depth: prev.depth + 12 * s * sign },
-    { ...prev, roll: prev.roll - 0.35 * s * sign, width: prev.width + 0.25 * s },
+    { ...prev, roll: prev.roll - 0.35 * s * sign, twist: prev.twist + 0.52 * s * sign },
     { ...prev, hook: prev.hook + (t.issue === "weak" ? 0.36 : 0.27) * s * sign },
     ...(t.rear && sign > 0 ? [{ ...prev, align: t.issue === "direction" ? 0.75 : 0.5 }] : []),
   ]);
@@ -144,7 +164,18 @@ export async function rebuildCurls({
   const deny = (k) => (data.rejected[k] = (data.rejected[k] || 0) + 1);
   const targets = pairTraces(model, start.pose, before);
   let current = start;
-  const evaluate = (t, r) => deviation(model.locks[t.i], r.pose[t.i], t);
+  const audits = new WeakMap();
+  function evaluate(t, r) {
+    const lock = model.locks[t.i],
+      p = r.pose[t.i];
+    if (!audits.has(p)) {
+      model.topology(r.pose);
+      const rows = p.length / 39 - 1 - (lock.rows - 1 - tipSegments(t.rear));
+      audits.set(p, { ...deviation(lock, p, t), quality: auditTip(lock, p, rows) });
+    }
+    return audits.get(p);
+  }
+  const score = (d) => loss(d) + qualityPenalty(d.quality);
   const measure = (r, list) =>
     targets.map((t) => ({ i: t.i, ...evaluate(t, r), iou: overlap(get(list, t), t) }));
   const stats = (r, list) => {
@@ -160,7 +191,9 @@ export async function rebuildCurls({
     };
   };
   for (const t of targets) {
+    t.before = evaluate(t, start);
     t.name = model.rigs[t.i].title;
+    t.focus = twistCue(t.path);
     t.arcLength = t.path.slice(1).reduce((s, p, j) => s + distance(p, t.path[j]), 0);
     t.maxCenter = 0.3 * t.arcLength;
     t.crop = { ...region(t), part: t.name };
@@ -183,7 +216,8 @@ export async function rebuildCurls({
   }
   data.initial = stats(start, before);
   const rank = (t) =>
-    loss(t.before) * (t.issue === "match" ? 0.4 : t.issue === "unclear" ? 0.5 : 1);
+    score(t.before) *
+    (t.issue === "crease" ? 1.5 : t.issue === "match" ? 0.4 : t.issue === "unclear" ? 0.5 : 1);
   const queue = targets.slice().sort((a, b) => rank(b) - rank(a));
   let accepted = before;
   for (let pass = 1; pass <= 3 && queue.length; pass++) {
@@ -197,7 +231,20 @@ export async function rebuildCurls({
       const previous = evaluate(t, current),
         options = [];
       const originalOverlap = overlap(get(accepted, t), t);
-      for (const settings of variants(t, pass, current.details[i].rebuild?.settings)) {
+      const costOf = (d) => score(d) + (pass === 3 && t.rear ? 1.8 * d.thin : 0);
+      function* candidates() {
+        const prior = current.details[i].rebuild?.settings;
+        yield* variants(t, pass, prior);
+        // Re-orient the return independently of the body of a coil.
+        // Keep its physical taper, centerline, depth and hook unchanged.
+        if (!t.rear || pass !== 3) return;
+        const promising = options.slice().sort((a, b) => a.cost - b.cost)[0];
+        for (const o of [promising, prior && { settings: prior, error: previous }]) {
+          if (o && o.error.thin > 0.35)
+            for (const exitRoll of [-1.6, -1, -0.5, 0.5, 1, 1.6]) yield { ...o.settings, exitRoll };
+        }
+      }
+      for (const settings of candidates()) {
         data.trials++;
         const raw = reconstruct(lock, start.pose[i], { ...t, ...settings });
         if (!raw) {
@@ -208,14 +255,19 @@ export async function rebuildCurls({
           details = current.details.slice();
         pose[i] = raw;
         details[i] = { ...details[i], rebuild: { settings, path: t.path, rear: t.rear } };
-        const error = deviation(lock, raw, t);
+        const error = evaluate(t, { pose });
+        const defect = crease(error.quality);
+        if (defect) {
+          deny(defect);
+          continue;
+        }
         // A high absolute improvement can be a false correspondence.
         // Do not stretch across the gap to a short neighbouring stroke.
         if (error.center > t.maxCenter) {
           deny("中轴偏差超过可见弧长的 30%");
           continue;
         }
-        if (loss(error) > loss(previous) - 0.025) {
+        if (costOf(error) > costOf(previous) - 0.025 || error.center > previous.center + 0.25) {
           deny("中心线或宽度");
           continue;
         }
@@ -232,7 +284,7 @@ export async function rebuildCurls({
           continue;
         }
         const cost =
-          loss(error) + 0.12 * (r.objective - current.objective) + 110 * (current.tail - r.tail);
+          costOf(error) + 0.12 * (r.objective - current.objective) + 110 * (current.tail - r.tail);
         options.push({ r, error, cost, settings });
       }
       let best = null;
@@ -245,7 +297,7 @@ export async function rebuildCurls({
           continue;
         }
         const cost = o.cost + 42 * (originalOverlap - iou);
-        if (cost < (best?.cost ?? loss(previous)) - 0.015) best = { ...o, cost, shot, iou };
+        if (cost < (best?.cost ?? costOf(previous)) - 0.015) best = { ...o, cost, shot, iou };
       }
       if (best) {
         const improvement = best.iou - originalOverlap;
@@ -325,6 +377,7 @@ export async function rebuildCurls({
       old: sample(start),
       new: sample(current),
       rebuilt: !!current.details[t.i].rebuild,
+      warning: crease(evaluate(t, current).quality),
     };
   });
   return { current, data };
