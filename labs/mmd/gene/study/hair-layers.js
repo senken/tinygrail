@@ -1,3 +1,4 @@
+import { coilFrames } from "./ringlet.js";
 import { MathUtils, Quaternion, Vector3 } from "three";
 import { reparametrize } from "./lock-pattern.js";
 
@@ -153,14 +154,42 @@ export function sweepLayer(rig, rows, angle, ox, oz, data) {
       cross[i] = cross[i - dir].clone().applyQuaternion(q);
     }
   }
+  if (rig.coil) coilFrames(rows, axis, cross, s, c);
   let k = 0;
-  rows.forEach(({ w, spin }, i) => {
-    const u = cross[i].applyAxisAngle(axis[i], spin).multiplyScalar(w * rig.side);
-    const p = centers[i];
+  rows.forEach(({ w, spin, orbit }, i) => {
+    const p = centers[i],
+      curve = orbit?.curve;
+    const R = curve ? orbit.radius / orbit.wrap : 0;
+    // A polygonal chord is shorter than the arc it samples. Scale the
+    // entire developed step (including its vertical component) to keep
+    // the centre tangent orthogonal and the 12 chords equal in length.
+    const target = (w * rig.side) / 6;
+    let step = target;
+    if (curve) {
+      const { arc } = curve;
+      for (let pass = 0; pass < 4; pass++) {
+        const a = (step * arc) / (2 * R);
+        const sinc = a ? sin(a) / a : 1;
+        step = target / Math.sqrt(1 - arc * arc * (1 - sinc * sinc));
+      }
+    }
+    const u = cross[i].applyAxisAngle(axis[i], spin).multiplyScalar(step);
     for (let j = -6; j <= 6; j++) {
-      data[k++] = p.x + u.x * (j / 6);
-      data[k++] = p.y + u.y * (j / 6);
-      data[k++] = p.z + u.z * (j / 6);
+      let dx = 0,
+        dy = 0,
+        dz = 0;
+      if (curve) {
+        const { normal, tangent, arc } = curve;
+        const angle = (j * step * arc) / R;
+        const dr = R * (cos(angle) - 1);
+        const ds = R * sin(angle) - j * step * arc;
+        dx = dr * normal.x + ds * tangent.x;
+        dy = dr * normal.y + ds * tangent.y;
+        dz = dr * normal.z + ds * tangent.z;
+      }
+      data[k++] = p.x + u.x * j + dx;
+      data[k++] = p.y + u.y * j + dy;
+      data[k++] = p.z + u.z * j + dz;
     }
   });
   return data;

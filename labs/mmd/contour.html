@@ -317,6 +317,7 @@
     #hairLayout [hidden] {
       display: none;
     }
+    #orbitView,
     #leafSection,
     #patternView {
       width: 100%;
@@ -448,6 +449,16 @@
               <output id="turnValue"></output
             ></label>
           </div>
+          <div id="coilControls">
+            <div class="row">
+              <label
+                >后发卷径
+                <input type="range" min="50" max="140" step="5" value="100" id="coilRadius"
+              /></label>
+              <output id="radiusValue"></output>
+            </div>
+            <small>圈数与卷径控制绕轴路径。将扭转强度调到 0%，可以单独检查卷曲。</small>
+          </div>
           <div class="row">
             <label>发梢分叉 <input id="fork" type="range" min="0" max="120" value="65" /></label
             ><output id="forkValue"></output>
@@ -571,6 +582,19 @@
               aria-label="选中发片宽部和梢部的实际截面"
             ></canvas>
             <small id="patternInfo"></small>
+            <div id="coilPanel" hidden>
+              <div class="row">
+                <label><input type="checkbox" id="coilFocus" />卷发特写</label>
+                <small>拖动预览旋转观察</small>
+              </div>
+              <canvas
+                id="orbitView"
+                width="600"
+                height="240"
+                aria-label="绕轴卷曲的网格中线俯视图、正面图与侧面图"
+              ></canvas>
+              <small id="coilInfo"></small>
+            </div>
           </div>
           <div id="strandPanel">
             <div class="row">

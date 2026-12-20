@@ -796,6 +796,9 @@ async function startHair(base) {
     $("stand").disabled = !!dressed;
     const radial = $("hairMethod").value === "radial";
     $("ribbons").parentElement.hidden = radial;
+    $("coilControls").hidden = !radial;
+    const radius = +$("coilRadius").value / 100;
+    $("radiusValue").value = Math.round(radius * 100) + "%";
     $("fitPieces").parentElement.hidden =
       $("bendDirections").parentElement.hidden =
       $("strandSeparation").parentElement.hidden =
@@ -817,6 +820,7 @@ async function startHair(base) {
         $("alignHair").checked,
         twist,
         turns,
+        radius,
         enabled,
         $("hairMethod").value,
         $("hairBend").value,
@@ -872,6 +876,7 @@ async function startHair(base) {
             length,
             twist,
             turns,
+            radius,
             bend,
             field,
             inset: +$("templeInset").value,
@@ -916,13 +921,26 @@ async function startHair(base) {
     root.traverse((o) => {
       if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;
     });
-    strands.inspect();
+    const focus = strands.inspect();
+    if (focus) {
+      // Crop the actual isolated mesh around the free coil. Its axis
+      // stays centred as the turntable moves, without re-running the fit.
+      const x = focus.x * cos(a) - focus.z * sin(a),
+        y = focus.y - cam.position.y;
+      cam.left = x - focus.size;
+      cam.right = x + focus.size;
+      cam.top = y + focus.size;
+      cam.bottom = y - focus.size;
+      cam.updateProjectionMatrix();
+      if (body) body.visible = false;
+      groups.stand.visible = false;
+    }
     const bg = scene.background,
       planes = renderer.clippingPlanes;
     try {
       scene.background = null;
       if (mode === 4) turnPaint({ s: -sin(a), c: cos(a) });
-      cam.layers.set(0);
+      cam.layers.set(focus ? 31 : 0);
       renderer.render(scene, cam);
       if (transmission > 0) renderer.copyFramebufferToTexture(facePass);
       renderer.autoClear = false;
@@ -990,6 +1008,7 @@ async function startHair(base) {
   $("hairPanel").oninput = $("hairPanel").ontoggle = preview;
   $("hairPanel").onclick = (e) => {
     if (e.target.dataset.shot) {
+      $("coilFocus").checked = false;
       shot = e.target.dataset.shot;
       preview();
     }
@@ -1041,6 +1060,7 @@ async function startHair(base) {
   ) {
     $("lockSelect").value = lock;
     $("solo").checked = true;
+    $("coilFocus").checked = query.get("curl") === "1";
     preview();
   }
   $("reset").addEventListener("click", () => {

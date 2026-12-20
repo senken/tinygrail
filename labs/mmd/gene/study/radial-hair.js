@@ -1,3 +1,4 @@
+import { attach, ringlet, wind } from "./ringlet.js";
 import { specialLayer, sweepLayer } from "./hair-layers.js";
 import { reparametrize } from "./lock-pattern.js";
 import { MathUtils } from "three";
@@ -63,8 +64,7 @@ function front(lock, piece, settings, depth) {
     const f = ease(t, 0.04, 0.43);
     const fit = id < 5 ? offset + settings.gap - 5 : 0;
     const r = radius + f * (fit + (settings.bend - 1) * (24 - 52 * ease(t, 0.48, 1)));
-    const spin =
-      ((sign * settings.twist * angle * PI) / 180) * (id >= 7 ? settings.turns / 1.2 : 1);
+    const spin = (sign * settings.twist * angle * PI) / 180;
     return { t, h, r, across, w, spin };
   });
   return {
@@ -89,7 +89,8 @@ const sidePath=[
 const sideAt = reparametrize(sidePath, (p, q) => q[0] - p[0]);
 // Beneath the central V, the two curtains move inwards then open towards
 // the shoulders. Distinct phases keep adjacent helices from marching in step.
-function rear(lock, { length, bend, twist, turns }) {
+function rear(lock, settings) {
+  const { length, bend, twist } = settings;
   const sign = lock.id < 11 ? -1 : 1,
     slot = lock.id % 11,
     inner = slot < 6;
@@ -98,7 +99,8 @@ function rear(lock, { length, bend, twist, turns }) {
   const angle = inner ? [6, 19, 32, 46, 60, 83][j] : [0, 25, 43, 59, 74][j];
   const a = PI - (sign * angle * PI) / 180,
     back = cos(a) ** 2;
-  const end = inner ? [984, 943, 966, 912, 948, 890][j] : [1030, 1040, 1020, 990, 967][j];
+  const end = inner ? [984, 943, 966, 912, 948, 890][j] : [1086, 1070, 1035, 1013, 1005][j];
+  const coil = inner ? null : ringlet(j, sign, a, end, settings);
   const outerSweep = !inner && j === 4;
   const start = inner ? (temple ? 4 : 24) : -21;
   const phase = [0, 1.6, 3.8, 5.35, 2.3, 4.7][j] + (inner ? 1.2 : 0) + 0.17 * sign;
@@ -130,22 +132,20 @@ function rear(lock, { length, bend, twist, turns }) {
     const curtain = outer
       ? (j === 1 ? 48 : j === 2 ? 28 : 15) * ease(h, 146, 438) * (1 - ease(h, 438, 676))
       : 0;
-    const wave = bend * ease(h, 465, 675);
+    const wave = inner ? 9 * bend * ease(h, 465, 675) : 0;
     const run = clamp((h - 478) / (end - 478), 0, 1);
-    const tip = inner ? 0 : ease(q, 0.822, 1);
-    // Phase drives a helix in the transverse/radial plane. Material
-    // spin is a separate rotation about the resulting tangent.
-    const phi = phase + tau * turns * ((inner ? 0.79 : 1.12) * run + tip * 0.24);
-    const coil = wave * (inner ? 9 : j === 0 ? 27 : 36) * (1 + 0.12 * ease(h, 775, 918));
+    // Only the lining has a shallow wave. The outer sheets follow
+    // their own cylindrical paths below the shoulders.
+    const phi = phase + tau * 0.95 * run;
     const hem = (inner ? 16 : j === 0 ? 36 : 18) * ease(h, 797, 978);
     let r =
       radius -
       (inner ? 0 : angle < 48 ? 5 : 0) * ease(h, 243, 333) * (1 - ease(h, 378, 486)) +
-      coil * cos(phi) +
+      wave * cos(phi) +
       hem +
       (inner ? -18 : j === 0 ? 15 : 26) * ease(h, 470, 632) * (1 - ease(h, 700, 860));
     let across =
-      sign * (slide + curtain + coil * sin(phi) + (inner && j === 0 ? 24 * ease(h, 420, 600) : 0));
+      sign * (slide + curtain + wave * sin(phi) + (inner && j === 0 ? 24 * ease(h, 420, 600) : 0));
     let w =
       0.35 +
       peak *
@@ -153,11 +153,8 @@ function rear(lock, { length, bend, twist, turns }) {
         (0.08 + 0.92 * ease(q, 0, 0.095)) *
         (1 - (inner ? 0.08 : 0.34) * ease(q, 0.58, 0.84)) *
         (1 - ease(q, inner ? 0.83 : 0.865, 1) ** 1.3);
-    let spin =
-      sign *
-      twist *
-      ((inner ? 0.09 : 0.11) * sin(t * 9 + phase) +
-        tau * turns * (inner ? 0.05 : 0.69) * ease(q, 0.48, 1));
+    if (coil) w *= 1 - (outerSweep ? 0.13 : 0.14) * ease(h, 434, 564);
+    let spin = sign * twist * (inner ? 0.09 : 0.11) * sin(t * 9 + phase);
     if (outerSweep && h < 655) {
       const [, x, rearDepth, width, roll] = sideAt(clamp(h / sidePath.at(-1)[0], 0, 1));
       // The negative profile crosses behind the ear earlier and its
@@ -191,16 +188,20 @@ function rear(lock, { length, bend, twist, turns }) {
       across += sign * 41 * pull;
     }
     // Only turn upwards when there is enough lateral motion.
-    const hook = inner ? 0 : ease(abs(turns) * bend, 0, 0.9);
-    const drop = h - hook * 75 * (max(0, q - 0.92) / 0.08) ** 2;
-    return { t, h: drop + (length - 1) * max(0, drop - 352), r, across, w, spin };
+    const hook = coil ? ease(coil.R, 0, 30) * ease(abs(coil.turns), 0, 0.65) : 0;
+    const drop = h - hook * 68 * (max(0, q - 0.91) / 0.09) ** 2;
+    const p = { t, h: drop + (length - 1) * max(0, drop - 352), r, across, w, spin };
+    if (coil) p.drop = h;
+    return p;
   });
+  if (coil) attach(coil, points);
   return {
     a,
     side: sign,
     points,
     transport: true,
     sideSweep: outerSweep,
+    coil,
     layer: inner ? "lining" : j ? "curtain" : "core",
     title:
       !inner && j === 0
@@ -258,9 +259,11 @@ export function pattern(lock, source, settings, depth) {
         ? 0.2
         : lock.kind === "curl"
           ? 0.21
-          : rig.layer === "arch"
-            ? 0.15
-            : 0.39) * abs(settings.twist);
+          : rig.coil
+            ? 0.075
+            : rig.layer === "arch"
+              ? 0.15
+              : 0.39) * abs(settings.twist);
   // The shoulder modes start below the occiput. Give the visible
   // posterior layers two independent radial bends above this point.
   const dome = rig.layer === "shield" || rig.layer === "curtain";
@@ -283,27 +286,33 @@ export function pattern(lock, source, settings, depth) {
             ? 4
             : 6
           : 1.5;
+  const guides = rig.points;
   return {
     ...rig,
+    guides,
+    points: rig.coil ? guides.map((p) => wind(rig.coil, p)) : guides,
     dome,
     range,
     roll,
     yaw: (rig.side * limit * PI * (settings.directions ?? 1)) / 180,
   };
 }
-export const zero = () => [0, 0, 0, 0, 0, 0, 0, 0, 0];
+export const zero = () => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 export function meridian(rig, coeff) {
   return rig.a + rig.yaw * coeff[6];
 }
 export function sample(rig, coeff) {
-  return rig.points.map((p) => {
+  return rig.guides.map((row) => {
+    const p = rig.coil ? wind(rig.coil, row, coeff[2], coeff[9]) : row;
     const [u, v, w] = p.basis;
+    // Translate the entire free axis, never individual turns.
+    const shift = rig.coil
+      ? u * coeff[0] * (1 - ease(row.drop, 310, rig.coil.start)) +
+        coeff[1] * ease(row.drop, 268, rig.coil.start)
+      : u * coeff[0] + v * coeff[1] + w * coeff[2];
     return {
       ...p,
-      r:
-        p.r +
-        14 * (p.crown * coeff[7] + p.occiput * coeff[8]) +
-        rig.range * (u * coeff[0] + v * coeff[1] + w * coeff[2]),
+      r: p.r + 14 * (p.crown * coeff[7] + p.occiput * coeff[8]) + rig.range * shift,
       spin: p.spin + rig.roll * (u * coeff[3] + v * coeff[4] + w * coeff[5]),
     };
   });
@@ -353,6 +362,10 @@ export function propose(rig, coeff, round, pair, step) {
   const next = coeff.slice();
   // Alternate pure bend, pure twist and coupled changes in each batch.
   const k = (pair + round) % 3;
+  if (rig.coil && pair === 1 && k === 2) {
+    next[9] = clamp(next[9] + step, -1.35, 1.35);
+    return next;
+  }
   if (pair === 3 && rig.dome && round % 3 !== 2) {
     const slot = 7 + (round % 3);
     next[slot] = clamp(next[slot] + step, -1.35, 1.35);
@@ -371,9 +384,12 @@ export function propose(rig, coeff, round, pair, step) {
   if (pair !== 0) next[k + 3] = clamp(next[k + 3] + (pair === 3 ? -step : step), -1.35, 1.35);
   return next;
 }
-export function restraint(coeff) {
+export function restraint(coeff, coil) {
   return (
     coeff.reduce((s, x) => s + 5 * x * x, 0) +
-    [0, 3].reduce((s, i) => s + 3 * (coeff[i] - 2 * coeff[i + 1] + coeff[i + 2]) ** 2, 0)
+    (coil ? [3] : [0, 3]).reduce(
+      (s, i) => s + 3 * (coeff[i] - 2 * coeff[i + 1] + coeff[i + 2]) ** 2,
+      0
+    )
   );
 }

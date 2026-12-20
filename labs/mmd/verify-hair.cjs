@@ -29,7 +29,8 @@ async function verify(p) {
     })
   );
   const checkPattern = async (round) => {
-    const metrics = await p.evaluate((round) => {
+    const metrics = await p.evaluate(async (round) => {
+      const { sample } = await import("./gene/study/radial-hair.js");
       const { locks, rigs, baseline } = window.testHair;
       const result = window.testRounds?.[round];
       let rows = 0,
@@ -43,11 +44,20 @@ async function verify(p) {
         const angle = rig.a + rig.yaw * (result?.coeffs[i][6] ?? 0);
         // Searching the meridian rotates the root section about its centre.
         for (let k = 18; k < 21; k++) root = Math.max(root, Math.abs(p[k] - b[k]));
-        for (const [j, point] of rig.points.entries()) {
+        const rowsForPose = rig.coil && result ? sample(rig, result.coeffs[i]) : rig.points;
+        for (const [j, point] of rowsForPose.entries()) {
           rows++;
           const k = j * 39,
             m = k + 18;
-          const span = Math.hypot(p[k + 36] - p[k], p[k + 37] - p[k + 1], p[k + 38] - p[k + 2]);
+          // Curved rows retain their developed width, not the chord across the cylinder.
+          const step = rig.coil ? 3 : 36;
+          let span = 0;
+          for (let x = k; x < k + 36; x += step)
+            span += Math.hypot(
+              p[x + step] - p[x],
+              p[x + step + 1] - p[x + 1],
+              p[x + step + 2] - p[x + 2]
+            );
           width = Math.max(width, Math.abs(span - 2 * point.w));
           plane = Math.max(
             plane,
@@ -119,7 +129,16 @@ async function verify(p) {
             h = 226 - p.getY(mid);
           const tangent = vec(row ? mid - 13 : mid, row < lock.rows - 1 ? mid + 13 : mid);
           const across = vec(mid - 6, mid + 6);
-          shear = Math.max(shear, Math.abs(dot(unit(tangent), unit(across))));
+          // Differentiate at the middle of a curved row. Its chord need not
+          // be orthogonal to the helix; the local width tangent must be.
+          let transverse = across;
+          if (rigs[i].coil && rigs[i].points[row].w > 4) {
+            const a = vec(mid - 1, mid + 1),
+              b = vec(mid - 2, mid + 2),
+              c = vec(mid - 3, mid + 3);
+            transverse = a.map((v, k) => 45 * v - 9 * b[k] + c[k]);
+          }
+          shear = Math.max(shear, Math.abs(dot(unit(tangent), unit(transverse))));
           if (h >= 120 && h <= 240) {
             width += Math.abs(across[2]);
             n++;
@@ -358,6 +377,107 @@ async function verify(p) {
   for (const method of ["split", "flat", "curved", "solid", "layered", "radial"])
     await p.selectOption("#hairMethod", method);
   assert.ok(initial === (await render()));
+  // Fit a circle to three actual centre vertices. Check every remaining
+  // row against it, independently of the frame and the orbit preview.
+  const checkCoils = async (turns = 1.2, round) => {
+    const paths = await p.evaluate(
+      async ({ turns, round }) => {
+        const { sample } = await import("./gene/study/radial-hair.js");
+        const { locks, rigs } = window.testHair;
+        const coils = [];
+        for (const [i, rig] of rigs.entries()) {
+          if (!rig.coil) continue;
+          const coeff = window.testRounds?.[round]?.coeffs[i];
+          const rows = coeff ? sample(rig, coeff) : rig.points;
+          const pos = locks[i].mesh.geometry.attributes.position;
+          const path = rows
+            .map((q, j) => {
+              const k = j * 13 + 6;
+              return {
+                x: pos.getX(k),
+                z: pos.getZ(k),
+                y: pos.getY(k),
+                t: q.orbit?.t,
+                progress: q.orbit?.progress,
+                spin: q.spin,
+              };
+            })
+            .filter((q) => q.t > 0);
+          coils.push(path.map((q) => [q.x, q.y, q.z]));
+          const a = path[0],
+            k = Math.floor((path.length - 1) / 4),
+            b = path[k],
+            c = path[2 * k];
+          if (!turns) {
+            if (path.some((q) => q.x !== a.x || q.z !== a.z))
+              throw Error("Off axis at 0 turns: " + i);
+            continue;
+          }
+          const u = b.x - a.x,
+            v = b.z - a.z,
+            r = c.x - a.x,
+            s = c.z - a.z;
+          const d = u * s - r * v,
+            f = (u * u + v * v) / 2,
+            g = (r * r + s * s) / 2;
+          const x = a.x + (f * s - g * v) / d,
+            z = a.z + (u * g - r * f) / d;
+          const radius = rig.coil.R * (1 + 0.18 * (coeff?.[2] ?? 0));
+          let total = 0;
+          for (const [j, q] of path.entries()) {
+            if (!(Math.abs(Math.hypot(q.x - x, q.z - z) - radius) < 0.001))
+              throw Error("Radius drift: " + i);
+            if (Math.abs(q.spin) > 0.5) throw Error("Excess roll: " + i);
+            if (!j) continue;
+            const prev = path[j - 1];
+            const delta = Math.atan2(
+              (prev.x - x) * (q.z - z) - (prev.z - z) * (q.x - x),
+              (prev.x - x) * (q.x - x) + (prev.z - z) * (q.z - z)
+            );
+            if (j > 1 && total * delta <= 0) throw Error("Reversed spiral: " + i);
+            total += delta;
+            if (q.t < 0.72 && Math.abs(a.y - q.y - (q.t - a.t) * rig.coil.pitch * turns) > 0.001)
+              throw Error("Pitch drift: " + i);
+          }
+          if (Math.abs(Math.abs(total) / (2 * Math.PI * (1 - a.progress)) - turns) > 0.0001)
+            throw Error("Wrong winding: " + i);
+        }
+        return coils;
+      },
+      { turns, round }
+    );
+    assert.equal(paths.length, 9);
+    return paths;
+  };
+  const originalCoils = await checkCoils();
+  await slider("twist", 0);
+  assert.deepEqual(await checkCoils(), originalCoils);
+  await slider("coilRadius", 75);
+  assert.notDeepEqual(await checkCoils(), originalCoils);
+  await slider("turns", 0);
+  await checkCoils(0);
+  await slider("turns", 3);
+  await slider("hairLength", 70);
+  for (const r of [50, 100, 140]) {
+    await slider("coilRadius", r);
+    await checkCoils(3);
+    await checkPattern();
+    await checkStrips();
+  }
+  await p.click("#reset");
+  assert.equal(initial, await render());
+  for (const id of ["23", "31"]) {
+    await p.selectOption("#lockSelect", id);
+    await p.locator("#solo").setChecked(true);
+    const whole = await render();
+    await p.click("#coilFocus");
+    assert.notEqual(whole, await render());
+    assert.match(await p.innerText("#coilInfo"), /1\.2 圈/);
+    await p.click("#coilFocus");
+    assert.equal(whole, await render());
+  }
+  await p.selectOption("#lockSelect", "all");
+  assert.equal(initial, await render());
   for (const [id, value] of [
     ["twist", -150],
     ["turns", 3],
@@ -454,6 +574,7 @@ async function verify(p) {
       if (i === 6) console.log(metrics, front);
       console.log(i, await p.innerText("#strandStats"));
     }
+    await checkCoils(1.2, 6);
     assert.match(await p.innerText("#strandStatus"), /2208/);
     await checkLeaves();
     const pieces = await p.evaluate(() => window.testRounds[6].pieces);

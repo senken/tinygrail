@@ -169,6 +169,9 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     $("strandStatus").textContent = "";
   }
   $("fitPieces").oninput = $("strandHold").oninput = $("strandSeparation").oninput = reset;
+  $("coilFocus").oninput = () => {
+    if ($("coilFocus").checked) $("solo").checked = true;
+  };
   $("layerSelect").oninput = () => {
     $("fringeOnly").checked = false;
     $("lockSelect").value = "all";
@@ -293,7 +296,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       if (triple || zones || !all || layer !== "all") {
         model.locks.forEach((lock, k) => {
           const { mesh } = lock;
-          if (!include(lock, k) || (solo && k !== i)) mesh.material = hidden;
+          if (solo ? k !== i : !include(lock, k)) mesh.material = hidden;
           else if (only) {
             mesh.parent.visible = true;
             if (zones) mesh.material = colors[k];
@@ -316,6 +319,9 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
         $("sideProfile").checked ? model.baseline[index] : null
       );
       drawSection($("leafSection"), lock, $("thinPreview").checked);
+      const showCoil = !all && !!rig.coil;
+      $("coilPanel").hidden = !showCoil;
+      if (!showCoil || !solo) $("coilFocus").checked = false;
       $("patternInfo").textContent =
         (triple ? "中央三片" : model.locks.filter(include).length + " 片") +
         " · " +
@@ -324,6 +330,10 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
           Math.round((meridian(rig, coeffs?.[index] || zero()) * 180) / Math.PI) +
           "°") +
         " · 虚线为初始值，实线为当前值";
+      if (showCoil) {
+        const view = drawCoil($("orbitView"), $("coilInfo"), rig, coeffs?.[index] || zero(), lock);
+        if ($("coilFocus").checked) return view;
+      }
     },
     connect(session, busy, config) {
       settings = config;
@@ -344,6 +354,79 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       $("strandRun").disabled = !!busy;
     },
   };
+}
+
+// Plot the actual centre vertices measured against the fitted axis.
+// The camera uses the same axis but the trace stays in local mesh units.
+function drawCoil(canvas, info, rig, coeff, lock) {
+  const rows = sample(rig, coeff),
+    a = meridian(rig, coeff);
+  const p = lock.mesh.geometry.attributes.position;
+  const first = rows.findIndex((v) => v.orbit?.t > 0);
+  const { nr, na, radius } = rows[first].orbit;
+  const x = p.getX(13 * first + 6) - radius * (Math.sin(a) * nr + Math.cos(a) * na);
+  const z = p.getZ(13 * first + 6) - radius * (Math.cos(a) * nr - Math.sin(a) * na);
+  const line = rows.slice(first).map((row, i) => {
+    const k = 13 * (i + first) + 6;
+    return [p.getX(k) - x, p.getZ(k) - z, p.getY(k), row.orbit.t];
+  });
+  const hi = line[0][2],
+    lo = Math.min(...line.map((q) => q[2])),
+    mid = (hi + lo) / 2;
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#101d32";
+  g.fillRect(0, 0, 600, 240);
+  g.font = "21px system-ui";
+  g.textAlign = "center";
+  const scale = 171 / (hi - lo),
+    top = 77 / Math.max(15, radius);
+  ["沿轴俯视", "正面中线", "侧面中线"].forEach((title, i) => {
+    const cx = 100 + 200 * i;
+    g.fillStyle = "#dae7fb";
+    g.fillText(title, cx, 30);
+    g.lineWidth = 1.5;
+    g.strokeStyle = "#7284a1";
+    g.setLineDash([5, 5]);
+    g.beginPath();
+    g.moveTo(cx, 48);
+    g.lineTo(cx, 220);
+    if (!i) {
+      g.moveTo(cx - 85, 134);
+      g.lineTo(cx + 85, 134);
+    }
+    g.stroke();
+    g.setLineDash([]);
+    function project([u, v, y]) {
+      return i
+        ? [cx + (i === 1 ? u : -v) * scale, 134 + (mid - y) * scale]
+        : [cx + u * top, 134 + v * top];
+    }
+    for (let k = 1; k < line.length; k++) {
+      g.strokeStyle = new T.Color("#63e1d8").lerp(new T.Color("#ffad54"), line[k][3]).getStyle();
+      g.lineWidth = 4;
+      g.beginPath();
+      g.moveTo(...project(line[k - 1]));
+      g.lineTo(...project(line[k]));
+      g.stroke();
+    }
+    const marker = (k, color) => {
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(...project(line[k]), 5, 0, 2 * Math.PI);
+      g.fill();
+    };
+    marker(0, "#63e1d8");
+    marker(line.length - 1, "#ffad54");
+  });
+  info.textContent =
+    "青色起卷，橙色为发梢 · 半径 " +
+    radius.toFixed(1) +
+    " · " +
+    Math.abs(rig.coil.turns).toFixed(1) +
+    " 圈" +
+    (radius ? " · 标称螺距 " + rig.coil.pitch.toFixed(1) : "");
+  const { scale: q, position: t } = lock.mesh.parent;
+  return { x: x * q.x, z: z * q.z, y: mid * q.y + t.y + 25, size: (hi - lo) * q.y * 0.66 + 42 };
 }
 
 // Two real cross sections, drawn at a common scale. The top is the
@@ -473,7 +556,8 @@ function draw(canvas, rig, coeff, lock, rest) {
   g.fillRect(0, 0, canvas.width, canvas.height);
   g.font = "22px system-ui";
   g.textAlign = "center";
-  const width = Math.max(...rows.map((p) => Math.abs(p.across) + p.w));
+  const flatX = (p) => (rig.coil ? 0 : p.across);
+  const width = Math.max(...rows.map((p) => Math.abs(flatX(p)) + p.w));
   const radii = [...rows, ...base].map((p) => p.r),
     start = Math.min(0, ...radii),
     span = Math.max(1, Math.max(...radii) - start);
@@ -483,7 +567,7 @@ function draw(canvas, rig, coeff, lock, rest) {
   for (const [j, title] of [
     textured ? "展开纹理" : "展开轮廓",
     profile ? "90° 中线" : "径向弯曲",
-    "扭转角度",
+    rig.coil ? "截面微调" : "扭转角度",
   ].entries()) {
     const x = 100 + j * 200;
     g.fillStyle = "#dae7fb";
@@ -500,9 +584,9 @@ function draw(canvas, rig, coeff, lock, rest) {
     g.drawImage(flatView(lock.mesh, rows), 100 - w / 2, 48, w, 202);
   } else {
     g.beginPath();
-    rows.forEach((p, i) => g.lineTo(100 + (85 * (p.across - p.w)) / width, y(i)));
+    rows.forEach((p, i) => g.lineTo(100 + (85 * (flatX(p) - p.w)) / width, y(i)));
     for (let i = rows.length - 1; i >= 0; i--)
-      g.lineTo(100 + (85 * (rows[i].across + rows[i].w)) / width, y(i));
+      g.lineTo(100 + (85 * (flatX(rows[i]) + rows[i].w)) / width, y(i));
     g.closePath();
     g.fillStyle = "#7396e6";
     g.fill();

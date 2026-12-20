@@ -408,7 +408,12 @@ function layerOrder(locks, rigs, pose) {
         const gap = (x) => sign * (depth(p, x) - depth(q, x));
         const clearance = Math.min(gap(l), gap(r));
         cuts++;
-        if (clearance < 0) reversed++;
+        if (clearance < 0) {
+          reversed++;
+          // A visible reversal at a crossing must not buy a few
+          // silhouette pixels, even at the edge of a wide ringlet.
+          error += 180;
+        }
         if (crossing) error += 0.8 * Math.max(0, 12 - clearance) ** 2;
         error += 0.55 * Math.max(0, 3 - clearance) ** 2 + 12 * Math.max(0, 1 - clearance) ** 2;
       }
@@ -445,7 +450,7 @@ function fringeCost(strips) {
 }
 // Limit folds on both edges as well as along the centre. A smooth
 // centreline alone can hide a reversal on the inside of a tight bend.
-function foldCost(lock, p) {
+function foldCost(lock, p, coil) {
   const limit = lock.kind === "curl" ? 18 : lock.kind === "face" ? 7 : 34,
     stride = cols * 3;
   let cost = 0;
@@ -467,6 +472,31 @@ function foldCost(lock, p) {
       last.copy(n);
     }
   }
+  if (coil) {
+    // Penalize edgewise curvature in the local sheet, independently
+    // of the silhouette. A geodesic on a cylinder bends along its normal.
+    const before = new V(),
+      after = new V(),
+      w = new V(),
+      mid = new V();
+    for (let j = 1; j < lock.rows - 1; j++) {
+      const i = j * stride + 18;
+      if (226 - p[i + 1] < 200) continue;
+      mid.fromArray(p, i);
+      before
+        .fromArray(p, i - stride)
+        .sub(mid)
+        .normalize();
+      after
+        .fromArray(p, i + stride)
+        .sub(mid)
+        .normalize();
+      w.fromArray(p, i + 3)
+        .sub(chord.fromArray(p, i - 3))
+        .normalize();
+      cost += 1100 * before.add(after).dot(w) ** 2;
+    }
+  }
   return cost;
 }
 export async function optimize(model, image, canvas, progress, active, holdout, seed = 7103) {
@@ -482,7 +512,9 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
     });
   const order = rigs ? layerOrder(locks, rigs, pose) : null;
   const prior = (i, p, c) =>
-    c ? restraint(c) + clearance(locks[i], p) + foldCost(locks[i], p) : regularity(locks[i], p);
+    c
+      ? restraint(c, rigs[i].coil) + clearance(locks[i], p) + foldCost(locks[i], p, rigs[i].coil)
+      : regularity(locks[i], p);
   const coarse = pack(fixed, locks, true),
     full = pack(fixed, locks, false);
   const gpu = sixEvaluator(image, full.index, !!rigs, model.fitPieces);
