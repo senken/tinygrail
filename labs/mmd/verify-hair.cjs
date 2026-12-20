@@ -57,7 +57,7 @@ async function verify(p) {
       return { count: locks.length, rows, width, plane, root, intrusion: result?.intrusion };
     }, round);
     if (round != null) assert.equal(metrics.intrusion, 0);
-    assert.equal(metrics.count, 40);
+    assert.equal(metrics.count, 46);
     assert.equal(metrics.root, 0);
     assert.ok(metrics.width < 0.0001 && metrics.plane < 0.0001, JSON.stringify(metrics));
     return metrics;
@@ -126,7 +126,7 @@ async function verify(p) {
       }
       return { spans, yaw, count, flips, turn, shear };
     });
-    assert.equal(metrics.count, 40);
+    assert.equal(metrics.count, 46);
     assert.deepEqual(metrics.yaw, [-27, -19, 27]);
     assert.equal(metrics.flips, 0);
     assert.ok(metrics.turn < 10 && metrics.shear < 0.0002, JSON.stringify(metrics));
@@ -213,7 +213,7 @@ async function verify(p) {
   await p.click("#matchHair");
   assert.ok(initial === (await render()));
   assert.equal(await p.inputValue("#hairMethod"), "radial");
-  assert.equal(await p.locator("#lockSelect option").count(), 41);
+  assert.equal(await p.locator("#lockSelect option").count(), 47);
   assert.ok(!(await p.isVisible("#fork")));
   await p.click("#zones");
   assert.ok(initial !== (await render()));
@@ -258,11 +258,25 @@ async function verify(p) {
       await b.click();
       // Recount the visible mask entirely on CPU. Exclude grey ignored areas.
       const percent = await p.evaluate((hold) => {
-        let edges = 0;
+        let edges = 0,
+          front = 0;
         const scores = Array.from(
           document.querySelectorAll("#strandViews canvas,#tailViews canvas"),
           (el, view) => {
             const d = el.getContext("2d").getImageData(0, 0, el.width, el.height).data;
+            if (view === 0) {
+              for (let y = 36; y < 182; y++) {
+                const range = [235, 46].map((colour) => {
+                  const hits = [];
+                  for (let x = 0; x < el.width; x++) {
+                    const r = d[4 * (x + y * el.width)];
+                    if (r === 69 || r === colour) hits.push(x);
+                  }
+                  return [hits[0], hits.at(-1)];
+                });
+                front += Math.abs(range[0][0] - range[1][0]) + Math.abs(range[0][1] - range[1][1]);
+              }
+            }
             if (view === 2 || view === 4) {
               for (let y = 42; y < 177; y++) {
                 let model = 0,
@@ -289,6 +303,9 @@ async function verify(p) {
         if (!document.getElementById("strandStats").innerText.includes(error + " px"))
           throw Error("Incorrect rear edge error: " + error);
         const stats = document.getElementById("strandStats").innerText;
+        const mae = ((front * 512) / (2 * 146 * 192)).toFixed(2);
+        if (!stats.includes("正面外缘平均偏差 " + mae + " px"))
+          throw Error("Incorrect front edge error: " + mae);
         const tails = scores.splice(6);
         if (tails.length !== 2 || !stats.includes(((tails[0] + tails[1]) * 50).toFixed(2) + "%"))
           throw Error("Incorrect tail IoU");
@@ -301,7 +318,7 @@ async function verify(p) {
       if (i === 6) console.log(metrics, front);
       console.log(i, await p.innerText("#strandStats"));
     }
-    assert.match(await p.innerText("#strandStatus"), /1920/);
+    assert.match(await p.innerText("#strandStatus"), /2208/);
     const profile = await p.evaluate(() => {
       const { locks } = window.testHair;
       return locks
@@ -359,6 +376,22 @@ async function verify(p) {
         });
       });
       const arches = model.rigs.filter((r) => r.layer === "arch");
+      const depths = [-1, 1].flatMap((side) => {
+        const depth = (arc, h) => {
+          const idx = model.rigs.findIndex((r) => r.arc === arc && r.side === side);
+          const a = model.locks[idx].mesh.geometry.attributes.position;
+          for (let i = 6; i < a.count - 13; i += 13) {
+            const t = (226 - h - a.getY(i)) / (a.getY(i + 13) - a.getY(i));
+            if (t >= 0 && t <= 1) return (1 - t) * a.getZ(i) + t * a.getZ(i + 13);
+          }
+          throw Error("Missing arc at " + h);
+        };
+        const at = side === 1 ? 355 : 293;
+        return [
+          side * (depth("shoulder", at) - depth("ear", at)),
+          depth("outer", 465) - depth("shoulder", 465),
+        ];
+      });
       const turns = model.rigs.filter((r) => r.layer === "curtain");
       const returned = turns.filter(({ points: p }) => p.some((q) => q.h > p.at(-1).h + 2));
       const crests = model.rigs
@@ -366,6 +399,8 @@ async function verify(p) {
         .filter(({ points: p }) => Math.min(...p.map((q) => q.h)) < p[0].h - 5);
       return {
         gaps,
+        depths,
+        front: last.frontError,
         arches: arches.length,
         crests: crests.length,
         turns: returned.length,
@@ -374,7 +409,12 @@ async function verify(p) {
       };
     });
     console.log("Topology", topology);
-    assert.equal(topology.arches, 4);
+    assert.equal(topology.arches, 10);
+    assert.ok(
+      topology.depths.every((d) => d > 15),
+      JSON.stringify(topology)
+    );
+    assert.ok(topology.front < 2.5, JSON.stringify(topology));
     assert.ok(
       topology.gaps.every((n) => n >= 8),
       JSON.stringify(topology)
@@ -383,6 +423,18 @@ async function verify(p) {
     assert.equal(topology.turns, 8);
     assert.ok(topology.cuts > 240 && topology.reversed === 0, JSON.stringify(topology));
     assert.ok(topology.tail > 0.77);
+    await p.click("#frontInspect");
+    const trace = () => p.locator("#frontTrace").evaluate((c) => c.toDataURL());
+    const outline = await trace();
+    const native = await p.innerText("#nativeEdge");
+    console.log(native);
+    assert.match(native, /780 个边缘采样点/);
+    assert.ok(parseFloat(native.match(/([0-9.]+) px/)[1]) < 3);
+    await p.click("#arcPaths");
+    assert.notEqual(outline, await trace());
+    await p.click("#arcPaths");
+    assert.equal(outline, await trace());
+    await p.click("#closeFront");
     await p.click("#tailViews button:first-child");
     assert.equal(await p.inputValue("#hairAngle"), "180");
     assert.ok(await p.isVisible("#tailRef"));
@@ -392,11 +444,16 @@ async function verify(p) {
     assert.match(await p.innerText("#tailInfo"), /侧面/);
     for (const [layer, count] of [
       ["front", 9],
-      ["arches", 4],
+      ["arches", 10],
+      ["arc-ear", 2],
+      ["arc-shoulder", 2],
+      ["arc-outer", 2],
+      ["arc-back", 2],
+      ["arc-trail", 2],
       ["solid", 36],
       ["rear", 9],
       ["lining", 13],
-      ["all", 40],
+      ["all", 46],
     ]) {
       await p.selectOption("#layerSelect", layer);
       assert.equal(
@@ -482,7 +539,7 @@ async function verify(p) {
   await p.waitForFunction(() => document.getElementById("layerSelect").value === "arches");
   assert.equal(
     await p.evaluate(() => window.testHair.locks.filter((l) => l.mesh.material.visible).length),
-    4
+    10
   );
   await p.goto("http://127.0.0.1:4178/contour.html?lock=9&shot=detail&yaw=45");
   await p.waitForFunction(() => document.getElementById("solo").checked);

@@ -14,6 +14,7 @@ uniform int row;
 uniform int count;
 flat out int tile;
 flat out float label;
+out float worldY;
 const float c[6]=float[6](1.,.70710678,0.,.70710678,0.,-1.);
 const float s[6]=float[6](0.,.70710678,1.,-.70710678,-1.,0.);
 const float cx[6]=float[6](277.,258.,256.,238.,257.,250.);
@@ -21,6 +22,7 @@ void main(){
  int i=gl_InstanceID;
  tile=row*8+i;
  label=p.w;
+ worldY=p.y;
  if(i<6){
    float x=((p.x*c[i]-p.z*s[i])/1.35+cx[i])/512.;
    float y=(388.-(p.y+170.)/1.35-(i>=3?12.:0.))/512.;
@@ -36,10 +38,14 @@ const paint = `#version 300 es
 precision highp float;
 flat in int tile;
 flat in float label;
+in float worldY;
 out vec4 color;
 void main(){
  if(int(gl_FragCoord.x)/${W}+8*(int(gl_FragCoord.y)/${H})!=tile) discard;
- color=vec4(step(.5,label),label/8.,0.,1.);
+ // Match the lab's skin pass. Its VRM neck includes stray shoulder
+ // triangles below the clipping plane. Hair renders in the second pass.
+ if(label<.5&&worldY< -239.) discard;
+ color=vec4(step(.5,label),label/12.,0.,1.);
 }`;
 // Only score strand identity in confidently visible regions. Exclude
 // blue irises and ignore the uniform below the chin. Sheet x / local y.
@@ -73,7 +79,7 @@ const curls=[
 function guideLayers(ctx) {
   ctx.lineCap = "round";
   const stroke = (tile, label, width, path) => {
-    ctx.strokeStyle = "rgb(0," + label * 32 + ",0)";
+    ctx.strokeStyle = "rgb(0," + Math.round((label * 255) / 12) + ",0)";
     ctx.lineWidth = width;
     ctx.beginPath();
     for (const [x, y] of path) ctx.lineTo(tile * 512 + x, y);
@@ -117,15 +123,54 @@ function guideLayers(ctx) {
     );
     stroke(
       0,
-      7,
-      10,
+      9,
+      8,
       pair(277, [
-        [185, 385],
-        [211, 417],
-        [210, 441],
+        [163, 400],
+        [186, 431],
+        [219, 465],
+        [230, 485],
       ])
     );
   }
+  stroke(0, 7, 4, [
+    [127, 224],
+    [113, 257],
+    [104, 289],
+    [106, 313],
+    [116, 324],
+  ]);
+  stroke(0, 7, 5, [
+    [424, 245],
+    [439, 280],
+    [454, 319],
+    [453, 348],
+  ]);
+  stroke(0, 8, 9, [
+    [121, 327],
+    [102, 365],
+    [64, 403],
+    [55, 431],
+    [60, 450],
+  ]);
+  stroke(0, 8, 9, [
+    [424, 330],
+    [446, 361],
+    [484, 406],
+    [488, 437],
+  ]);
+  stroke(2, 10, 9, [
+    [425, 293],
+    [444, 337],
+    [471, 372],
+    [481, 413],
+  ]);
+  stroke(4, 10, 9, [
+    [83, 283],
+    [66, 321],
+    [43, 352],
+    [39, 390],
+  ]);
   stroke(5, 5, 48, [
     [250, 164],
     [250, 268],
@@ -220,8 +265,8 @@ function targets({ six: image, sheet }, layered) {
         ? marks[k + 1]
         : stroke
           ? regions[k] > 160
-            ? 64
-            : 32
+            ? 43
+            : 21
           : 0
       : 0;
     // Mark only enclosed white runs in the outer bands. Filling an arch
@@ -258,7 +303,7 @@ function targets({ six: image, sheet }, layered) {
   return ref;
 }
 // Compare the back edge below the crown and above the shoulder crop.
-const profile = { right: 2, left: 4, start: 42, end: 177 };
+const profile = { right: 2, left: 4, start: 42, end: 177, frontStart: 36, frontEnd: 182 };
 const evaluators = new Map();
 export function sixEvaluator(image, index, layered) {
   let gpu = evaluators.get(layered);
@@ -287,9 +332,12 @@ export function score(result, holdout, fitProfile) {
     train: train.reduce((s, i) => s + iou[i], 0) / train.length,
     check: (iou[1] + iou[3]) / 2,
     tail: (iou[6] + iou[7]) / 2,
+    frontError: (result.frontEdge * 512) / (2 * W * (profile.frontEnd - profile.frontStart)),
     profileError: (result.edge * 512) / (2 * W * (profile.end - profile.start)),
     loss:
       train.reduce((s, i) => s + mismatch[i] + 1.35 * labels[i], 0) +
-      (fitProfile ? 1.2 * result.edge + 0.5 * (mismatch[6] + mismatch[7]) : 0),
+      (fitProfile
+        ? 4 * result.frontEdge + 1.2 * result.edge + 0.5 * (mismatch[6] + mismatch[7])
+        : 0),
   };
 }

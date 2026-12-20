@@ -78,18 +78,30 @@ export function ribbonHair(groups) {
       cards.push({ source, mesh, id, name, count, cols });
     }
   }
+  // The legacy sheet has two wisp templates per side. Keep their UVs
+  // for the fallback material, but give each extra arc its own buffer.
+  const templates = cards.filter((c) => c.name === "wisps");
+  const extras = [0, 2, 0, 2, 1, 3].map((index, i) => {
+    const card = templates[index];
+    const mesh = new T.Mesh(card.mesh.geometry.clone(), card.mesh.userData.paint);
+    mesh.userData.paint = mesh.material;
+    groups.wisps.add(mesh);
+    return { ...card, mesh, id: 4 + i };
+  });
   let key;
-  const update = (enabled, strength, turns, length, align) => {
+  const update = (enabled, strength, turns, length, align, radial) => {
+    for (const { mesh } of extras) mesh.visible = radial;
     const state = [enabled, strength, turns, length, align].join();
     if (state === key) return;
     key = state;
+    for (const extra of extras) if (enabled) build(extra, 0, 0);
     for (const card of cards) {
       card.source.visible = !enabled;
       card.mesh.visible = enabled;
       if (enabled) build(card, strength, turns);
     }
   };
-  return Object.assign(update, { cards });
+  return Object.assign(update, { cards, radialCards: cards.concat(extras) });
 }
 function build({ source, mesh, id, name, count, cols }, strength, turns) {
   const { position: p, uv } = source.geometry.attributes,

@@ -602,7 +602,7 @@ async function startHair() {
   const strands = strandStudy(
     { six, sheet },
     groups,
-    ribbons.cards,
+    ribbons,
     () => parts.filter((p) => p.skin).map((p) => p.mesh),
     preview
   );
@@ -835,8 +835,17 @@ async function startHair() {
     );
     flat.restore();
     resize(length, $("alignHair").checked);
-    ribbons(enabled, radial ? 0 : twist, radial ? 0 : turns, length, $("alignHair").checked);
+    ribbons(
+      enabled,
+      radial ? 0 : twist,
+      radial ? 0 : turns,
+      length,
+      $("alignHair").checked,
+      radial
+    );
     conform(currentSkull);
+    // Retain clearance under the narrower sweep at both temples.
+    if (radial) groups.crown.scale.x *= 0.94;
     const method = radial ? "split" : $("hairMethod").value;
     $("hairBend").disabled = method === "flat" || method === "solid";
     $("bendValue").value = $("hairBend").disabled ? "—" : $("hairBend").value + "%";
@@ -890,7 +899,7 @@ async function startHair() {
     fork(enabled, radial ? 0 : +$("fork").value / 100);
     $("flatAtlas").disabled = !$("straightUV").checked;
     if (radial && $("straightUV").checked && $("flatAtlas").checked)
-      flat.apply([...next.pieces, ...ribbons.cards]);
+      flat.apply([...next.pieces, ...ribbons.radialCards]);
     palette($("matchHair").checked);
     root.traverse((o) => {
       if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;

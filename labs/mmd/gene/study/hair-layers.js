@@ -21,13 +21,39 @@ const shield = [
  [0,-19,41,6,0],[0,-7,135,26,0],[0,65,219,49,0],[0,142,241,65,0],
  [0,245,239,60,0],[0,307,246,45,0],[0,365,255,22,0],[0,414,262,.45,0]
 ];
-// Narrow independent loops seen against white in the front/back and side
-// references. Both ends re-enter the main hair. The gaps are physical.
+// In the front cell three separate silhouettes cross on each side. The
+// fine near-ear stroke on the left ends higher than its counterpart.
+// The outer curl comes forward across the shoulder arc. In profile two
+// more ribbons define the posterior edge. Every row below is a separate
+// spline with its own root, taper and local bend/twist coefficients.
+// Keys are [absolute X, drop, posterior depth, half-width, roll].
 // prettier-ignore
 const arches=[
- [[158,128,38,2,-35],[188,197,47,9,-40],[200,248,58,11,-43],[251,298,69,11,-44],[249,337,80,11,-50],[212,371,101,11,-69],[293,402,120,16,-86],[359,462,132,18,-73],[319,526,156,19,-58],[280,565,184,19,-59],[316,631,194,24,-75],[414,687,208,26,-67],[436,769,219,25,-61],[357,805,202,22,-51],[348,883,169,17,-51],[421,881,142,9,-53],[432,841,141,.45,-56]],
- [[53,144,184,2,5],[69,207,215,7,14],[93,312,240,10,42],[137,374,316,11,47],[142,423,319,12,50],[146,449,284,14,55],[178,481,314,15,60],[185,543,344,17,63],[165,605,275,20,70],[211,646,344,18,73],[219,700,408,18,77],[201,783,390,18,86],[187,823,319,13,94],[158,882,284,.4,106]]
+ ["ear",-1,87, [[148,90,-82,1,-24],[190,144,-76,6,-48],[221,182,-60,6,-68],[232,225,-49,5,-75],[235,272,-41,4,-72],[232,304,-37,3,-74],[195,315,-43,.35,-73]]],
+ ["back",-1,159],
+ ["ear",1,102, [[125,96,91,1,-16],[176,163,99,5,-33],[205,213,114,7,-42],[223,256,133,7,-52],[239,293,155,7,-58],[241,331,164,8,-54],[228,362,172,7,-52],[193,379,171,.45,-54]]],
+ ["back",1,159],
+ ["shoulder",-1,120],
+ ["shoulder",1,120],
+ ["outer",-1,96],
+ ["outer",1,96],
+ ["trail",-1,155],
+ ["trail",1,155]
 ];
+// prettier-ignore
+const guides={
+ back:[[49,120,174,1,8],[68,209,215,7,14],[93,302,238,10,42],[136,375,316,11,47],[140,422,324,13,49],[132,466,267,10,54],[86,515,238,.4,57]],
+ shoulder:[[125,142,103,1,-17],[173,237,127,7,-31],[208,302,117,8,-42],[224,355,127,10,-47],[277,409,146,11,-50],[295,458,164,14,-51],[290,491,161,16,-51],[223,539,130,12,-45],[172,567,103,.4,-40]],
+ outer:[[134,235,28,1,-24],[182,318,42,12,-35],[212,375,75,18,-46],[216,435,81,18,-55],[274,476,102,17,-66],[327,520,122,18,-62],[308,584,133,21,-56],[292,637,157,24,-66],[414,687,208,26,-67],[436,769,219,25,-61],[357,805,202,22,-51],[348,883,169,17,-51],[421,881,142,9,-53],[432,841,141,.45,-56]],
+ trail:[[70,243,194,1,12],[131,343,241,10,30],[146,412,266,12,47],[178,481,314,15,60],[185,543,344,17,63],[165,605,275,20,70],[211,646,344,18,73],[219,700,408,18,77],[201,783,390,18,86],[187,823,319,13,94],[158,882,284,.4,106]]
+};
+const arcTitles = {
+  ear: "耳侧细弧",
+  shoulder: "肩侧拱形发束",
+  outer: "下缘外卷",
+  back: "后缘上弧",
+  trail: "后缘下弧",
+};
 
 function guide(lock, keys, sign, yaw, settings, title, layer, forward = false) {
   const at = reparametrize(keys, (p, q) => hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
@@ -35,9 +61,11 @@ function guide(lock, keys, sign, yaw, settings, title, layer, forward = false) {
     s = sin(a),
     c = cos(a);
   const points = lock.frames.map(({ t }) => {
-    const [x, h, d, w, roll] = at(t),
+    const [sideX, h, d, w, roll] = at(t),
+      x =
+        sideX - (layer === "temple" && sign > 0 ? 7 * ease(h, 9, 33) * (1 - ease(h, 142, 215)) : 0),
       z = forward ? d : -d;
-    const bias = layer === "arch" ? 44 * ease(t, 0, 0.28) : 15 * ease(t, 0, 0.4);
+    const bias = layer === "arch" ? 22 * ease(t, 0, 0.28) : 15 * ease(t, 0, 0.4);
     return {
       t,
       h: layer === "arch" ? h + (settings.length - 1) * max(0, h - 352) : h,
@@ -67,17 +95,25 @@ export function specialLayer(lock, source, settings) {
   if (lock.kind === "waves" && lock.id === 6)
     return guide(lock, shield, 1, 180, settings, "后脑中央覆片", "shield");
   if (lock.kind === "wisps") {
-    const j = lock.id % 2,
-      sign = lock.id < 2 ? -1 : 1;
-    return guide(
+    const [arc, sign, yaw, path = guides[arc]] = arches[lock.id];
+    const adjusted =
+      arc === "shoulder" && sign === -1
+        ? path.map(([x, h, ...p]) => [
+            x + 10 * ease(h, 415, 481) * (1 - ease(h, 481, 539)),
+            h,
+            ...p,
+          ])
+        : path;
+    const rig = guide(
       lock,
-      arches[j],
+      adjusted,
       sign,
-      j ? 159 : 106,
+      yaw,
       settings,
-      (sign < 0 ? "左" : "右") + (j ? "后缘拱形散发" : "侧缘拱形散发"),
+      (sign < 0 ? "左" : "右") + arcTitles[arc],
       "arch"
     );
+    return { ...rig, arc };
   }
 }
 

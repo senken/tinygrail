@@ -106,9 +106,10 @@ function rear(lock, { length, bend, twist, turns }) {
     const fan = ease(h, 285, 750);
     const outer = !inner && j !== 0;
     const radius =
-      root +
+      root -
+      (1 - back) * (sign > 0 ? 20 : 13) * ease(h, 0, 45) * (1 - ease(h, 100, 183)) +
       (inner ? 66 : 98) * fan +
-      (1 - back) * (54 * fan + 61 * shoulder) +
+      (1 - back) * (54 * fan + 44 * shoulder) +
       (inner ? -9 : 0) * ease(h, 40, 230) -
       (j === 0 && !inner ? 13 : 0) * (1 - ease(h, 540, 721)) +
       (inner ? 17 : 10) * ease(h, 744, 927);
@@ -116,7 +117,7 @@ function rear(lock, { length, bend, twist, turns }) {
     const curtain = outer
       ? (j === 1 ? 48 : j === 2 ? 28 : 15) * ease(h, 146, 438) * (1 - ease(h, 438, 676))
       : 0;
-    const wave = bend * ease(h, 410, 674);
+    const wave = bend * ease(h, 465, 675);
     const run = clamp((h - 478) / (end - 478), 0, 1);
     const tip = inner ? 0 : ease(q, 0.822, 1);
     // Phase drives a helix in the transverse/radial plane. Material
@@ -198,7 +199,7 @@ export function pattern(lock, source, settings, depth) {
         : rig.layer === "shield"
           ? 6
           : rig.layer === "arch"
-            ? 7
+            ? 11
             : 16;
   const roll =
     (short

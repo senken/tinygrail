@@ -65,13 +65,18 @@ function compareRows(W, H, profile) {
   const scan = profile
     ? `
     float d=float(p.x==${profile.right}?k+1:${W}-k);
-    extent=max(extent,d*vec2(a,b)*step(.5,dst.a));`
+    vec2 maskPair=vec2(a,b)*step(.5,dst.a);
+    extent=max(extent,d*maskPair);
+    if(p.x==0)other=max(other,float(k+1)*maskPair);`
     : "";
   const finish = profile
     ? `
     int y=p.y%${H};
     bool sideView=(p.x==${profile.left}||p.x==${profile.right})&&y>=${profile.start}&&y<${profile.end};
-    sum.rg=vec2(sum.r+sum.g,sideView?abs(extent.x-extent.y):0.);`
+    bool front=p.x==0&&y>=${profile.frontStart}&&y<${profile.frontEnd};
+    float distanceX=abs(extent.x-extent.y);
+    if(front) distanceX+=abs(other.x-other.y);
+    sum.rg=vec2(sum.r+sum.g,(front||sideView)?distanceX:0.);`
     : "";
   return `#version 300 es
 precision highp float;
@@ -80,7 +85,7 @@ out vec4 counts;
 void main(){
  ivec2 p=ivec2(gl_FragCoord.xy);
  vec4 sum=vec4(0.);
- vec2 extent=vec2(0.);
+ vec2 extent=vec2(0.),other=vec2(0.);
  for(int k=0;k<${W};k++){
  int x=p.x*${W}+k;
  vec4 src=texelFetch(mask,ivec2(x,p.y),0);
@@ -88,7 +93,7 @@ void main(){
  float a=step(.5,src.r), b=step(.5,dst.r);
  ${scan}
  // Green 1 is reserved for background openings between cards.
- float wrong=dst.g>.97?a:step(.1,dst.g)*step(.1,abs(dst.g-src.g));
+ float wrong=dst.g>.97?a:step(.04,dst.g)*step(.04,abs(dst.g-src.g));
  sum+=vec4((1.-a)*b,a*(1.-b),a*b,wrong)*step(.5,dst.a);
  }
  ${finish}
@@ -241,7 +246,8 @@ export function maskEvaluator({
     if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error("GPU 遮罩比较失败");
     return list.map((_, i) => {
       let loss = 0;
-      let edge = 0;
+      let edge = 0,
+        frontEdge = 0;
       const mismatch = [],
         labels = [];
       const iou = Array.from({ length: N }, (v, j) => {
@@ -252,7 +258,8 @@ export function maskEvaluator({
         for (let y = 0; y < H; y++) {
           const k = 4 * ((i * H + y) * N + j),
             diff = pixels[k] + (profile ? 0 : pixels[k + 1]);
-          if (profile) edge += pixels[k + 1];
+          if (profile && j === 0) frontEdge += pixels[k + 1];
+          else if (profile) edge += pixels[k + 1];
           loss += diff * (y > 139 ? 3 : 1) * (j === 0 ? 2 : 1);
           err += diff;
           wrong += pixels[k + 3];
@@ -263,7 +270,15 @@ export function maskEvaluator({
         labels.push(wrong);
         return intersect / union;
       });
-      return { loss, iou, mismatch, labels, edge, mean: iou.reduce((s, v) => s + v, 0) / N };
+      return {
+        loss,
+        iou,
+        mismatch,
+        labels,
+        edge,
+        frontEdge,
+        mean: iou.reduce((s, v) => s + v, 0) / N,
+      };
     });
   }
   return { evaluate, device, gl, setIndex };

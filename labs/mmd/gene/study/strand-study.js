@@ -1,8 +1,9 @@
+import { traceFront } from "./front-outline.js";
 import * as T from "three";
 import { sample, zero, meridian } from "./radial-hair.js";
 import { capture, optimize } from "./strand-fit.js";
 
-export function strandStudy(image, groups, cards, skin, preview) {
+export function strandStudy(image, groups, ribbons, skin, preview) {
   const $ = (id) => document.getElementById(id);
   let current,
     model,
@@ -26,9 +27,23 @@ export function strandStudy(image, groups, cards, skin, preview) {
     $(i < 6 ? "strandViews" : "tailViews").append(button);
     return { angle, tile, caption };
   });
+  const dialog = $("frontDialog");
+  const drawFront = () => {
+    const { mae, count } = traceFront($("frontTrace"), image.six, model, $("arcPaths").checked);
+    $("nativeEdge").textContent =
+      "原图复核 · 512 × 512 · " + count + " 个边缘采样点 · 平均偏差 " + mae.toFixed(2) + " px";
+  };
+  $("frontInspect").onclick = () => {
+    $("arcLegend").hidden = !model.rigs;
+    drawFront();
+    dialog.showModal();
+  };
+  $("closeFront").onclick = () => dialog.close();
+  $("arcPaths").oninput = drawFront;
   function choose(i) {
     const value = snapshots[i];
     model.apply(value.pose);
+    if (dialog.open) drawFront();
     coeffs = value.coeffs;
     tiles.forEach(({ angle, tile, caption }, k) => {
       tile.height = tile.width = value.mask.height;
@@ -44,6 +59,9 @@ export function strandStudy(image, groups, cards, skin, preview) {
       (value.layers ? " · 层序反转 " + value.layers.reversed + "/" + value.layers.cuts : "") +
       " · 三视图发尾 " +
       percent(value.tail) +
+      " · 正面外缘平均偏差 " +
+      value.frontError.toFixed(2) +
+      " px" +
       " · 两侧后缘平均偏差 " +
       value.profileError.toFixed(2) +
       " px · 截面接近量 " +
@@ -66,6 +84,7 @@ export function strandStudy(image, groups, cards, skin, preview) {
     stop();
     if (model) model.apply(model.original);
     coeffs = null;
+    if (dialog.open) dialog.close();
     model = null;
     snapshots = [];
     $("strandRounds").replaceChildren();
@@ -97,7 +116,13 @@ export function strandStudy(image, groups, cards, skin, preview) {
     $("strandRun").textContent = "停止搜索";
     $("gpuRun").disabled = true;
     try {
-      model = capture(current, cards, groups, skin(), settings);
+      model = capture(
+        current,
+        settings ? ribbons.radialCards : ribbons.cards,
+        groups,
+        skin(),
+        settings
+      );
       if (settings) model.separation = +$("strandSeparation").value;
       await optimize(
         model,
@@ -166,6 +191,7 @@ export function strandStudy(image, groups, cards, skin, preview) {
         if (layer === "rear") return type === "shield" || type === "curtain";
         if (layer === "lining") return type === "lining" || type === "core";
         if (layer === "arches") return type === "arch";
+        if (layer.startsWith("arc-")) return model.rigs[k].arc === layer.slice(4);
         if (layer === "solid") return type !== "arch";
         return !triple || model.locks[k].label === 1;
       };
@@ -207,7 +233,7 @@ export function strandStudy(image, groups, cards, skin, preview) {
       settings = config;
       $("patternPanel").hidden = !settings;
       if (settings && !model) {
-        model = capture(session, cards, groups, skin(), settings);
+        model = capture(session, ribbons.radialCards, groups, skin(), settings);
         model.apply(model.baseline);
         if (!colors.length) {
           $("lockSelect").add(new Option("全部发片", "all"));

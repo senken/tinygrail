@@ -239,8 +239,10 @@ export function capture(session, cards, groups, skin, settings) {
     : null;
   // Depth-tested layer identifiers are independent of visibility in the inspector.
   if (rigs)
-    rigs.forEach(({ layer }, i) => {
-      const label = { temple: 4, shield: 5, curtain: 6, arch: 7 }[layer];
+    rigs.forEach(({ layer, arc }, i) => {
+      const label = arc
+        ? { ear: 7, shoulder: 8, outer: 9, back: 10, trail: 11 }[arc]
+        : { temple: 4, shield: 5, curtain: 6 }[layer];
       if (label) locks[i].label = label;
     });
   const baseline = rigs ? rigs.map((r) => sweep(r, zero())) : original;
@@ -320,7 +322,7 @@ function fringeSections(p, last = 252, side = 0) {
 // Pairwise occlusion, independent of the optional general separation cost.
 // Compare both ends of the shared interval on equal-height cuts, so the
 // visible edge cannot dive through a lower sheet to gain silhouette area.
-function layerOrder(locks, pose) {
+function layerOrder(locks, rigs, pose) {
   const pairs = [];
   const find = (kind, id) => locks.findIndex((l) => l.kind === kind && l.id === id);
   for (const [id, side] of [
@@ -329,7 +331,7 @@ function layerOrder(locks, pose) {
   ]) {
     const base = find("face", id);
     const upper = [5, 6].map((n) =>
-      locks.findIndex((l, i) => l.kind === "face" && l.id === n && pose[i][18] * side > 0)
+      locks.findIndex((l, i) => l.kind === "face" && l.id === n && rigs[i].side === side)
     );
     pairs.push(
       [upper[0], base, 36, 210, 1, 0],
@@ -337,10 +339,17 @@ function layerOrder(locks, pose) {
     );
   }
   for (const id of [7, 17, 18]) pairs.push([find("waves", 6), find("waves", id), 60, 384, -1, 0]);
+  // These arcs must cross at different depths. Only score their
+  // ordering where their silhouettes intersect. Do not attract them.
+  for (const side of [-1, 1]) {
+    const arc = (name) => rigs.findIndex((r) => r.arc === name && r.side === side);
+    pairs.push([arc("outer"), arc("shoulder"), 396, 528, 1, 0, true]);
+    pairs.push([arc("ear"), arc("shoulder"), 240, 384, -side, 0, true]);
+  }
   const byView = [new WeakMap(), new WeakMap(), new WeakMap()];
   function sections(p, side) {
     const cache = byView[side + 1];
-    if (!cache.has(p)) cache.set(p, fringeSections(p, 384, side));
+    if (!cache.has(p)) cache.set(p, fringeSections(p, 528, side));
     return cache.get(p);
   }
   const right = (s) => Math.max(s[0], s[2]),
@@ -350,7 +359,7 @@ function layerOrder(locks, pose) {
     let error = 0,
       cuts = 0,
       reversed = 0;
-    for (const [a, b, start, end, sign, side] of pairs) {
+    for (const [a, b, start, end, sign, side, crossing] of pairs) {
       if (index != null && a !== index && b !== index) continue;
       const outer = sections(index === a ? proposal : pose[a], side),
         under = sections(index === b ? proposal : pose[b], side);
@@ -360,12 +369,13 @@ function layerOrder(locks, pose) {
         if (p?.length !== 4 || q?.length !== 4) continue;
         const l = Math.max(left(p), left(q)),
           r = Math.min(right(p), right(q));
-        if (!side && h < end - 18) error += 0.4 * Math.max(0, 6 - (r - l)) ** 2;
+        if (!crossing && !side && h < end - 18) error += 0.4 * Math.max(0, 6 - (r - l)) ** 2;
         if (r - l < 1) continue;
         const gap = (x) => sign * (depth(p, x) - depth(q, x));
         const clearance = Math.min(gap(l), gap(r));
         cuts++;
         if (clearance < 0) reversed++;
+        if (crossing) error += 0.8 * Math.max(0, 12 - clearance) ** 2;
         error += 0.55 * Math.max(0, 3 - clearance) ** 2 + 12 * Math.max(0, 1 - clearance) ** 2;
       }
     }
@@ -436,7 +446,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
     locks.forEach((l, i) => {
       if (l.label === 1) fringe[l.id] = fringeSections(pose[i]);
     });
-  const order = rigs ? layerOrder(locks, pose) : null;
+  const order = rigs ? layerOrder(locks, rigs, pose) : null;
   const prior = (i, p, c) =>
     c ? restraint(c) + clearance(locks[i], p) + foldCost(locks[i], p) : regularity(locks[i], p);
   const coarse = pack(fixed, locks, true),
