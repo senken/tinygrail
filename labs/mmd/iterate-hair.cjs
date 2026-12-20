@@ -19,6 +19,12 @@ async function run(p, job, directory, base) {
     if (m.type() === "error") errors.push(m.text());
   });
   const resolve = (s) => path.resolve(base, s);
+  if (job.control !== undefined)
+    assert.ok(
+      typeof job.control === "boolean" && (!job.control || job.vision),
+      "固定规则对照需启用视觉评审"
+    );
+  if (job.vision !== undefined) assert.equal(typeof job.vision, "boolean");
   if (job.holdout !== undefined) assert.equal(typeof job.holdout, "boolean");
   if (job.six || job.sheet) {
     assert.ok(job.six && job.sheet, "需同时提供 six 与 sheet");
@@ -45,14 +51,16 @@ async function run(p, job, directory, base) {
     }
   }
   await p.goto(
-    "http://127.0.0.1:4178/contour.html?shot=hair&yaw=180&holdStrands=" + (job.holdout ? 1 : 0)
+    "http://127.0.0.1:4178/contour.html?shot=hair&yaw=180&holdStrands=" +
+      (job.holdout ? 1 : 0) +
+      (job.control ? "&control=1" : "")
   );
   await p.waitForFunction(() =>
     document.querySelector("#bodyInfo").textContent.match(/Gene|VRoid|VRM|已适配|预制|失败/)
   );
   assert.deepEqual(errors, []);
   assert.ok(await p.isVisible("#strandAuto"), "缺少径向发片模板");
-  await p.click("#strandAuto");
+  await p.click(job.vision ? "#strandVision" : "#strandAuto");
   await p.waitForFunction(
     () => document.querySelector("#strandAuto").textContent === "自动迭代精修",
     null,
@@ -82,11 +90,29 @@ async function run(p, job, directory, base) {
     );
     previous = result;
   }
-  for (const [step, button] of [
-    ["before", "first"],
-    ["after", "last"],
-  ]) {
-    await p.click("#reviewRounds button:" + button + "-child");
+  if (job.vision) {
+    const v = report.vision;
+    assert.ok(v && !v.error, v?.error || "没有视觉复核结果");
+    assert.deepEqual(
+      [...new Set(v.views.map((r) => r.i))].sort(),
+      job.holdout ? [0, 2, 4, 5, 6] : [0, 1, 2, 3, 4, 5, 6]
+    );
+    assert.ok(v.result.objective <= previous.objective + 1e-6);
+    assert.ok(
+      v.result.visible <= previous.visible && v.result.intrusion <= previous.intrusion + 0.001
+    );
+    if (job.control) assert.equal(v.control.trials, v.trials);
+    if (v.changes.length) assert.equal(v.votes.length, 2);
+    await save(p, "visionSave", path.join(directory, "compare.html"));
+    console.log(await p.innerText("#visionStats"));
+  }
+  const checkpoints = [
+    ["before", 0],
+    ["after", -1],
+  ];
+  if (job.vision) checkpoints.splice(1, 0, ["geometry", -2]);
+  for (const [step, button] of checkpoints) {
+    await p.locator("#reviewRounds button").nth(button).click();
     for (const [shot, angles] of [
       ["head", [0, 45, -45, 90, -90]],
       ["hair", [180]],
@@ -115,7 +141,14 @@ async function run(p, job, directory, base) {
     trials: report.trials,
     issues: report.issues,
     before: report.initial,
-    after: previous,
+    ...(job.vision
+      ? {
+          geometry: previous,
+          visionTrials: report.vision.trials,
+          controlIoU: report.vision.control?.train,
+        }
+      : {}),
+    after: report.vision?.result ?? previous,
   };
 }
 

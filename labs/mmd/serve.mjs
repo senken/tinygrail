@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { startVision } from "./vision.mjs";
 import { api } from "./jobs.mjs";
 import { reference } from "./reference.mjs";
 import { createServer } from "node:http";
@@ -45,4 +46,7 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end();
   }
-}).listen(4178, "127.0.0.1", () => console.log("http://127.0.0.1:4178/"));
+}).listen(4178, "127.0.0.1", () => {
+  startVision();
+  console.log("http://127.0.0.1:4178/");
+});

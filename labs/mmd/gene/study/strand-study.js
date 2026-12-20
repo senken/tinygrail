@@ -1,10 +1,12 @@
+import { comparison } from "./vision-boards.js";
+import { viewName } from "./hair-critic.js";
 import { review } from "./hair-review.js";
 import { traceFront } from "./front-outline.js";
 import * as T from "three";
 import { sample, zero, meridian } from "./radial-hair.js";
 import { capture, optimize } from "./strand-fit.js";
 
-export function strandStudy(image, groups, ribbons, skin, preview) {
+export function strandStudy(image, groups, ribbons, skin, preview, captureHair) {
   const $ = (id) => document.getElementById(id);
   let current,
     model,
@@ -221,6 +223,54 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
         ].join("\n")
       : "精修前选用六轮搜索中的推荐结果。回勾高度按中心线投影测量，分叉由模板指定。";
   }
+  function showVision(data, previous) {
+    $("visionPanel").hidden = false;
+    $("visionSave").hidden = !!data.error;
+    const stat = $("visionStats"),
+      log = $("visionLog");
+    log.textContent = "";
+    if (data.error) {
+      stat.textContent = "视觉评审未完成，保留自动精修结果。" + data.error;
+      return;
+    }
+    const mean = (o) => Object.values(o).reduce((a, b) => a + b, 0) / Object.keys(o).length;
+    const fmt = (x) => x.toFixed(2);
+    stat.textContent = [
+      data.views.length + " 张对照图 · " + data.trials + " 次几何复测",
+      "参与拟合视角 IoU " + percent(previous.train) + " → " + percent(data.result.train),
+      "带材质蓝色区域重合 " + percent(mean(data.before)) + " → " + percent(mean(data.after)),
+      "斜视外缘 " + fmt(previous.obliqueError) + " → " + fmt(data.result.obliqueError) + " px",
+      data.rollback
+        ? "两次复核均倾向原方案，已回退"
+        : data.changes.length
+          ? "保留 " + data.changes.length + " 组修改"
+          : "未发现通过复测的改善",
+      ...(data.control
+        ? ["固定规则对照 · " + data.control.trials + " 次 · " + percent(data.control.train)]
+        : []),
+      ...data.changes.map((c) => c.title + " · " + c.names.join("、")),
+    ].join("\n");
+    log.textContent = [
+      ...data.views.flatMap(({ i, findings, crop }) => [
+        viewName(i) +
+          (crop ? " · 放大 " + crop.part : "") +
+          " · 蓝区重合 " +
+          percent(data.before[viewName(i)]) +
+          " → " +
+          percent(data.after[viewName(i)]),
+        ...findings.map((f) => "· " + f.evidence),
+      ]),
+      ...data.votes.map(
+        (v) =>
+          (v.reverse ? "交换后" : "首次") +
+          " · " +
+          { before: "倾向原方案", after: "倾向新方案", tie: "难分优劣" }[v.winner] +
+          "\n" +
+          v.evidence
+      ),
+      "意见由本机视觉模型生成，可能误判部位和方向。只对通过复测的参数生效。",
+    ].join("\n");
+  }
   function addReviewButton(title, index) {
     const b = document.createElement("button");
     b.textContent = title;
@@ -235,6 +285,26 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   }
+  function restorePose() {
+    model.apply(selected.pose);
+    preview();
+  }
+  $("visionSave").onclick = async () => {
+    const saved = report;
+    $("visionSave").disabled = true;
+    try {
+      const page = await fetch("gene/study/vision-report.html");
+      if (!page.ok) throw Error("无法加载对照页模板");
+      const html = await page.text();
+      if (saved !== report) return;
+      const result = comparison(html, report, snapshots, image, model, captureHair, restorePose);
+      download("hair-compare.html", result, "text/html;charset=utf-8");
+    } catch (e) {
+      $("strandStatus").textContent = "对照页生成失败 · " + e.message;
+    } finally {
+      $("visionSave").disabled = false;
+    }
+  };
   $("reviewSave").onclick = () => {
     if (report) download("hair-review.json", JSON.stringify(report, null, 2), "application/json");
   };
@@ -314,7 +384,9 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     return (100 * x).toFixed(2) + "%";
   }
   function stop() {
+    job?.abort();
     job = null;
+    $("strandVision").textContent = "视觉评审精修";
     $("strandAuto").textContent = "自动迭代精修";
     $("strandRun").textContent = "六视图拟合 · 6 轮";
     $("gpuRun").disabled = false;
@@ -332,6 +404,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     selected = report = null;
     $("reviewSave").disabled = true;
     $("reviewPanel").hidden = true;
+    $("visionPanel").hidden = true;
     $("reviewRounds").replaceChildren();
     snapshots = [];
     $("strandRounds").replaceChildren();
@@ -359,7 +432,8 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
   };
   $("strandRun").onclick = () => run(false);
   $("strandAuto").onclick = () => run(true);
-  async function run(auto) {
+  $("strandVision").onclick = () => run(true, true);
+  async function run(auto, useVision = false) {
     if (job) {
       stop();
       $("strandStatus").textContent = "已停止";
@@ -367,7 +441,8 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     }
     if (!current) return;
     reset();
-    const token = (job = {});
+    const token = (job = new AbortController());
+    if (useVision) $("strandVision").textContent = "停止评审";
     $("strandRun").textContent = "停止搜索";
     if (auto) $("strandAuto").textContent = "停止精修";
     $("gpuRun").disabled = true;
@@ -427,14 +502,30 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
               addReviewButton("精修前 · 第 " + pick + " 轮", pick);
             }
             const index = snapshots.length;
-            addReviewButton("精修 " + value.review.pass + " · " + percent(value.train), index);
+            addReviewButton(
+              (value.review.pass === "视觉" ? "视觉复测" : "精修 " + value.review.pass) +
+                " · " +
+                percent(value.train),
+              index
+            );
             snapshots.push({
               ...value,
               mask: canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height),
             });
             choose(index);
             $("strandStatus").textContent = "已复测第 " + value.review.pass + " 轮";
-          }
+          },
+          useVision
+            ? {
+                capture: captureHair,
+                control: new URLSearchParams(location.search).get("control") === "1",
+                restore: restorePose,
+                signal: token.signal,
+                status: (s) => {
+                  $("strandStatus").textContent = s;
+                },
+              }
+            : undefined
         );
         if (job !== token) return;
         const { field, widths, ...config } = settings;
@@ -448,10 +539,16 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
             fitPieces: model.fitPieces,
           },
         };
+        if (report.vision) showVision(report.vision, report.passes.at(-1).result);
         $("reviewSave").disabled = false;
         choose(snapshots.length - 1);
         $("strandStatus").textContent =
-          "自动精修 · " + report.trials + " 次复测 · 推荐第 " + report.passes.length + " 轮";
+          report.vision && !report.vision.error
+            ? "视觉复测结束 · 推荐" +
+              (report.vision.rollback || !report.vision.changes.length
+                ? "自动精修结果"
+                : "视觉精修结果")
+            : "自动精修 · " + report.trials + " 次复测 · 推荐第 " + report.passes.length + " 轮";
       } else $("strandStatus").textContent += " · 推荐" + (pick ? "第 " + pick + " 轮" : "基线");
     } catch (error) {
       if (job === token) $("strandStatus").textContent = error.message;
@@ -469,8 +566,8 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
         key = next;
       }
     },
-    display() {
-      if (!model?.rigs || $("thinPreview").checked) return;
+    display(capturing) {
+      if (!model?.rigs || (!capturing && $("thinPreview").checked)) return;
       for (const lock of model.locks)
         if (lock.surface) {
           const geo = lock.surface.render();
@@ -597,6 +694,8 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       }
       current = session;
       $("strandPanel").hidden = !session;
+      $("strandVision").hidden = !settings;
+      $("strandVision").disabled = !!busy;
       $("strandAuto").hidden = !settings;
       $("strandAuto").disabled = !!busy;
       $("strandRun").disabled = !!busy;

@@ -280,6 +280,19 @@
       display: block;
       margin: 7px 0;
     }
+    #visionPanel {
+      background: #0e1e35;
+      padding: 10px;
+      border-radius: 8px;
+      margin: 10px 0;
+    }
+    #visionPanel strong {
+      color: #89dfcc;
+      font-size: 14px;
+    }
+    #visionPanel small {
+      overflow-wrap: anywhere;
+    }
     #reviewPanel summary {
       cursor: pointer;
       font-size: 13px;
@@ -679,6 +692,9 @@
               <button id="strandAuto" title="六轮初拟合后，按参考图自动精修最多四轮">
                 自动迭代精修
               </button>
+              <button id="strandVision" title="六轮拟合与自动精修后，用本机 Qwen3-VL 逐角度评审">
+                视觉评审精修
+              </button>
               <small id="strandStatus" role="status"></small>
             </div>
             <div id="strandResults" hidden>
@@ -687,6 +703,15 @@
               <div id="reviewPanel" hidden>
                 <strong>局部精修 · 鲸蓝模板</strong>
                 <div class="row" id="reviewRounds"></div>
+                <section id="visionPanel" hidden>
+                  <strong>视觉评审 · Qwen3-VL 4B</strong>
+                  <small id="visionStats"></small>
+                  <button id="visionSave">下载多视角对照页</button>
+                  <details>
+                    <summary>逐视角意见与交换顺序复核</summary>
+                    <small id="visionLog"></small>
+                  </details>
+                </section>
                 <small id="reviewInfo"></small>
                 <details>
                   <summary>查看本轮改动及淘汰原因</summary>

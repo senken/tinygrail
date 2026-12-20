@@ -334,6 +334,7 @@ export function maskEvaluator({
         pieces: Array.from(pieces.values(), ({ view, tag, hit, union }) => ({
           view,
           tag,
+          union,
           iou: hit / Math.max(1, union),
         })),
         sideIoU:

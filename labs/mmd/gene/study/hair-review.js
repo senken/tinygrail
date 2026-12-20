@@ -1,3 +1,4 @@
+import { critic } from "./hair-critic.js";
 import { sweep } from "./radial-hair.js";
 import { detailTargets } from "./detail-targets.js";
 
@@ -206,8 +207,20 @@ function audit(r, model) {
   }
   return issues;
 }
-export async function review(model, image, canvas, start, holdout, active, progress) {
-  const targets = detailTargets(image, model, start.pose);
+async function assist(model, image, current, coeffs, holdout, assess, vision) {
+  const retrieve = (...args) => ({ ...assess(...args), coeffs });
+  return critic({
+    ...vision,
+    model,
+    image,
+    start: { ...current, coeffs },
+    holdout,
+    assess: retrieve,
+    reject,
+  });
+}
+function scoring(model, image, holdout, pose) {
+  const targets = detailTargets(image, model, pose);
   const { measure, ...reference } = targets;
   const evaluate = model.reviewer(image, holdout);
   const assess = (pose, details, display) => {
@@ -215,6 +228,10 @@ export async function review(model, image, canvas, start, holdout, active, progr
     r.objective = objective(r, holdout, model.separation ?? 0);
     return r;
   };
+  return { targets, reference, assess };
+}
+export async function review(model, image, canvas, start, holdout, active, progress, vision) {
+  const { targets, reference, assess } = scoring(model, image, holdout, start.pose);
   const base = assess(
     start.pose,
     model.rigs.map(() => ({}))
@@ -267,6 +284,23 @@ export async function review(model, image, canvas, start, holdout, active, progr
     report.passes.push(round);
     progress({ ...start, ...current, review: round }, base);
     if (!changes.length) break;
+  }
+  if (vision && active()) {
+    try {
+      const {
+        current: chosen,
+        data,
+        controlPose,
+      } = await assist(model, image, current, start.coeffs, holdout, assess, vision);
+      if (!active()) return;
+      current = assess(chosen.pose, chosen.details, canvas);
+      report.vision = { ...data, result: metrics(current) };
+      const round = { ...report.vision, pass: "视觉", changes: data.rollback ? [] : data.changes };
+      progress({ ...start, ...current, controlPose, review: round }, base);
+    } catch (e) {
+      if (!active()) return;
+      report.vision = { error: e.message };
+    }
   }
   report.issues = [...reference.warnings, ...audit(current, model)];
   report.parameters = current.details.map((detail, i) => ({

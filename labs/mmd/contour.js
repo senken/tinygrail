@@ -605,7 +605,8 @@ async function startHair(base) {
     groups,
     ribbons,
     () => parts.filter((p) => p.skin).map((p) => p.mesh),
-    preview
+    preview,
+    captureHair
   );
   let body,
     field,
@@ -751,10 +752,30 @@ async function startHair(base) {
       }
     }
   };
+  // The critic needs the complete hair, independent of the current solo
+  // view, camera, clay preview, diagnostic colours and intersection dots.
+  let capturing = false;
+  function captureHair(index) {
+    const old = shot,
+      angle = $("hairAngle").value;
+    try {
+      capturing = true;
+      shot = index === 6 ? "hair" : "head";
+      $("hairAngle").value = [0, 45, 90, -45, -90, 180, 180][index];
+      preview();
+      const extra = index === 6 ? Math.max(0, +$("hairLength").value - 100) * 7 : 0;
+      const [size, center] = shots[shot];
+      return { box, size: size + extra, center: center + extra / 2 };
+    } finally {
+      capturing = false;
+      shot = old;
+      $("hairAngle").value = angle;
+    }
+  }
   function preview() {
     const active = mode === 1 || mode === 4;
     $("hairPanel").hidden = !active;
-    if (!active || !$("hairPanel").open) return;
+    if (!capturing && (!active || !$("hairPanel").open)) return;
     const deg = Number($("hairAngle").value),
       a = (deg * PI) / 180;
     $("hairDegrees").value = deg + "°";
@@ -788,11 +809,11 @@ async function startHair(base) {
     const length = +$("hairLength").value / 100;
     $("hairValue").value = Math.round(length * 100) + "%";
     for (const [id, g] of Object.entries(groups)) {
-      g.visible = $(id).checked;
+      g.visible = capturing || $(id).checked;
     }
-    const dressed = body && $("outfit").checked;
+    const dressed = body && (capturing || $("outfit").checked);
     if (body) body.visible = !!dressed;
-    groups.stand.visible = !dressed && $("stand").checked;
+    groups.stand.visible = !capturing && !dressed && $("stand").checked;
     $("stand").disabled = !!dressed;
     const radial = $("hairMethod").value === "radial";
     $("ribbons").parentElement.hidden = radial;
@@ -922,9 +943,9 @@ async function startHair(base) {
       facePass
     );
     root.traverse((o) => {
-      if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;
+      if (o.isMesh) o.material = !capturing && mode === 1 ? hairClay : o.userData.paint;
     });
-    const focus = strands.inspect();
+    const focus = !capturing && strands.inspect();
     if (focus) {
       // Crop the actual isolated mesh around the free coil. Its axis
       // stays centred as the turntable moves, without re-running the fit.
@@ -949,13 +970,13 @@ async function startHair(base) {
       renderer.autoClear = false;
       renderer.clippingPlanes = [];
       root.visible = true;
-      strands.display();
+      strands.display(capturing);
       cam.layers.set(1);
       renderer.render(scene, cam);
       ctx.fillStyle = "#f1f5fc";
       ctx.fillRect(0, 0, 1024, 1024);
       ctx.drawImage(renderer.domElement, 0, 0);
-      strands.mark(ctx, cam);
+      if (!capturing) strands.mark(ctx, cam);
     } finally {
       strands.restore();
       root.visible = false;
@@ -963,6 +984,7 @@ async function startHair(base) {
       renderer.clippingPlanes = planes;
       scene.background = bg;
     }
+    if (capturing) return;
     const ref = $("hairRef").getContext("2d");
     const angles = [0, 45, 90, -45, -90, 180];
     const distance = (angle) => 1 - cos(((deg - angle) * PI) / 180);
@@ -1085,7 +1107,8 @@ async function startHair(base) {
     await $("gpuRun").onclick();
     if (rounds.length !== 7) return;
   }
-  if (query.get("auto") === "1") $("strandAuto").click();
+  if (query.get("vision") === "1") $("strandVision").click();
+  else if (query.get("auto") === "1") $("strandAuto").click();
   else if (query.get("strands") === "1") $("strandRun").click();
 }
 function inspect() {

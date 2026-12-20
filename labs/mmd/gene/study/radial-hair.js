@@ -291,6 +291,8 @@ export function pattern(lock, source, settings, depth, index) {
   const guides = rig.points;
   return {
     ...rig,
+    kind: lock.kind,
+    partId: lock.id,
     guides,
     points: rig.coil ? guides.map((p) => wind(rig.coil, p)) : guides,
     dome,
@@ -320,7 +322,11 @@ export function sample(rig, coeff, detail) {
       r: p.r + 14 * (p.crown * coeff[7] + p.occiput * coeff[8]) + rig.range * shift,
       spin: p.spin + rig.roll * (u * coeff[3] + v * coeff[4] + w * coeff[5]),
     };
-    if (detail) shapeEnd(rig, meridian(rig, coeff), point, detail);
+    if (detail) {
+      const a = meridian(rig, coeff);
+      shapeEnd(rig, a, point, detail);
+      if (detail.visual) visualShape(rig, a, point, detail.visual);
+    }
     return point;
   });
 }
@@ -344,6 +350,62 @@ function shapeEnd(rig, a, p, { hook = 0, drop = 0, reach = 0, depth = 0, rise = 
   p.across += dx * cos(a) - dz * sin(a);
   p.h += drop * ease(t, 0.797, 0.944) - hook * 36 * (max(0, t - 0.92) / 0.08) ** 2;
   p.w *= 1 - hook * 0.46 * ease(t, 0.84, 0.947) * (1 - ease(t, 0.966, 1));
+}
+
+// Residual modes selected by the visual critic. All amplitudes are
+// normalised, bounded in the caller, and zero at the scalp. The critic
+// never writes vertex coordinates or overrides the transported frame.
+function visualShape(rig, a, p, { width = 0, fan = 0, curl = 0, length = 0, spread = 0 }) {
+  const { t, h } = p;
+  if (rig.coil) {
+    const u = p.orbit?.t ?? 0;
+    const bottom = ease(u, 0.52, 0.95);
+    p.w *= 1 + width * 0.16 * ease(u, 0, 0.44) * (1 - ease(u, 0.94, 1));
+    p.h += bottom * (length * 19 + spread * 18 * (rig.partId % 2 ? 1 : -1));
+    return;
+  }
+  const side = rig.side;
+  const front = rig.kind === "face";
+  const small = rig.kind === "curl" && rig.partId === 8;
+  const arch = !!rig.arc;
+  const mid = ease(t, 0.08, 0.46) * (1 - ease(t, 0.71, 1));
+  const tail = ease(t, 0.28, 0.96);
+  p.w *= 1 + width * (arch ? 0.52 : front ? 0.125 : 0.23) * mid;
+  if (rig.kind === "tuft") {
+    p.h += length * 16 * tail + curl * 14 * mid;
+    p.r += fan * 24 * tail + curl * 20 * ease(t, 0.68, 1);
+  } else if (rig.layer === "shield") {
+    p.r += fan * 10 * ease(h, 0, 108) * (1 - ease(h, 180, 395));
+  } else {
+    p.h += length * (front ? 9 : small ? 44 : 12) * tail;
+    let dx = side * (front ? 9 : arch ? 13 : 20) * fan * mid;
+    let dz = fan * (front ? 3 : arch ? 23 : 6) * mid;
+    if (rig.kind === "curl" && !small) {
+      // Preserve the collar contact. Bend the loose portions on either
+      // side of it, and ease back to the measured hook tip.
+      const free = 1 - ease(t, 0.38, 0.56) + ease(t, 0.74, 0.84);
+      dx *= free;
+      dz *= free;
+      const wave = ease(t, 0.68, 0.84) * (1 - ease(t, 0.84, 0.99));
+      dx += side * curl * 16 * wave;
+      dz += curl * 4 * wave;
+      p.w *= 1 + abs(curl) * 0.16 * wave;
+    } else if (small) {
+      // A separate, shorter return behind the long lock.
+      dx += side * curl * (39 * ease(t, 0.9, 1) - 22 * ease(t, 0.52, 0.93));
+      p.h -= abs(curl) * (43 * ease(t, 0.5, 0.935) + 32 * (max(0, t - 0.916) / 0.084) ** 2);
+      p.w *= 1 - 0.34 * abs(curl) * ease(t, 0.79, 0.94) * (1 - ease(t, 0.98, 1));
+    } else if (front) {
+      dx -= side * curl * 12 * ease(t, 0.67, 1);
+      dz += curl * 5 * mid;
+    } else {
+      dx += side * curl * 19 * (ease(t, 0.21, 0.45) - 2 * ease(t, 0.45, 0.75) + ease(t, 0.75, 1));
+      dz += curl * 12 * mid;
+    }
+
+    p.r += dx * sin(a) + dz * cos(a);
+    p.across += dx * cos(a) - dz * sin(a);
+  }
 }
 
 // Cut a tapered notch into a single leaf. Re-sample each longitudinal

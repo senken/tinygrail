@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>鲸蓝 · 发型精修对照</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: #f2f5f9;
+        color: #192843;
+        margin: 0 auto;
+        max-width: 1480px;
+        padding: 26px 4% 36px;
+        font:
+          14px/1.6 system-ui,
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      h1 {
+        letter-spacing: -0.03em;
+        font-size: 26px;
+        line-height: 1.3;
+        margin: 4px 0;
+      }
+      small,
+      p {
+        color: #52647b;
+        margin: 4px 0;
+        font-size: 13px;
+      }
+      small {
+        letter-spacing: 0.08em;
+        font-weight: 600;
+        color: #315d9b;
+      }
+      header,
+      nav,
+      .tools {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      nav {
+        margin: 20px 0 12px;
+      }
+      #views,
+      .tools {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+      }
+      button {
+        cursor: pointer;
+        color: #30415f;
+        background: white;
+        border: 1px solid #d1daea;
+        border-radius: 7px;
+        padding: 6px 14px;
+        line-height: 1.5;
+        font-size: 14px;
+        touch-action: manipulation;
+        user-select: none;
+      }
+      button[aria-pressed="true"],
+      button:active {
+        background: #224789;
+        color: white;
+        border-color: #224789;
+      }
+      article {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+      figure,
+      section {
+        border-radius: 12px;
+        overflow: hidden;
+        margin: 0;
+        background: white;
+        border: 1px solid #dce4ef;
+      }
+      figcaption {
+        padding: 9px 14px;
+        border-bottom: 1px solid #e7edf5;
+        color: #354969;
+        font-weight: 600;
+      }
+      figure:last-child figcaption {
+        color: #0c695b;
+        background: #edfbf7;
+      }
+      .shot {
+        overflow: hidden;
+        cursor: zoom-in;
+      }
+      img {
+        width: 100%;
+        display: block;
+        pointer-events: none;
+      }
+      section {
+        padding: 16px 20px;
+        margin-top: 16px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      td,
+      th {
+        text-align: right;
+        padding: 6px 12px;
+        border-bottom: 1px solid #eef1f6;
+      }
+      th {
+        font-weight: 500;
+        color: #52647b;
+      }
+      td:first-child,
+      th:first-child {
+        text-align: left;
+        padding-left: 0;
+      }
+      tr:last-child td {
+        border: none;
+        color: #09665a;
+        font-weight: 600;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1.1fr 1fr;
+        gap: 16px;
+      }
+      ul {
+        margin: 6px 0;
+        padding-left: 17px;
+      }
+      h2 {
+        margin: 0 0 6px;
+        font-size: 16px;
+      }
+      #findings li + li {
+        margin-top: 5px;
+      }
+      @media (max-width: 830px) {
+        .grid {
+          grid-template-columns: 1fr;
+          gap: 0;
+        }
+        section {
+          overflow: auto;
+        }
+        article {
+          gap: 4px;
+        }
+        figcaption {
+          font-size: 12px;
+          padding: 5px;
+        }
+        body {
+          padding: 16px 2%;
+        }
+        button {
+          padding: 6px 10px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <small>鲸蓝　 /　QWEN3-VL 4B</small>
+        <h1>发型精修对照</h1>
+      </div>
+      <div>
+        <strong id="mode"></strong>
+        <p id="summary"></p>
+      </div>
+    </header>
+    <nav>
+      <div id="views" aria-label="选择角度"></div>
+      <div class="tools">
+        <button id="control" hidden>对照固定规则</button><button id="press">按住切换右图</button>
+      </div>
+    </nav>
+    <article>
+      <figure>
+        <figcaption>原画参考</figcaption>
+        <div class="shot"><img alt="原画" /></div>
+      </figure>
+      <figure>
+        <figcaption id="middle"></figcaption>
+        <div class="shot"><img alt="对照方案" /></div>
+      </figure>
+      <figure>
+        <figcaption id="right"></figcaption>
+        <div class="shot"><img alt="视觉精修" /></div>
+      </figure>
+    </article>
+    <p>指针移入画面可同步放大三列。按住切换按钮或空格键，右图会显示中间方案。松开后恢复。</p>
+    <section>
+      <table>
+        <thead>
+          <tr>
+            <th>方案</th>
+            <th>额外候选</th>
+            <th>拟合 IoU ↑</th>
+            <th>±45° IoU ↑</th>
+            <th>斜视外缘 ↓</th>
+            <th>发尾 IoU ↑</th>
+            <th>综合误差 ↓</th>
+          </tr>
+        </thead>
+        <tbody id="scores"></tbody>
+      </table>
+    </section>
+    <div class="grid">
+      <section>
+        <h2 id="title"></h2>
+        <ul id="findings"></ul>
+        <p>意见来自对原画和几何精修结果的比较，可能误判形状或方向。</p>
+      </section>
+      <section>
+        <h2>实际保留的调整</h2>
+        <ul id="changes"></ul>
+        <p id="votes"></p>
+        <p id="issues"></p>
+      </section>
+    </div>
+    <script type="application/json" id="payload">
+      __REVIEW_DATA__
+    </script>
+    <script>
+      const el = (id) => document.getElementById(id),
+        d = JSON.parse(el("payload").textContent),
+        v = d.vision;
+      const pct = (x) => (x * 100).toFixed(2) + "%",
+        angles = ["正面", "+45°", "+90°", "−45°", "−90°", "背面", "发尾"];
+      const imgs = Array.from(document.images);
+      let index = 1,
+        fixed = false;
+      el("mode").textContent = d.holdout ? "留出 ±45° 验证" : "六视图联合拟合";
+      el("summary").textContent =
+        v.views.length +
+        " 张评审图　/　" +
+        v.trials +
+        " 个候选　/　" +
+        (v.rollback ? 0 : v.changes.length) +
+        " 组调整";
+      function add(parent, tag, text) {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        parent.append(node);
+        return node;
+      }
+      function row(name, n, r) {
+        const tr = add(el("scores"), "tr", "");
+        for (const x of [
+          name,
+          n,
+          pct(r.train),
+          pct(r.check),
+          r.obliqueError.toFixed(2) + " px",
+          pct(r.tail),
+          r.objective.toFixed(2),
+        ])
+          add(tr, "td", x);
+      }
+      row("几何精修", "—", d.base);
+      if (v.control) row("固定规则", v.control.trials, v.control);
+      row("视觉评审", v.trials, v.result);
+      for (const c of v.rollback ? [] : v.changes)
+        add(el("changes"), "li", c.title + "　" + c.names.join("、"));
+      if (!el("changes").childElementCount)
+        add(el("changes"), "li", v.rollback ? "复核后回退到几何精修" : "保留几何精修结果");
+      if (v.votes.length)
+        el("votes").textContent =
+          "交换位置复核　" +
+          v.votes
+            .map((x) => ({ tie: "难分优劣", before: "几何精修", after: "视觉精修" })[x.winner])
+            .join(" / ");
+      if (d.issues.length) el("issues").textContent = "仍待复核　" + d.issues.join("、");
+      function toggle(pressed) {
+        imgs[2].src = pressed ? imgs[1].src : d.after[index];
+        el("right").textContent = pressed
+          ? el("middle").textContent + " · 对照中"
+          : "视觉评审" + (v.rollback ? " · 已回退" : "");
+      }
+      const buttons = angles.map((name, i) => {
+        const b = add(el("views"), "button", name);
+        b.onclick = () => show(i);
+        return b;
+      });
+      function show(i) {
+        index = i;
+        buttons.forEach((b, j) => b.setAttribute("aria-pressed", i === j));
+        imgs[0].src = d.ref[i];
+        imgs[1].src = (fixed ? d.fixed : d.geometry)[i];
+        el("middle").textContent = fixed ? "固定规则" : "几何精修";
+        toggle(false);
+        el("title").textContent = angles[i] + " · 评审意见";
+        el("findings").replaceChildren();
+        for (const view of v.views.filter((r) => r.i === i)) {
+          for (const f of view.findings)
+            add(
+              el("findings"),
+              "li",
+              (view.crop ? "放大 " + view.crop.part + "　" : "") + f.evidence
+            );
+        }
+        if (!el("findings").childElementCount)
+          add(el("findings"), "li", "留出视角，仅用于事后验证，未送入视觉模型。");
+      }
+      el("control").hidden = !d.fixed;
+      el("control").onclick = () => {
+        fixed = !fixed;
+        el("control").textContent = fixed ? "对照几何精修" : "对照固定规则";
+        show(index);
+      };
+      el("press").onpointerdown = (e) => {
+        e.target.setPointerCapture(e.pointerId);
+        toggle(true);
+      };
+      el("press").onlostpointercapture = () => toggle(false);
+      window.onkeydown = (e) => {
+        if (e.code === "Space") {
+          e.preventDefault();
+          if (!e.repeat) toggle(true);
+        }
+      };
+      window.onkeyup = (e) => {
+        if (e.code === "Space") toggle(false);
+      };
+      window.onblur = () => toggle(false);
+      for (const img of imgs) {
+        const box = img.parentNode;
+        box.onpointermove = (e) => {
+          const r = box.getBoundingClientRect();
+          const origin =
+            ((e.clientX - r.x) / r.width) * 100 + "% " + ((e.clientY - r.y) / r.height) * 100 + "%";
+          for (const other of imgs) {
+            other.style.transformOrigin = origin;
+            other.style.transform = "scale(2.5)";
+          }
+        };
+        box.onpointerleave = () => {
+          for (const other of imgs) other.style.transform = "";
+        };
+      }
+      show(index);
+    </script>
+  </body>
+</html>
