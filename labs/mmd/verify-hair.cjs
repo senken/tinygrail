@@ -219,7 +219,9 @@ async function verify(p) {
         const { mesh, surface } = lock,
           control = mesh.geometry.attributes.position;
         const { geometry: g, front, point } = surface,
-          { position: q, uv, normal } = g.attributes;
+          { position: q, uv, normal, hairFlow } = g.attributes;
+        if (hairFlow.count !== q.count || !hairFlow.array.every(Number.isFinite))
+          throw Error("Bad hair tangents");
         if (front !== (2 * lock.rows - 1) * 13 || !normal.array.every(Number.isFinite))
           throw Error("Bad subdivision");
         const edges = new Map();
@@ -268,7 +270,37 @@ async function verify(p) {
     assert.ok(Math.abs(result.ratio - 0.35) < 0.0001, JSON.stringify(result));
     console.log("Leaf surfaces", result);
   }
+  const slider = (id, value) =>
+    p.locator("#" + id).evaluate((el, v) => {
+      el.value = v;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }, value);
+  // Read the centre column at eye height. Unlike the rolled edge, it
+  // must follow the slider exactly and independently of the material.
+  const templeEdges = () =>
+    p.evaluate(() =>
+      window.testHair.locks
+        .filter((l) => l.kind === "face" && l.id === 5)
+        .map((l) => {
+          const a = l.mesh.geometry.attributes.position;
+          let min = Infinity;
+          for (let i = 6; i < a.count; i += 13)
+            if (Math.abs(226 - a.getY(i) - 250) < 7) min = Math.min(min, Math.abs(a.getX(i)));
+          return min;
+        })
+    );
   const initial = await render();
+  const near = await templeEdges();
+  await slider("templeInset", 0);
+  const wide = await templeEdges();
+  assert.equal(near.length, 2);
+  assert.ok(
+    near.every((x, i) => Math.abs(wide[i] - x - 10) < 0.1),
+    JSON.stringify({ near, wide })
+  );
+  assert.notEqual(initial, await render());
+  await slider("templeInset", 10);
+  assert.equal(initial, await render());
   await checkLeaves();
   await p.click("#thinPreview");
   const paper = await render();
@@ -308,10 +340,7 @@ async function verify(p) {
     ["hairBend", 125],
     ["twist", 0],
   ]) {
-    await p.locator("#" + id).evaluate((el, v) => {
-      el.value = v;
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-    }, value);
+    await slider(id, value);
     await checkPattern();
   }
   assert.ok(
@@ -402,6 +431,45 @@ async function verify(p) {
     }
     assert.match(await p.innerText("#strandStatus"), /2208/);
     await checkLeaves();
+    const overlap = await p.evaluate(() => window.testRounds[6].sideIoU);
+    assert.equal(overlap.length, 2);
+    assert.ok(
+      overlap.every((n) => n > 0.65 && n <= 1),
+      JSON.stringify(overlap)
+    );
+    assert.match(await p.innerText("#strandStats"), /侧后主发束可见区/);
+    await p.click('[data-shot="detail"]');
+    await slider("hairAngle", 0);
+    const lit = await render();
+    await slider("veilStrength", 0);
+    const opaque = await render();
+    assert.notEqual(lit, opaque);
+    const band = await p.evaluate(
+      ([a, b]) => {
+        const { width, height } = document.getElementById("hairCanvas");
+        let changed = 0,
+          outside = 0;
+        for (let i = 0; i < width * height; i++) {
+          if (Math.abs(hairFrames[a][i * 4] - hairFrames[b][i * 4]) < 4) continue;
+          changed++;
+          const row = i / (width * height);
+          if (row < 0.3 || row > 0.8) outside++;
+        }
+        return { changed, outside };
+      },
+      [lit, opaque]
+    );
+    assert.ok(band.changed > 500 && band.outside === 0, JSON.stringify(band));
+    await slider("hairAngle", 180);
+    const rear = await render();
+    await slider("veilStrength", 65);
+    assert.equal(rear, await render());
+    await slider("fiberLight", 0);
+    assert.notEqual(rear, await render());
+    await slider("fiberLight", 85);
+    await slider("hairAngle", 0);
+    assert.equal(lit, await render());
+    await p.click('[data-shot="hair"]');
     const solid = await render();
     await p.click("#thinPreview");
     assert.notEqual(solid, await render());
@@ -530,6 +598,17 @@ async function verify(p) {
       await p.selectOption("#traceAngle", String(i));
       assert.notEqual(outline, await trace());
       assert.equal(await p.isDisabled("#traceBrow"), i === 5);
+      const profileView = i === 2 || i === 4;
+      assert.equal(await p.isVisible("#sweepLegend"), profileView);
+      if (profileView) {
+        const marked = await trace(),
+          iou = overlap[i === 2 ? 0 : 1];
+        assert.ok((await p.innerText("#nativeEdge")).includes((100 * iou).toFixed(2) + "%"));
+        await p.click("#traceSweep");
+        assert.notEqual(marked, await trace());
+        await p.click("#traceSweep");
+        assert.equal(marked, await trace());
+      }
     }
     await p.selectOption("#traceAngle", "0");
     assert.equal(outline, await trace());
@@ -541,6 +620,10 @@ async function verify(p) {
     await p.click("#tailViews button:last-child");
     assert.equal(await p.inputValue("#hairAngle"), "90");
     assert.match(await p.innerText("#tailInfo"), /侧面/);
+    await p.click("#frontInspect");
+    assert.equal(await p.inputValue("#traceAngle"), "2");
+    assert.ok(await p.isVisible("#sweepLegend"));
+    await p.click("#closeFront");
     for (const [layer, count] of [
       ["front", 9],
       ["arches", 10],
@@ -551,6 +634,7 @@ async function verify(p) {
       ["arc-trail", 2],
       ["solid", 36],
       ["rear", 9],
+      ["sweep", 2],
       ["lining", 13],
       ["all", 46],
     ]) {
@@ -591,8 +675,12 @@ async function verify(p) {
     assert.ok(expanded === (await render()));
     await p.click("#sideProfile");
     await p.click("#flatAtlas");
+    assert.ok(await p.isDisabled("#veilStrength"));
+    assert.ok(await p.isDisabled("#fiberLight"));
     assert.ok(expanded !== (await render()));
     await p.click("#flatAtlas");
+    assert.ok(await p.isEnabled("#veilStrength"));
+    assert.ok(await p.isEnabled("#fiberLight"));
     assert.ok(expanded === (await render()));
     assert.equal(await p.locator("#strandRounds button").count(), 7);
     await p.click("#strandViews button:nth-child(4)");

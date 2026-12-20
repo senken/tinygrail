@@ -22,7 +22,7 @@ const names = [
 // [drop, forward depth, half width, roll in degrees, transverse X].
 // Each pattern specifies the yaw of its undeformed cross section.
 // prettier-ignore
-const outer=[[-11,61,5,-2,8],[11,116,29,-13,30],[70,152,51,-28,77],[122,154,45,-26,101],[174,143,36,-20,109],[216,115,21,-17,122],[242,82,.35,-8,137]];
+const outer=[[-11,61,5,-2,8],[11,116,29,-13,30],[70,152,51,-28,77],[122,154,45,-26,101],[174,145,36,-20,109],[216,121,21,-17,122],[242,90,.35,-8,137]];
 // prettier-ignore
 const patterns=[
  [-27,[[-11,61,6,9,-9],[16,124,24,6,-29],[71,168,32,-4,-42],[134,184,27,-5,-43],[192,184,20,0,-37],[235,175,13,7,-29],[258,154,.35,13,-15]]],
@@ -31,8 +31,8 @@ const patterns=[
  [12,outer],
  [12,outer],
  null, null, // Folded temples use the crown guides in hair-layers.js.
- [36,[[185,20,3,3,165],[239,46,21,-5,169],[304,63,30,-10,157],[350,41,29,-9,128],[390,49,27,-6,108],[430,114,26,-4,122],[462,160,22,-5,142],[494,176,15,5,128],[506,158,.35,25,100]]],
- [56,[[100,98,2,-4,125],[165,117,6,-11,184],[216,114,8,-18,219],[269,97,9,-18,218],[312,58,11,-8,202],[351,34,15,8,163],[384,54,17,13,146],[420,91,17,8,161],[443,113,9,6,182],[436,91,.35,3,194]]]
+ [36,[[185,20,3,3,165],[239,44,21,-5,148],[304,44,30,-10,137],[350,28,30,5,134],[390,44,31,12,120],[430,103,29,20,126],[462,142,24,27,149],[493,151,16,26,142],[510,136,.35,25,115]]],
+ [56,[[108,83,2,-4,121],[162,93,11,-11,142],[216,68,13,-14,148],[269,50,19,0,131],[312,28,21,6,128],[351,10,24,0,143],[387,15,29,-8,166],[420,37,28,-9,187],[453,69,24,-14,206],[481,84,13,-18,201],[495,74,.35,-18,182]]]
 ];
 
 function front(lock, piece, settings, depth) {
@@ -77,6 +77,16 @@ function front(lock, piece, settings, depth) {
   };
 }
 
+// Side view guides in local units [drop, lateral depth, posterior
+// distance, half width, roll]. Keep the long coil below the shoulders.
+// prettier-ignore
+const sidePath=[
+ [0,62,-36,5,0],[64,173,12,48,12],[138,191,47,46,17],[198,195,78,39,15],
+ [259,200,92,40,12],[313,209,106,37,0],[370,224,133,31,-10],
+ [409,240,165,28,-12],[458,259,211,29,-12],[506,273,238,34,-6],
+ [568,312,192,42,2],[626,326,140,51,12]
+];
+const sideAt = reparametrize(sidePath, (p, q) => q[0] - p[0]);
 // Beneath the central V, the two curtains move inwards then open towards
 // the shoulders. Distinct phases keep adjacent helices from marching in step.
 function rear(lock, { length, bend, twist, turns }) {
@@ -89,6 +99,7 @@ function rear(lock, { length, bend, twist, turns }) {
   const a = PI - (sign * angle * PI) / 180,
     back = cos(a) ** 2;
   const end = inner ? [984, 943, 966, 912, 948, 890][j] : [1030, 1040, 1020, 990, 967][j];
+  const outerSweep = !inner && j === 4;
   const start = inner ? (temple ? 4 : 24) : -21;
   const phase = [0, 1.6, 3.8, 5.35, 2.3, 4.7][j] + (inner ? 1.2 : 0) + 0.17 * sign;
   const peak = inner ? 66 : j === 0 ? 56 : j === 1 ? 73 : 62;
@@ -124,26 +135,55 @@ function rear(lock, { length, bend, twist, turns }) {
     const phi = phase + tau * turns * ((inner ? 0.79 : 1.12) * run + tip * 0.24);
     const coil = wave * (inner ? 9 : j === 0 ? 27 : 36) * (1 + 0.12 * ease(h, 775, 918));
     const hem = (inner ? 16 : j === 0 ? 36 : 18) * ease(h, 797, 978);
-    const r =
+    let r =
       radius -
       (inner ? 0 : angle < 48 ? 5 : 0) * ease(h, 243, 333) * (1 - ease(h, 378, 486)) +
       coil * cos(phi) +
       hem +
       (inner ? -18 : j === 0 ? 15 : 26) * ease(h, 470, 632) * (1 - ease(h, 700, 860));
-    const across =
+    let across =
       sign * (slide + curtain + coil * sin(phi) + (inner && j === 0 ? 24 * ease(h, 420, 600) : 0));
-    const w =
+    let w =
       0.35 +
       peak *
         (0.78 + 0.22 * ease(q, 0.22, 0.5)) *
         (0.08 + 0.92 * ease(q, 0, 0.095)) *
         (1 - (inner ? 0.08 : 0.34) * ease(q, 0.58, 0.84)) *
         (1 - ease(q, inner ? 0.83 : 0.865, 1) ** 1.3);
-    const spin =
+    let spin =
       sign *
       twist *
       ((inner ? 0.09 : 0.11) * sin(t * 9 + phase) +
         tau * turns * (inner ? 0.05 : 0.69) * ease(q, 0.48, 1));
+    if (outerSweep && h < 655) {
+      const [, x, d, width, roll] = sideAt(clamp(h / sidePath.at(-1)[0], 0, 1));
+      const weight = ease(h, -15, 55) * (1 - ease(h, 498, 655));
+      r = lerp(r, sin(a) * sign * x - cos(a) * d, weight);
+      across = lerp(across, cos(a) * sign * x + sin(a) * d, weight);
+      w = lerp(w, width, weight);
+      spin = lerp(spin, (sign * twist * roll * PI) / 180, weight);
+    }
+    // The lining follows the neck. Avoid punching through the diagonal
+    // curtain before its curl starts to return.
+    if (temple) {
+      r -= 29 * ease(h, 103, 229) * (1 - ease(h, 325, 580));
+      // Keep the lining behind the returning fold over the shoulder.
+      r -= 36 * ease(h, 396, 505) * (1 - ease(h, 600, 697));
+      const drift = ease(h, 272, 486) * (1 - ease(h, 488, 691));
+      across += sign * (5 * drift - 15 * ease(h, 150, 265) * (1 - ease(h, 285, 398)));
+      w *= 1 - 0.21 * drift;
+    }
+    if (inner && j === 4) {
+      const depth = ease(h, 180, 305) * (1 - ease(h, 445, 592));
+      r -= 16 * depth;
+      across += sign * 12 * depth;
+    }
+    if (outer && j === 3) {
+      const pull = ease(h, 174, 410) * (1 - ease(h, 485, 630));
+      r += 9 * ease(h, -4, 37) * (1 - ease(h, 81, 150)) - 9 * pull;
+      spin += sign * twist * 0.23 * ease(h, -20, 60) * (1 - ease(h, 156, 265));
+      across += sign * 41 * pull;
+    }
     // Only turn upwards when there is enough lateral motion.
     const hook = inner ? 0 : ease(abs(turns) * bend, 0, 0.9);
     const drop = h - hook * 75 * (max(0, q - 0.92) / 0.08) ** 2;
@@ -154,6 +194,7 @@ function rear(lock, { length, bend, twist, turns }) {
     side: sign,
     points,
     transport: true,
+    sideSweep: outerSweep,
     layer: inner ? "lining" : j ? "curtain" : "core",
     title:
       !inner && j === 0

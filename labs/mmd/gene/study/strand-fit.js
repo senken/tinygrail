@@ -1,4 +1,5 @@
-import { leafSurface } from "./hair-surface.js";
+import { sweepLabels } from "./profile-guides.js";
+import { leafSurface, updateFlow } from "./hair-surface.js";
 import { intrusion } from "./outfit-depth.js";
 import { pattern, sweep, zero, propose, restraint } from "./radial-hair.js";
 import * as T from "three";
@@ -259,11 +260,11 @@ export function capture(session, cards, groups, skin, settings) {
     : null;
   // Depth-tested layer identifiers are independent of visibility in the inspector.
   if (rigs)
-    rigs.forEach(({ layer, arc }, i) => {
+    rigs.forEach(({ layer, arc, sideSweep, side }, i) => {
       const label = arc
         ? { ear: 7, shoulder: 8, outer: 9, back: 10, trail: 11 }[arc]
         : { temple: 4, shield: 5, curtain: 6 }[layer];
-      if (label) locks[i].label = label;
+      if (label) locks[i].label = sideSweep ? sweepLabels[side > 0 ? 2 : 4] : label;
       locks[i].surface = leafSurface(locks[i], rigs[i], settings);
     });
   const baseline = rigs ? rigs.map((r) => sweep(r, zero())) : original;
@@ -275,6 +276,7 @@ export function capture(session, cards, groups, skin, settings) {
       p.array.set(pose[i]);
       p.needsUpdate = true;
       g.computeVertexNormals();
+      if (rigs) updateFlow(g, locks[i].rows - 1);
       g.computeBoundingSphere();
     });
   }
@@ -299,6 +301,9 @@ function clearanceCost(depth, field) {
       points = lock.surface.trial(p);
     }
     const contact = Math.max(0, intrusion(lock, points, field) + 4);
+    // An actual garment penetration must not buy a better silhouette.
+    // Keep the soft four-unit margin for poses outside the garment.
+    if (contact > 4) return 1e6 + 100 * contact ** 2;
     if (lock.kind !== "face" && lock.kind !== "curl") return 12 * contact ** 2;
     const { scale, position } = lock.mesh.parent;
     let worst = contact;

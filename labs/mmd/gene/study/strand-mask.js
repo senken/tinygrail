@@ -1,3 +1,4 @@
+import { profileBand, sweepLabels } from "./profile-guides.js";
 import { fringeViews, maskEvaluator } from "./fringe-gpu.js";
 
 // Original 512 px cells, cropped at the painted shoulder line. The lower
@@ -45,7 +46,9 @@ void main(){
  // Match the lab's skin pass. Its VRM neck includes stray shoulder
  // triangles below the clipping plane. Hair renders in the second pass.
  if(label<.5&&worldY< -239.) discard;
- color=vec4(step(.5,label),label/12.,0.,1.);
+ // Keep the curtain label for the rear checks, expose its outer leaf separately.
+ bool sweep=(tile%8==2 && label==${sweepLabels[2]}.) || (tile%8==4 && label==${sweepLabels[4]}.);
+ color=vec4(step(.5,label),(label>11.5?6.:label)/12.,sweep?1.:0.,1.);
 }`;
 // Only score strand identity in confidently visible regions. Exclude
 // blue irises and ignore the uniform below the chin. Sheet x / local y.
@@ -243,6 +246,9 @@ function targets({ six: image, sheet }, layered) {
         ? 1
         : 0;
   }
+  const profiles = Array.from({ length: H }, (_, h) =>
+    [2, 4].map((i) => profileBand(i, ((h + 0.5) * 512) / H))
+  );
   for (let k = 0; k < ref.length; k += 4) {
     const r = ref[k],
       g = ref[k + 1],
@@ -278,13 +284,22 @@ function targets({ six: image, sheet }, layered) {
             : 21
           : 0
       : 0;
-    // Mark only enclosed white runs in the outer bands. Filling an arch
-    // must cost more than simply closing a few silhouette pixels.
     const local = (((k / 4) % W) * 512) / W;
     ref[k + 2] =
       layered && i < 5 && y >= 154 && y < 306 && local >= forehead[i][0] && local < forehead[i][1]
         ? 255
         : 0;
+    // B=255 for the forehead, B=128/64 inside/outside the visible
+    // side sweep. Both false positives and missing areas count.
+    if (layered && (i === 2 || i === 4)) {
+      const lane = profiles[Math.floor(k / (4 * W * N))][i === 2 ? 0 : 1];
+      const x = local + 256 / W;
+      if (lane && (i === 2 ? x > 262 : x < 250)) {
+        ref[k + 2] = (x - lane[0]) * (x - lane[1]) <= 0 ? 128 : 64;
+      }
+    }
+    // Mark only enclosed white runs in the outer bands. Filling an arch
+    // must cost more than simply closing a few silhouette pixels.
     if (
       layered &&
       !hair &&

@@ -5,6 +5,30 @@ import * as T from "three";
 const cols = 13,
   stride = cols * 3;
 const { smoothstep } = T.MathUtils;
+// Centered differences along each painted column make the specular
+// direction continuous across triangles, including the inside of a curl.
+export function updateFlow(geometry, last, inner) {
+  const p = geometry.attributes.position;
+  if (!geometry.hasAttribute("hairFlow"))
+    geometry.setAttribute("hairFlow", new T.BufferAttribute(new Float32Array(p.count * 3), 3));
+  const flow = geometry.attributes.hairFlow;
+  const v = new T.Vector3(),
+    previous = new T.Vector3();
+  const write = (a, i, b) => {
+    v.fromBufferAttribute(p, b).sub(previous.fromBufferAttribute(p, a)).normalize();
+    flow.setXYZ(i, v.x, v.y, v.z);
+  };
+  for (let j = 0; j <= last; j++) {
+    const before = Math.max(0, j - 1),
+      after = Math.min(last, j + 1);
+    for (let k = 0; k < cols; k++) {
+      write(before * cols + k, j * cols + k, after * cols + k);
+      if (inner && j && j < last && k && k < cols - 1)
+        write(inner(before, k, true), inner(j, k, true), inner(after, k, true));
+    }
+  }
+  flow.needsUpdate = true;
+}
 export function leafSurface(lock, rig, { thickness, subdivide }) {
   if (!thickness && !subdivide) return null;
   const steps = subdivide ? 2 : 1,
@@ -141,6 +165,7 @@ export function leafSurface(lock, rig, { thickness, subdivide }) {
       update(source.attributes.position.array);
       position.needsUpdate = true;
       geometry.computeVertexNormals();
+      updateFlow(geometry, last, thickness ? point : null);
       geometry.computeBoundingSphere();
       dirty = false;
     }

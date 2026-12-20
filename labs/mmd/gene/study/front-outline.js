@@ -1,7 +1,17 @@
+import { profileBand, sweepLabels } from "./profile-guides.js";
+
 // Rasterize the full-resolution triangle mesh in
 // reference coordinates. This inspection is independent of the 192 px
 // search mask, the turntable camera and the editor's visibility toggles.
-export function traceFront(canvas, image, model, showArcs, view = 0, showBrow = true) {
+export function traceFront(
+  canvas,
+  image,
+  model,
+  showArcs,
+  view = 0,
+  showBrow = true,
+  showSweep = true
+) {
   const g = canvas.getContext("2d");
   g.setTransform(canvas.width / 512, 0, 0, canvas.height / 512, 0, 0);
   const angle = ([0, 45, 90, -45, -90, 180][view] * Math.PI) / 180;
@@ -11,6 +21,7 @@ export function traceFront(canvas, image, model, showArcs, view = 0, showBrow = 
   const drawCell = (ctx) =>
     ctx.drawImage(image, (view % 3) * 512, view >= 3 ? 512 : 0, 512, 512, 0, 0, 512, 512);
   drawCell(g);
+  const sweep = showSweep && model.rigs && sweepLabels[view];
   const face = showBrow && view !== 5;
   const visible = new Uint8Array(512 * 512);
   const depth = new Float32Array(visible.length).fill(-Infinity);
@@ -26,7 +37,7 @@ export function traceFront(canvas, image, model, showArcs, view = 0, showBrow = 
     const edges = geo.index.array;
     // Depth-test each triangle against the fitted head. Drawing only the
     // front ribbons would also trace the hidden fringe on the far cheek.
-    if (face)
+    if (face || sweep)
       for (let k = 0; k < edges.length; k += 3) {
         const a = edges[k],
           b = edges[k + 1],
@@ -35,7 +46,10 @@ export function traceFront(canvas, image, model, showArcs, view = 0, showBrow = 
           yb = y(b),
           yd = y(d);
         const top = Math.max(142, Math.ceil(Math.min(ya, yb, yd) - 0.5)),
-          bottom = Math.min(345, Math.ceil(Math.max(ya, yb, yd) - 0.5));
+          // The GPU clips the skin at world Y = -239. Skip the untrimmed
+          // shoulder triangles when extending the side trace past the chin.
+          limit = label ? 488 : Math.ceil(388 - (view >= 3 ? 12 : 0) + 69 / 1.35 - 0.5),
+          bottom = Math.min(sweep ? limit : 345, Math.ceil(Math.max(ya, yb, yd) - 0.5));
         if (top >= bottom) continue;
         const xa = x(a),
           xb = x(b),
@@ -58,7 +72,7 @@ export function traceFront(canvas, image, model, showArcs, view = 0, showBrow = 
               t = za + v * (zb - za) + w * (zd - za);
             if (t > depth[index]) {
               depth[index] = t;
-              visible[index] = label ? 2 : 1;
+              visible[index] = label === sweep ? 3 : label ? 2 : 1;
             }
           }
       }
@@ -135,7 +149,7 @@ export function traceFront(canvas, image, model, showArcs, view = 0, showBrow = 
     for (let h = 143; h < 344; h++)
       for (let x = 1; x < 511; x++) {
         const i = h * 512 + x;
-        if (visible[i] !== 2) continue;
+        if (visible[i] < 2) continue;
         if (
           visible[i - 1] === 1 ||
           visible[i + 1] === 1 ||
@@ -144,6 +158,31 @@ export function traceFront(canvas, image, model, showArcs, view = 0, showBrow = 
         )
           g.fillRect(x - 0.35, h - 0.35, 1.7, 1.7);
       }
+  }
+  if (sweep) {
+    const edges = [new Path2D(), new Path2D()];
+    for (let y = 142; y < 487; y++) {
+      const band = profileBand(view, y + 0.5);
+      if (!band) continue;
+      band.forEach((x, i) => edges[i].lineTo(x, y + 0.5));
+      for (let x = 1; x < 511; x++) {
+        const i = 512 * y + x;
+        if (visible[i] !== 3) continue;
+        const edge =
+          visible[i - 1] !== 3 ||
+          visible[i + 1] !== 3 ||
+          visible[i - 512] !== 3 ||
+          visible[i + 512] !== 3;
+        g.fillStyle = edge ? "#38f9ff" : "#38f9ff32";
+        if (edge) g.fillRect(x - 0.45, y - 0.45, 1.9, 1.9);
+        else g.fillRect(x, y, 1, 1);
+      }
+    }
+    g.strokeStyle = "#ffd35f";
+    g.lineWidth = 2;
+    g.setLineDash([6, 4]);
+    edges.forEach((line) => g.stroke(line));
+    g.setLineDash([]);
   }
   return { count, mae: count ? total / count : NaN };
 }

@@ -32,13 +32,16 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
   const drawFront = () => {
     const view = +$("traceAngle").value;
     $("traceBrow").disabled = view === 5;
+    const side = selected.sideIoU && (view === 2 || view === 4);
+    $("sweepLegend").hidden = !side;
     const { mae, count } = traceFront(
       $("frontTrace"),
       image.six,
       model,
       $("arcPaths").checked,
       view,
-      $("traceBrow").checked
+      $("traceBrow").checked,
+      $("traceSweep").checked
     );
     $("nativeEdge").textContent =
       "原图复核 · 512 × 512 · " +
@@ -48,16 +51,19 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       " px" +
       (model.rigs && view !== 5
         ? " · 额前错位 " + selected.brow[view] + " 像素（192 × 192 遮罩）"
-        : "");
+        : "") +
+      (side ? " · 侧后主发束可见区 IoU " + percent(selected.sideIoU[view === 2 ? 0 : 1]) : "");
   };
   $("frontInspect").onclick = () => {
     $("arcLegend").hidden = !model.rigs;
+    $("traceAngle").value = $("hairRef").dataset.view;
     drawFront();
     dialog.showModal();
   };
   $("closeFront").onclick = () => dialog.close();
   $("arcPaths").oninput =
     $("traceBrow").oninput =
+    $("traceSweep").oninput =
     $("traceAngle").oninput =
       (e) => {
         e.stopPropagation();
@@ -96,6 +102,12 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
           " px · 正面额前错位 " +
           value.brow[0] +
           " 像素（192 × 192 遮罩）"
+        : "") +
+      (value.sideIoU
+        ? " · 侧后主发束可见区 IoU +90° " +
+          percent(value.sideIoU[0]) +
+          " / −90° " +
+          percent(value.sideIoU[1])
         : "") +
       " · 截面接近量 " +
       value.overlaps.toFixed(1) +
@@ -241,6 +253,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       const include = ({ kind }, k) => {
         const type = model.rigs[k].layer;
         if (layer === "front") return kind === "face";
+        if (layer === "sweep") return model.rigs[k].sideSweep;
         if (layer === "rear") return type === "shield" || type === "curtain";
         if (layer === "lining") return type === "lining" || type === "core";
         if (layer === "arches") return type === "arch";

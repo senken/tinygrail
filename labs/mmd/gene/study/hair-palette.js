@@ -46,7 +46,50 @@ const layerLight = `
       delta*=mix(.52,1.,seam);
       delta-=(5.*rim+13.*inkEdge)*seam + 13.*innerShade;
 `;
+// Light the twisted leaf along its painted columns. Keep the highlight
+// broad and suppress it on the inked edges and the unlit side.
+const lighting = `
+  vec3 tangent=normalize(hairTangent);
+  vec3 normalV=normalize(hairNormal);
+  normalV=normalV.z<0.?-normalV:normalV;
+  vec3 key=normalize(vec3(-.48,.68,.61));
+  vec3 halfV=normalize(key+vec3(0.,0.,1.));
+  float band=1.-smoothstep(.06,.38,abs(dot(tangent,halfV)));
+  float ndl=dot(normalV,key)*smoothstep(0.,.19,normalV.z);
+  float lit=smoothstep(-.15,.78,ndl);
+  float core=1.-smoothstep(.55,1.,abs(card.x));
+  float glint=band*(.3+.7*core)*smoothstep(.02,.63,ndl);
+  float shadeAmount=mix(-.18,.06,lit)-.10*(1.-core);
+  // At the roots the ribbons emerge through a painted dome.
+  float fade=smoothstep(13.,87.,hairDrop);
+  float strength=fiberLight*(card.z<.5?1.:fade);
+  diffuseColor.rgb*=1.+strength*shadeAmount;
+  diffuseColor.rgb+=strength*glint*vec3(.044,.058,.10)*smoothstep(.02,.15,diffuseColor.b);
+`;
+// Sample the current head pass before any hair is drawn. Each front
+// pixel composites exactly once even with stacked or double-sided leaves.
+// Keep the linework stronger than the skin so the fringe stays saturated.
+const veil = `
+  if(transmission>0. && card.z>.5 && card.z<3.5){
+    float eyeZone=smoothstep(118.,159.,hairDrop)*(1.-smoothstep(255.,282.,hairDrop));
+    vec4 face=texelFetch(facePass,ivec2(gl_FragCoord.xy),0);
+    float ink=1.-smoothstep(.28,.87,dot(face.rgb,vec3(.30,.58,.12)));
+    float w=transmission*eyeZone*smoothstep(.9,1.,face.a);
+    float belowBrow=smoothstep(180.,214.,hairDrop);
+    w*=1.-belowBrow*(.35+.38*smoothstep(.04,.24,face.b-face.r));
+    if(card.z>2.5)w*=.60*(1.-smoothstep(-.75,.10,card.x));
+    if(w>0.){
+      vec3 dye=sRGBTransferOETF(vec4(diffuseColor.rgb,1.)).rgb;
+      vec3 trace=mix(face.rgb,face.rgb*vec3(.52,.56,.76),ink);
+      dye=mix(dye,trace,w*mix(.105,1.,ink));
+      diffuseColor.rgb=mix(dye/12.92,pow((max(dye,vec3(0.))+.055)/1.055,vec3(2.4)),step(vec3(.04045),dye));
+    }
+  }
+`;
 export function hairPalette(groups, flat) {
+  const fiberLight = { value: 0 },
+    transmission = { value: 0 },
+    facePass = { value: null };
   const enabled = { value: true };
   const seen = new Set();
   for (const [name, values] of Object.entries({ ...midtones, flat: midtones.bangs })) {
@@ -59,18 +102,23 @@ export function hairPalette(groups, flat) {
         shader.uniforms.matchBlue = enabled;
         shader.uniforms.lightProfile = { value: values };
         const flatCard = name === "flat";
+        if (flatCard) Object.assign(shader.uniforms, { fiberLight, transmission, facePass });
         shader.vertexShader =
           (flatCard
-            ? "attribute vec3 cardCoord; attribute float leafShade; varying float innerShade; varying vec3 card;\n"
+            ? "attribute vec3 hairFlow; varying vec3 hairNormal,hairTangent; attribute vec3 cardCoord; attribute float leafShade; varying float innerShade; varying vec3 card;\n"
             : "") +
           "varying float hairDrop;\n" +
           shader.vertexShader.replace(
             "#include <begin_vertex>",
             "#include <begin_vertex>\n hairDrop=226.-position.y;" +
-              (flatCard ? "card=cardCoord;innerShade=leafShade;" : "")
+              (flatCard
+                ? "card=cardCoord;innerShade=leafShade;hairNormal=normalMatrix*normal;hairTangent=mat3(modelViewMatrix)*hairFlow;"
+                : "")
           );
         shader.fragmentShader =
-          (flatCard ? "varying float innerShade; varying vec3 card;\n" : "") +
+          (flatCard
+            ? "uniform float fiberLight,transmission; uniform sampler2D facePass; varying vec3 hairNormal,hairTangent; varying float innerShade; varying vec3 card;\n"
+            : "") +
           "varying float hairDrop; uniform bool matchBlue; uniform float lightProfile[6];\n" +
           shader.fragmentShader.replace(
             "#include <color_fragment>",
@@ -93,12 +141,16 @@ export function hairPalette(groups, flat) {
       vec3 tint=shade+vec3(1.08,1.12,.99)*max(0.,delta);
       diffuseColor.rgb=pow((clamp(tint/255.,0.,1.)+.055)/1.055,vec3(2.4));
     }
+    ${flatCard ? lighting + veil : ""}
     `
           );
       };
     }
   }
-  return (on) => {
+  return (on, light, veilStrength, frame) => {
     enabled.value = on;
+    fiberLight.value = light;
+    transmission.value = veilStrength;
+    facePass.value = frame;
   };
 }

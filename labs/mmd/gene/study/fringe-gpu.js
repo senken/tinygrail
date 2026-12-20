@@ -98,8 +98,9 @@ void main(){
  float wrong=dst.g>.97?a:step(.04,dst.g)*step(.04,abs(dst.g-src.g));
  ${
    profile
-     ? `// A blue reference flag marks the forehead, including visible gaps.
- if(dst.b>.5) wrong+=(p.x==0?2.:1.)*abs(a-b);`
+     ? `// B encodes the forehead (1), visible sweep (.50) or its surroundings (.25).
+ if(dst.b>.9) wrong+=(p.x==0?2.:1.)*abs(a-b);
+ else if(dst.b>.2) wrong+=2.*abs(step(.4,dst.b)-step(.5,src.b));`
      : ""
  }
  sum+=vec4((1.-a)*b,a*(1.-b),a*b,wrong)*step(.5,dst.a);
@@ -219,7 +220,9 @@ export function maskEvaluator({
         N
       );
     });
-    const brow = Array(N).fill(0);
+    const brow = Array(N).fill(0),
+      sweepHit = [0, 0],
+      sweepUnion = [0, 0];
     if (canvas) {
       canvas.width = N * W;
       canvas.height = H;
@@ -232,6 +235,13 @@ export function maskEvaluator({
           b = ref[i] > 127;
         if (profile && ref[i + 2] === 255 && ref[i + 3] && a !== b)
           brow[Math.floor(i / (4 * W)) % N]++;
+        if (profile?.layered && ref[i + 3] && (ref[i + 2] === 128 || ref[i + 2] === 64)) {
+          const side = Math.floor(i / (4 * W)) % N === 2 ? 0 : 1,
+            expected = ref[i + 2] === 128,
+            found = d[i + 2] > 127;
+          if (expected || found) sweepUnion[side]++;
+          if (expected && found) sweepHit[side]++;
+        }
         d.set(
           ref[i + 3] < 128
             ? [218, 222, 229, 255]
@@ -288,6 +298,10 @@ export function maskEvaluator({
         edge: profile ? edges[profile.right] + edges[profile.left] : 0,
         frontEdge: edges[0],
         brow: canvas ? brow : null,
+        sideIoU:
+          canvas && profile?.layered
+            ? sweepHit.map((n, k) => n / Math.max(1, sweepUnion[k]))
+            : null,
         mean: iou.reduce((s, v) => s + v, 0) / N,
       };
     });

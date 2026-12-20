@@ -327,7 +327,7 @@
       background: #172844;
       color: #eef3ff;
       border: 1px solid #445c80;
-      width: min(82vh, 95vw, 800px);
+      width: min(max(340px, 96vh - 186px), 95vw, 800px);
       border-radius: 16px;
       padding: 12px;
     }
@@ -478,6 +478,37 @@
           <div id="patternPanel" hidden>
             <div class="row">
               <label
+                >鬓角内收
+                <input id="templeInset" type="range" min="0" max="18" step="1" value="10" /><output
+                  id="insetValue"
+                ></output
+              ></label>
+            </div>
+            <div class="row">
+              <label
+                >刘海透光
+                <input
+                  id="veilStrength"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="5"
+                  value="65" /><output id="veilValue"></output
+              ></label>
+            </div>
+            <div class="row">
+              <label
+                >发丝光影
+                <input id="fiberLight" type="range" min="0" max="150" step="5" value="85" /><output
+                  id="fiberValue"
+                ></output
+              ></label>
+            </div>
+            <small id="lightingHint"
+              >鬓角内收会重置拟合。使用展开图时，透光和光影可实时调整，调至零可对照原材质。透光仅作用于眉眼附近。</small
+            >
+            <div class="row">
+              <label
                 >柳叶截面厚度
                 <input id="leafDepth" type="range" min="0" max="60" step="5" value="35" /><output
                   id="leafValue"
@@ -513,6 +544,7 @@
                   <option value="all">完整发型</option>
                   <option value="front">刘海与鬓角</option>
                   <option value="rear">后脑覆片与外层</option>
+                  <option value="sweep">侧后主发束</option>
                   <option value="lining">后发内层</option>
                   <option value="arches">全部拱形散发</option>
                   <option value="arc-ear">耳侧细弧</option>
@@ -568,7 +600,7 @@
               <div id="tailViews" role="group" aria-label="原三视图发尾误差"></div>
               <small>点图切换角度 · 蓝重合，橙多出，绿缺失，灰忽略</small>
               <p id="strandStats"></p>
-              <button id="frontInspect" type="button">放大检查六面轮廓与刘海</button>
+              <button id="frontInspect" type="button">放大检查轮廓、刘海与侧后发</button>
               <dialog id="frontDialog" aria-label="六面轮廓与参考图对照">
                 <div class="row">
                   <select aria-label="选择轮廓角度" id="traceAngle">
@@ -587,9 +619,13 @@
                   width="1024"
                   height="1024"
                   id="frontTrace"
-                  aria-label="模型外缘和刘海在参考图上的投影"
+                  aria-label="模型外缘、贴脸发缘与侧后主发束在参考图上的投影"
                 ></canvas>
                 <small id="nativeEdge"></small>
+                <div class="row" id="sweepLegend" hidden>
+                  <label><input id="traceSweep" type="checkbox" checked />侧后主发束</label>
+                  <small>金色虚线为手描参考边界，青色为模型可见区域。</small>
+                </div>
                 <div class="row" id="arcLegend">
                   <label><input id="arcPaths" type="checkbox" />显示发片中线</label>
                   <small>青色为耳侧，紫色为肩侧，绿色为下缘，蓝紫为后缘。含遮挡段。</small>

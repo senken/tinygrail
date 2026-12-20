@@ -599,6 +599,7 @@ async function startHair() {
   const ribbons = ribbonHair(groups);
   const fork = forkEnds(ribbons.cards);
   const palette = hairPalette(groups, flat.material);
+  const facePass = new T.FramebufferTexture(renderer.domElement.width, renderer.domElement.height);
   const strands = strandStudy(
     { six, sheet },
     groups,
@@ -815,6 +816,7 @@ async function startHair() {
     const enabled = radial || $("ribbons").checked,
       twist = enabled ? +$("twist").value / 100 : 0,
       turns = +$("turns").value;
+    $("insetValue").value = $("templeInset").value;
     $("leafValue").value = $("leafDepth").value + "%";
     $("twistValue").value = "扭转强度 " + Math.round(twist * 100) + "%";
     $("turnValue").value = turns.toFixed(1);
@@ -831,6 +833,7 @@ async function startHair() {
         $("hairBend").value,
         $("bendDirections").value,
         $("hairGap").value,
+        $("templeInset").value,
         $("leafDepth").value,
         $("subdivide").checked,
         $("searchFringe").checked,
@@ -882,6 +885,7 @@ async function startHair() {
             turns,
             bend,
             field,
+            inset: +$("templeInset").value,
             thickness: +$("leafDepth").value / 100,
             subdivide: $("subdivide").checked,
             directions: +$("bendDirections").value,
@@ -905,7 +909,21 @@ async function startHair() {
     $("flatAtlas").disabled = !$("straightUV").checked;
     if (radial && $("straightUV").checked && $("flatAtlas").checked)
       flat.apply([...next.pieces, ...ribbons.radialCards]);
-    palette($("matchHair").checked);
+    const atlasOn = radial && $("straightUV").checked && $("flatAtlas").checked && mode !== 1;
+    const showVeil = atlasOn && mode === 4;
+    $("veilStrength").disabled = !showVeil;
+    $("fiberLight").disabled = !atlasOn;
+    $("veilValue").value = showVeil ? $("veilStrength").value + "%" : "—";
+    $("fiberValue").value = atlasOn ? $("fiberLight").value + "%" : "—";
+    const transmission = showVeil
+      ? (+$("veilStrength").value / 100) * T.MathUtils.smoothstep(cos(a), -0.08, 0.52)
+      : 0;
+    palette(
+      $("matchHair").checked,
+      atlasOn ? +$("fiberLight").value / 100 : 0,
+      transmission,
+      facePass
+    );
     root.traverse((o) => {
       if (o.isMesh) o.material = mode === 1 ? hairClay : o.userData.paint;
     });
@@ -917,6 +935,7 @@ async function startHair() {
       if (mode === 4) turnPaint({ s: -sin(a), c: cos(a) });
       cam.layers.set(0);
       renderer.render(scene, cam);
+      if (transmission > 0) renderer.copyFramebufferToTexture(facePass);
       renderer.autoClear = false;
       renderer.clippingPlanes = [];
       root.visible = true;
@@ -940,6 +959,7 @@ async function startHair() {
       (best, angle, i) => (distance(angle) < distance(angles[best]) ? i : best),
       0
     );
+    ref.canvas.dataset.view = index;
     ref.drawImage(six, (index % 3) * 512, Math.floor(index / 3) * 512, 512, 512, 0, 0, 512, 512);
     // Keep the six-view crop for the head. Show the actual lower reference
     // separately on long shots, including the mirrored profile at -90°.
