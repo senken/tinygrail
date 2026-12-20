@@ -87,7 +87,8 @@ void main(){
  vec4 dst=texelFetch(goal,ivec2(x,p.y%${H}),0);
  float a=step(.5,src.r), b=step(.5,dst.r);
  ${scan}
- float wrong=step(.1,dst.g)*step(.1,abs(dst.g-src.g));
+ // Green 1 is reserved for background openings between cards.
+ float wrong=dst.g>.97?a:step(.1,dst.g)*step(.1,abs(dst.g-src.g));
  sum+=vec4((1.-a)*b,a*(1.-b),a*b,wrong)*step(.5,dst.a);
  }
  ${finish}

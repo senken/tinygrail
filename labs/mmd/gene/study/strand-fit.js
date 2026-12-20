@@ -52,8 +52,8 @@ function vary(lock, current, delta) {
   return next;
 }
 // Approximate separation between nearby cross sections in horizontal
-// slices. Test the projected width segment, not just its centre. Hair
-// below the shoulder crop has this constraint but no image observations.
+// slices. Test the projected width segment, not just its centre. The
+// optional separation term is independent of visibility and layer order.
 function slices(a) {
   const out = [];
   for (let j = 1; j < a.length / (cols * 3); j++) {
@@ -237,6 +237,12 @@ export function capture(session, cards, groups, skin, settings) {
   const rigs = settings
     ? locks.map((l, i) => pattern(l, sources[i], settings, session.depth))
     : null;
+  // Depth-tested layer identifiers are independent of visibility in the inspector.
+  if (rigs)
+    rigs.forEach(({ layer }, i) => {
+      const label = { temple: 4, shield: 5, curtain: 6, arch: 7 }[layer];
+      if (label) locks[i].label = label;
+    });
   const baseline = rigs ? rigs.map((r) => sweep(r, zero())) : original;
   function apply(pose) {
     locks.forEach(({ mesh }, i) => {
@@ -293,23 +299,78 @@ function clearanceCost(depth, field) {
 
 // Compare real horizontal slices of the three tilted ribbons. Row
 // indices don't line up in space once the roots have different tilts.
-function fringeSections(p) {
+function fringeSections(p, last = 252, side = 0) {
   const out = [];
   for (let edge = 0; edge < 2; edge++) {
     const stride = 3 * cols;
     let i = edge * (cols - 1) * 3;
-    for (let h = 12; h <= 252; h += 6) {
+    for (let h = 12; h <= last; h += 6) {
       const y = 226 - h;
       while (i + stride < p.length && p[i + stride + 1] > y) i += stride;
       if (i + stride >= p.length || p[i + 1] < y) continue;
       const f = (y - p[i + 1]) / (p[i + stride + 1] - p[i + 1]);
-      (out[h] ??= []).push(
-        p[i] + f * (p[i + stride] - p[i]),
-        p[i + 2] + f * (p[i + stride + 2] - p[i + 2])
-      );
+      const x = p[i] + f * (p[i + stride] - p[i]),
+        z = p[i + 2] + f * (p[i + stride + 2] - p[i + 2]);
+      if (side) (out[h] ??= []).push(z, side * x);
+      else (out[h] ??= []).push(x, z);
     }
   }
   return out;
+}
+// Pairwise occlusion, independent of the optional general separation cost.
+// Compare both ends of the shared interval on equal-height cuts, so the
+// visible edge cannot dive through a lower sheet to gain silhouette area.
+function layerOrder(locks, pose) {
+  const pairs = [];
+  const find = (kind, id) => locks.findIndex((l) => l.kind === kind && l.id === id);
+  for (const [id, side] of [
+    [3, -1],
+    [4, 1],
+  ]) {
+    const base = find("face", id);
+    const upper = [5, 6].map((n) =>
+      locks.findIndex((l, i) => l.kind === "face" && l.id === n && pose[i][18] * side > 0)
+    );
+    pairs.push(
+      [upper[0], base, 36, 210, 1, 0],
+      [upper[1], find("waves", side < 0 ? 5 : 16), 48, 265, 1, side]
+    );
+  }
+  for (const id of [7, 17, 18]) pairs.push([find("waves", 6), find("waves", id), 60, 384, -1, 0]);
+  const byView = [new WeakMap(), new WeakMap(), new WeakMap()];
+  function sections(p, side) {
+    const cache = byView[side + 1];
+    if (!cache.has(p)) cache.set(p, fringeSections(p, 384, side));
+    return cache.get(p);
+  }
+  const right = (s) => Math.max(s[0], s[2]),
+    left = (s) => Math.min(s[0], s[2]);
+  const depth = (s, x) => s[1] + ((x - s[0]) * (s[3] - s[1])) / (s[2] - s[0]);
+  return (index, proposal) => {
+    let error = 0,
+      cuts = 0,
+      reversed = 0;
+    for (const [a, b, start, end, sign, side] of pairs) {
+      if (index != null && a !== index && b !== index) continue;
+      const outer = sections(index === a ? proposal : pose[a], side),
+        under = sections(index === b ? proposal : pose[b], side);
+      for (let h = start; h <= end; h += 6) {
+        const p = outer[h],
+          q = under[h];
+        if (p?.length !== 4 || q?.length !== 4) continue;
+        const l = Math.max(left(p), left(q)),
+          r = Math.min(right(p), right(q));
+        if (!side && h < end - 18) error += 0.4 * Math.max(0, 6 - (r - l)) ** 2;
+        if (r - l < 1) continue;
+        const gap = (x) => sign * (depth(p, x) - depth(q, x));
+        const clearance = Math.min(gap(l), gap(r));
+        cuts++;
+        if (clearance < 0) reversed++;
+        error += 0.55 * Math.max(0, 3 - clearance) ** 2 + 12 * Math.max(0, 1 - clearance) ** 2;
+      }
+    }
+    return { error, cuts, reversed };
+  };
 }
 function fringeCost(strips) {
   let cost = 0;
@@ -375,11 +436,12 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
     locks.forEach((l, i) => {
       if (l.label === 1) fringe[l.id] = fringeSections(pose[i]);
     });
+  const order = rigs ? layerOrder(locks, pose) : null;
   const prior = (i, p, c) =>
     c ? restraint(c) + clearance(locks[i], p) + foldCost(locks[i], p) : regularity(locks[i], p);
   const coarse = pack(fixed, locks, true),
     full = pack(fixed, locks, false);
-  const gpu = sixEvaluator(image, full.index);
+  const gpu = sixEvaluator(image, full.index, !!rigs);
   const evaluate = (v) => score(v, holdout, !!rigs);
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const signed = () => random() * 2 - 1;
@@ -391,7 +453,9 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
     full.sync(pose);
     const result = evaluate(gpu.evaluate([full.buffer], canvas)[0]);
     const overlaps = sections.reduce((s, v, i) => s + collision(v, sections, i), 0) / 2;
+    const layers = order?.();
     progress({
+      layers,
       round,
       pose: pose.slice(),
       coeffs: coeffs?.slice(),
@@ -402,6 +466,7 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
         : null,
       cost:
         result.loss +
+        (layers?.error || 0) +
         separation * overlaps +
         (rigs ? fringeCost(fringe) : 0) +
         (coeffs?.reduce((s, c, i) => s + prior(i, pose[i], c), 0) || 0),
@@ -428,13 +493,16 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
       const central = rigs && lock.label === 1;
       const base =
         prior(i, pose[i], coeffs?.[i]) +
+        (order?.(i, pose[i]).error || 0) +
         (separation ? separation * collision(sections[i], sections, i) : 0) +
         (central ? fringeCost(fringe) : 0);
       const candidates = [];
       function enqueue(raw, coeff) {
         const slice = slices(raw);
         let penalty =
-          prior(i, raw, coeff) + (separation ? separation * collision(slice, sections, i) : 0);
+          prior(i, raw, coeff) +
+          (order?.(i, raw).error || 0) +
+          (separation ? separation * collision(slice, sections, i) : 0);
         if (central) {
           const strips = fringe.slice();
           strips[lock.id] = fringeSections(raw);

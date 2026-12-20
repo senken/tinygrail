@@ -17,13 +17,13 @@ export function strandStudy(image, groups, cards, skin, preview) {
     muted = tint(0x6475a2),
     hidden = new T.MeshBasicMaterial({ visible: false });
   const canvas = document.createElement("canvas");
-  const tiles = [0, 45, 90, -45, -90, 180].map((angle) => {
+  const tiles = [0, 45, 90, -45, -90, 180, 180, 90].map((angle, i) => {
     const button = document.createElement("button"),
       tile = document.createElement("canvas"),
       caption = document.createElement("span");
     button.dataset.yaw = angle;
     button.append(tile, caption);
-    $("strandViews").append(button);
+    $(i < 6 ? "strandViews" : "tailViews").append(button);
     return { angle, tile, caption };
   });
   function choose(i) {
@@ -33,13 +33,17 @@ export function strandStudy(image, groups, cards, skin, preview) {
     tiles.forEach(({ angle, tile, caption }, k) => {
       tile.height = tile.width = value.mask.height;
       tile.getContext("2d").putImageData(value.mask, -k * tile.width, 0);
-      caption.textContent = angle + "° · " + (100 * value.iou[k]).toFixed(1) + "%";
+      caption.textContent =
+        (k < 6 ? "" : "发尾 ") + angle + "° · " + (100 * value.iou[k]).toFixed(1) + "%";
     });
     $("strandStats").textContent =
       "拟合 " +
       percent(value.train) +
       ($("strandHold").checked ? " · 留出 ±45° " : " · 其中 ±45° ") +
       percent(value.check) +
+      (value.layers ? " · 层序反转 " + value.layers.reversed + "/" + value.layers.cuts : "") +
+      " · 三视图发尾 " +
+      percent(value.tail) +
       " · 两侧后缘平均偏差 " +
       value.profileError.toFixed(2) +
       " px · 截面接近量 " +
@@ -69,10 +73,16 @@ export function strandStudy(image, groups, cards, skin, preview) {
     $("strandStatus").textContent = "";
   }
   $("strandHold").oninput = $("strandSeparation").oninput = reset;
+  $("layerSelect").oninput = () => {
+    $("fringeOnly").checked = false;
+    $("lockSelect").value = "all";
+  };
   $("fringeOnly").oninput = () => {
+    $("layerSelect").value = "all";
     if ($("fringeOnly").checked) $("lockSelect").value = "all";
   };
   $("lockSelect").oninput = () => {
+    $("layerSelect").value = "all";
     $("fringeOnly").checked = false;
   };
   $("strandRun").onclick = async () => {
@@ -147,15 +157,33 @@ export function strandStudy(image, groups, cards, skin, preview) {
         groups.bangs.visible = true;
       }
       const zones = $("zones").checked;
-      if (triple || zones || !all) {
-        model.locks.forEach(({ mesh, label }, k) => {
-          if ((triple && label !== 1) || (solo && k !== i)) mesh.material = hidden;
-          else if (!all && !solo) mesh.material = k === i ? focus : muted;
+      const layer = $("layerSelect").value;
+      const only = layer !== "all" && layer !== "solid";
+      if (only) groups.crown.visible = false;
+      const include = ({ kind }, k) => {
+        const type = model.rigs[k].layer;
+        if (layer === "front") return kind === "face";
+        if (layer === "rear") return type === "shield" || type === "curtain";
+        if (layer === "lining") return type === "lining" || type === "core";
+        if (layer === "arches") return type === "arch";
+        if (layer === "solid") return type !== "arch";
+        return !triple || model.locks[k].label === 1;
+      };
+      if (triple || zones || !all || layer !== "all") {
+        model.locks.forEach((lock, k) => {
+          const { mesh } = lock;
+          if (!include(lock, k) || (solo && k !== i)) mesh.material = hidden;
+          else if (only) {
+            mesh.parent.visible = true;
+            if (zones) mesh.material = colors[k];
+          } else if (!all && !solo) mesh.material = k === i ? focus : muted;
           else if (zones) mesh.material = colors[k];
         });
       }
       const index = all
-        ? model.locks.findIndex((lock) => lock.kind === "face" && lock.id === 1)
+        ? only
+          ? model.locks.findIndex(include)
+          : model.locks.findIndex((lock) => lock.kind === "face" && lock.id === 1)
         : i;
       const rig = model.rigs[index];
       const lock = model.locks[index];
@@ -167,7 +195,7 @@ export function strandStudy(image, groups, cards, skin, preview) {
         $("sideProfile").checked ? model.baseline[index] : null
       );
       $("patternInfo").textContent =
-        (triple ? "中央三片" : model.locks.length + " 片") +
+        (triple ? "中央三片" : model.locks.filter(include).length + " 片") +
         " · " +
         rig.title +
         (" · 方位 " +

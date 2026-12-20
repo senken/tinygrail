@@ -17,6 +17,32 @@ const flatProfile = `
       mid=55.+25.*smoothstep(25.,118.,v)+20.*smoothstep(155.,655.,v)
           +lift*smoothstep(412.,757.,v);
 `;
+// Separate the colour of the lining from the exposed folds. Profile
+// follows strand distance, so a curled-up tip keeps the same lighter dye.
+const layerLight = `
+      int role=int(card.z+.5);
+      float edge=abs(card.x), along=card.y;
+      float rim=smoothstep(.84,1.,edge);
+      float inkEdge=smoothstep(.958,.994,edge);
+      if(role==1 || role==2){
+        delta-= (role==1?14.:24.)*(1.-smoothstep(.18,.41,along));
+        if(role==2) delta-=12.*smoothstep(.05,.8,card.x);
+      }
+      if(role==3){
+        delta+=5.*smoothstep(.05,.25,along);
+        delta-=17.*(1.-smoothstep(.08,.21,along));
+        delta-=15.*(1.-smoothstep(-1.,-.64,card.x));
+      }
+      if(role==4)delta-=13.;
+      if(role==5||role==6)delta+=3.;
+      if(role==6)delta-=16.*smoothstep(.81,.98,along);
+      if(role==7)base+=vec3(13.,29.,41.)*smoothstep(.21,.9,along);
+      if(role>=4&&role!=6&&role!=7){
+        base+=vec3(14.,22.,26.)*smoothstep(.55,.94,along);
+        delta+=3.*sin(9.*along+card.x);
+      }
+      delta-=6.*rim+17.*inkEdge;
+`;
 export function hairPalette(groups, flat) {
   const enabled = { value: true };
   const seen = new Set();
@@ -29,13 +55,17 @@ export function hairPalette(groups, flat) {
       material.onBeforeCompile = (shader) => {
         shader.uniforms.matchBlue = enabled;
         shader.uniforms.lightProfile = { value: values };
+        const flatCard = name === "flat";
         shader.vertexShader =
+          (flatCard ? "attribute vec3 cardCoord; varying vec3 card;\n" : "") +
           "varying float hairDrop;\n" +
           shader.vertexShader.replace(
             "#include <begin_vertex>",
-            "#include <begin_vertex>\n hairDrop=226.-position.y;"
+            "#include <begin_vertex>\n hairDrop=226.-position.y;" +
+              (flatCard ? "card=cardCoord;" : "")
           );
         shader.fragmentShader =
+          (flatCard ? "varying vec3 card;\n" : "") +
           "varying float hairDrop; uniform bool matchBlue; uniform float lightProfile[6];\n" +
           shader.fragmentShader.replace(
             "#include <color_fragment>",
@@ -52,6 +82,7 @@ export function hairPalette(groups, flat) {
       ${name === "flat" ? "delta*=mix(.66,1.,smoothstep(0.,18.,delta));" : ""}
       ${name === "crown" ? "delta=min(delta,0.)+.42*max(delta,0.);" : ""}
       vec3 base=mix(vec3(67.,83.,158.),vec3(88.,128.,211.),smoothstep(315.,1000.,hairDrop));
+      ${flatCard ? layerLight : ""}
       vec3 ink=vec3(20.,24.,62.);
       vec3 shade=mix(ink,base,clamp(1.+delta/59.,0.,1.));
       vec3 tint=shade+vec3(1.08,1.12,.99)*max(0.,delta);

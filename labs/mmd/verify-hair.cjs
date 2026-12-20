@@ -189,7 +189,24 @@ async function verify(p) {
   assert.equal(matches, 60);
   await p.click("#reset");
   await p.waitForFunction(() => document.getElementById("bodyInfo").textContent.includes("Gene"));
-  const render = () => p.locator("#hairCanvas").evaluate((c) => c.toDataURL());
+  // WebGL can round an isolated edge sample one level differently
+  // after a material change. Compare the actual pixels, not PNG bytes.
+  const render = () =>
+    p.locator("#hairCanvas").evaluate((c) => {
+      const pixels = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      const frames = (window.hairFrames ??= []);
+      const match = frames.findIndex((ref) => {
+        if (pixels.length !== ref.length) return false;
+        let changed = 0;
+        for (let i = 0; i < pixels.length; i++) {
+          const d = Math.abs(ref[i] - pixels[i]);
+          if (d > 1 || (d && ++changed > 8)) return false;
+        }
+        return true;
+      });
+      if (match !== -1) return match;
+      return frames.push(pixels) - 1;
+    });
   const initial = await render();
   await p.click("#matchHair");
   assert.ok(initial !== (await render()));
@@ -242,32 +259,39 @@ async function verify(p) {
       // Recount the visible mask entirely on CPU. Exclude grey ignored areas.
       const percent = await p.evaluate((hold) => {
         let edges = 0;
-        const scores = Array.from(document.querySelectorAll("#strandViews canvas"), (el, view) => {
-          const d = el.getContext("2d").getImageData(0, 0, el.width, el.height).data;
-          if (view === 2 || view === 4) {
-            for (let y = 42; y < 177; y++) {
-              let model = 0,
-                target = 0;
-              for (let x = 0; x < el.width; x++) {
-                const red = d[4 * (x + y * el.width)],
-                  distance = view === 2 ? x + 1 : el.width - x;
-                if (red === 69 || red === 235) model = Math.max(model, distance);
-                if (red === 69 || red === 46) target = Math.max(target, distance);
+        const scores = Array.from(
+          document.querySelectorAll("#strandViews canvas,#tailViews canvas"),
+          (el, view) => {
+            const d = el.getContext("2d").getImageData(0, 0, el.width, el.height).data;
+            if (view === 2 || view === 4) {
+              for (let y = 42; y < 177; y++) {
+                let model = 0,
+                  target = 0;
+                for (let x = 0; x < el.width; x++) {
+                  const red = d[4 * (x + y * el.width)],
+                    distance = view === 2 ? x + 1 : el.width - x;
+                  if (red === 69 || red === 235) model = Math.max(model, distance);
+                  if (red === 69 || red === 46) target = Math.max(target, distance);
+                }
+                edges += Math.abs(model - target);
               }
-              edges += Math.abs(model - target);
             }
+            let both = 0,
+              union = 0;
+            for (let k = 0; k < d.length; k += 4) {
+              if (d[k] === 69) both++;
+              if (d[k] === 69 || d[k] === 235 || d[k] === 46) union++;
+            }
+            return both / union;
           }
-          let both = 0,
-            union = 0;
-          for (let k = 0; k < d.length; k += 4) {
-            if (d[k] === 69) both++;
-            if (d[k] === 69 || d[k] === 235 || d[k] === 46) union++;
-          }
-          return both / union;
-        });
+        );
         const error = ((edges * 512) / (2 * 135 * 192)).toFixed(2);
         if (!document.getElementById("strandStats").innerText.includes(error + " px"))
           throw Error("Incorrect rear edge error: " + error);
+        const stats = document.getElementById("strandStats").innerText;
+        const tails = scores.splice(6);
+        if (tails.length !== 2 || !stats.includes(((tails[0] + tails[1]) * 50).toFixed(2) + "%"))
+          throw Error("Incorrect tail IoU");
         const train = hold ? scores.filter((v, k) => k !== 1 && k !== 3) : scores;
         return ((100 * train.reduce((a, b) => a + b, 0)) / train.length).toFixed(2);
       }, hold);
@@ -303,9 +327,87 @@ async function verify(p) {
       JSON.stringify(profile)
     );
     console.log("Profile", profile);
+    const topology = await p.evaluate(() => {
+      const model = window.testHair,
+        last = window.testRounds[6];
+      // Detect an actual opening between two projected strips on each
+      // side of the head, regardless of how many arch guides exist.
+      const gaps = [0, 5].flatMap((view) => {
+        const c = document.querySelectorAll("#strandViews canvas")[view];
+        const mask = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        return [-1, 1].map((dir) => {
+          let count = 0;
+          for (let y = 83; y <= 177; y++) {
+            let inside = false,
+              clear = 0;
+            for (let x = (view === 0 ? 104 : 96) + 50 * dir; x >= 0 && x < c.width; x += dir) {
+              const red = mask[(y * c.width + x) * 4];
+              if (red === 218) {
+                inside = false;
+                clear = 0;
+              } else if (red === 69 || red === 235) {
+                if (inside && clear >= 2) {
+                  count++;
+                  break;
+                }
+                inside = true;
+                clear = 0;
+              } else if (inside) clear++;
+            }
+          }
+          return count;
+        });
+      });
+      const arches = model.rigs.filter((r) => r.layer === "arch");
+      const turns = model.rigs.filter((r) => r.layer === "curtain");
+      const returned = turns.filter(({ points: p }) => p.some((q) => q.h > p.at(-1).h + 2));
+      const crests = model.rigs
+        .filter((r) => r.layer === "temple")
+        .filter(({ points: p }) => Math.min(...p.map((q) => q.h)) < p[0].h - 5);
+      return {
+        gaps,
+        arches: arches.length,
+        crests: crests.length,
+        turns: returned.length,
+        ...last.layers,
+        tail: last.tail,
+      };
+    });
+    console.log("Topology", topology);
+    assert.equal(topology.arches, 4);
+    assert.ok(
+      topology.gaps.every((n) => n >= 8),
+      JSON.stringify(topology)
+    );
+    assert.equal(topology.crests, 4);
+    assert.equal(topology.turns, 8);
+    assert.ok(topology.cuts > 240 && topology.reversed === 0, JSON.stringify(topology));
+    assert.ok(topology.tail > 0.77);
+    await p.click("#tailViews button:first-child");
+    assert.equal(await p.inputValue("#hairAngle"), "180");
+    assert.ok(await p.isVisible("#tailRef"));
+    assert.match(await p.innerText("#tailInfo"), /背面/);
+    await p.click("#tailViews button:last-child");
+    assert.equal(await p.inputValue("#hairAngle"), "90");
+    assert.match(await p.innerText("#tailInfo"), /侧面/);
+    for (const [layer, count] of [
+      ["front", 9],
+      ["arches", 4],
+      ["solid", 36],
+      ["rear", 9],
+      ["lining", 13],
+      ["all", 40],
+    ]) {
+      await p.selectOption("#layerSelect", layer);
+      assert.equal(
+        await p.evaluate(() => window.testHair.locks.filter((l) => l.mesh.material.visible).length),
+        count
+      );
+    }
     await p.click("#fringeOnly");
     await p.click('[data-shot="detail"]');
     await p.click('[data-yaw="90"]');
+    assert.ok(!(await p.isVisible("#tailRef")));
     const isolated = await render();
     assert.equal(
       await p.evaluate(() => window.testHair.locks.filter((l) => l.mesh.material.visible).length),
@@ -376,6 +478,12 @@ async function verify(p) {
   await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("180°"));
   assert.ok(await p.isChecked("#zones"));
   assert.equal(await p.inputValue("#hairAngle"), "180");
+  await p.goto("http://127.0.0.1:4178/contour.html?shot=hair&layer=arches&yaw=180&zones=1");
+  await p.waitForFunction(() => document.getElementById("layerSelect").value === "arches");
+  assert.equal(
+    await p.evaluate(() => window.testHair.locks.filter((l) => l.mesh.material.visible).length),
+    4
+  );
   await p.goto("http://127.0.0.1:4178/contour.html?lock=9&shot=detail&yaw=45");
   await p.waitForFunction(() => document.getElementById("solo").checked);
   assert.equal(await p.inputValue("#lockSelect"), "9");

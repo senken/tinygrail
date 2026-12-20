@@ -1,9 +1,9 @@
 import { fringeViews, maskEvaluator } from "./fringe-gpu.js";
 
 // Original 512 px cells, cropped at the painted shoulder line. The lower
-// row is offset by 500 in the drawing, not 512. The two obliques are held
-// out of the new twist search. They still share the existing fitted head.
-const N = 6,
+// row is offset by 500 in the drawing, not 512. The obliques can be held out.
+// Two extra tiles sample the lower hair from the original full-body sheet.
+const N = 8,
   W = 192,
   H = 192;
 const cardinal = [0, 2, 4, 5],
@@ -19,11 +19,18 @@ const float s[6]=float[6](0.,.70710678,1.,-.70710678,-1.,0.);
 const float cx[6]=float[6](277.,258.,256.,238.,257.,250.);
 void main(){
  int i=gl_InstanceID;
- tile=row*6+i;
+ tile=row*8+i;
  label=p.w;
- float x=((p.x*c[i]-p.z*s[i])/1.35+cx[i])/512.;
- float y=(388.-(p.y+170.)/1.35-(i>=3?12.:0.))/512.;
- gl_Position=vec4((float(i)+x)/3.-1.,(float(row)+y)*2./float(count)-1.,-(p.z*c[i]+p.x*s[i])/800.,1.);
+ if(i<6){
+   float x=((p.x*c[i]-p.z*s[i])/1.35+cx[i])/512.;
+   float y=(388.-(p.y+170.)/1.35-(i>=3?12.:0.))/512.;
+   gl_Position=vec4((float(i)+x)/4.-1.,(float(row)+y)*2./float(count)-1.,-(p.z*c[i]+p.x*s[i])/800.,1.);
+ }else{
+   // Lower two cells use the original 1536 x 1152 turnaround.
+   float x=i==6?(200.-p.x/2.36)/400.:(-p.z/2.36-10.)/205.;
+   float y=(90.+(256.-p.y)/2.36-320.)/240.;
+   gl_Position=vec4((float(i)+x)/4.-1.,(float(row)+y)*2./float(count)-1.,(i==6?p.z:-p.x)/800.,1.);
+ }
 }`;
 const paint = `#version 300 es
 precision highp float;
@@ -31,8 +38,8 @@ flat in int tile;
 flat in float label;
 out vec4 color;
 void main(){
- if(int(gl_FragCoord.x)/${W}+6*(int(gl_FragCoord.y)/${H})!=tile) discard;
- color=vec4(step(.5,label),label/3.,0.,1.);
+ if(int(gl_FragCoord.x)/${W}+8*(int(gl_FragCoord.y)/${H})!=tile) discard;
+ color=vec4(step(.5,label),label/8.,0.,1.);
 }`;
 // Only score strand identity in confidently visible regions. Exclude
 // blue irises and ignore the uniform below the chin. Sheet x / local y.
@@ -61,13 +68,82 @@ const curls=[
  [[[196,368],[229,410],[203,453]],[[374,370],[353,412],[383,463]]],
  [[[771,367],[803,414],[832,456],[818,478]]]
 ]
-function targets(image) {
+// Interior strokes in six-view cell coordinates. No target is prescribed
+// in ambiguous overlap regions. Green labels require actual depth visibility.
+function guideLayers(ctx) {
+  ctx.lineCap = "round";
+  const stroke = (tile, label, width, path) => {
+    ctx.strokeStyle = "rgb(0," + label * 32 + ",0)";
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    for (const [x, y] of path) ctx.lineTo(tile * 512 + x, y);
+    ctx.stroke();
+  };
+  for (const side of [-1, 1]) {
+    const pair = (cx, pts) => pts.map(([x, y]) => [cx + side * x, y]);
+    stroke(
+      0,
+      4,
+      14,
+      pair(277, [
+        [32, 105],
+        [69, 143],
+        [104, 211],
+        [110, 258],
+        [96, 304],
+      ])
+    );
+    stroke(
+      5,
+      6,
+      24,
+      pair(250, [
+        [68, 148],
+        [85, 234],
+        [71, 325],
+        [44, 403],
+        [69, 468],
+      ])
+    );
+    stroke(
+      5,
+      7,
+      8,
+      pair(250, [
+        [169, 266],
+        [181, 304],
+        [175, 338],
+      ])
+    );
+    stroke(
+      0,
+      7,
+      10,
+      pair(277, [
+        [185, 385],
+        [211, 417],
+        [210, 441],
+      ])
+    );
+  }
+  stroke(5, 5, 48, [
+    [250, 164],
+    [250, 268],
+  ]);
+  stroke(5, 5, 23, [
+    [250, 277],
+    [250, 347],
+  ]);
+}
+function targets({ six: image, sheet }, layered) {
   const c = document.createElement("canvas");
   c.width = W * N;
   c.height = H;
   const ctx = c.getContext("2d", { willReadFrequently: true });
-  for (let i = 0; i < N; i++)
+  for (let i = 0; i < 6; i++)
     ctx.drawImage(image, (i % 3) * 512, Math.floor(i / 3) * 512, 512, 512, i * W, 0, W, H);
+  ctx.drawImage(sheet, 1034, 320, 400, 240, 6 * W, 0, W, H);
+  ctx.drawImage(sheet, 780, 320, 205, 240, 7 * W, 0, W, H);
   const ref = ctx.getImageData(0, 0, W * N, H).data;
   ctx.clearRect(0, 0, W * N, H);
   ctx.scale(W / 512, H / 512);
@@ -102,24 +178,90 @@ function targets(image) {
     ctx.restore();
   }
   const regions = ctx.getImageData(0, 0, W * N, H).data;
+  ctx.clearRect(0, 0, 512 * N, 512);
+  if (layered) guideLayers(ctx);
+  const marks = ctx.getImageData(0, 0, W * N, H).data;
+  const band = new Uint8Array(W * N * H);
+  for (let i = 0; i < band.length; i++) {
+    const j = 4 * i;
+    band[i] =
+      ref[j + 2] > ref[j] + 23 && ref[j + 2] > ref[j + 1] + 15 && ref[j] < 181 && ref[j + 2] > 62
+        ? 1
+        : 0;
+  }
   for (let k = 0; k < ref.length; k += 4) {
     const r = ref[k],
       g = ref[k + 1],
       b = ref[k + 2];
     const y = (Math.floor(k / (4 * W * N)) * 512) / H;
     const i = Math.floor(k / 4 / W) % N;
+    if (i >= 6) {
+      const u = (((k / 4) % W) + 0.5) / W,
+        v = y / 512;
+      const x = i === 6 ? 1034 + 400 * u : 780 + 205 * u;
+      const drop = 320 + 240 * v;
+      // The puffed sleeve, bow, skirt and whale tail are also dark blue.
+      // Ignore the part hidden by the arm, then use the lighter hair ramp.
+      const visible =
+        i === 6
+          ? drop < 538
+          : x > (drop < 415 ? 806 : drop < 470 ? 830 : 830 + 0.43 * (drop - 470));
+      const hair = b > r + 33 && b > g + 21 && g > 56 && b > 108 && r < 171;
+      ref[k] = hair ? 255 : 0;
+      ref[k + 1] = 0;
+      ref[k + 3] = visible ? 255 : 0;
+      continue;
+    }
     const stroke = regions[k + 2] > 180;
-    const hair = (stroke || regions[k] < 180) && b > r + 23 && b > g + 15 && b > 62 && r < 181;
+    const hair = (stroke || regions[k] < 180) && band[k / 4];
     ref[k] = hair ? 255 : 0;
-    ref[k + 1] = hair && stroke ? (regions[k] > 160 ? 170 : 85) : 0;
+    ref[k + 1] = hair
+      ? marks[k + 3] > 230
+        ? marks[k + 1]
+        : stroke
+          ? regions[k] > 160
+            ? 64
+            : 32
+          : 0
+      : 0;
+    // Mark only enclosed white runs in the outer bands. Filling an arch
+    // must cost more than simply closing a few silhouette pixels.
+    const local = (((k / 4) % W) * 512) / W;
+    if (
+      layered &&
+      !hair &&
+      r > 206 &&
+      g > 206 &&
+      b > 206 &&
+      y > 208 &&
+      y < 480 &&
+      (i === 5 || i === 0
+        ? local < 109 || local > 420
+        : i === 2
+          ? local > 426
+          : i === 4 && local < 86)
+    ) {
+      const blue = (d) => band[k / 4 + d];
+      const hit = (dir) => {
+        for (
+          let j = 1;
+          j < 22 && local + (dir * j * 512) / W >= 0 && local + (dir * j * 512) / W < 512;
+          j++
+        )
+          if (blue(dir * j)) return true;
+        return false;
+      };
+      if (hit(-1) && hit(1)) ref[k + 1] = 255;
+    }
     ref[k + 3] = regions[k + 1] > 75 || y > (i < 3 ? 487 : 485) ? 0 : 255;
   }
   return ref;
 }
 // Compare the back edge below the crown and above the shoulder crop.
 const profile = { right: 2, left: 4, start: 42, end: 177 };
-let gpu;
-export function sixEvaluator(image, index) {
+const evaluators = new Map();
+export function sixEvaluator(image, index, layered) {
+  let gpu = evaluators.get(layered);
   if (!gpu || gpu.gl.isContextLost())
     gpu = maskEvaluator({
       W,
@@ -128,12 +270,13 @@ export function sixEvaluator(image, index) {
       batch: 8,
       vertex,
       paint,
-      ref: targets(image),
+      ref: targets(image, layered),
       index,
       depth: true,
       profile,
     });
   else gpu.setIndex(index);
+  evaluators.set(layered, gpu);
   return gpu;
 }
 export function score(result, holdout, fitProfile) {
@@ -143,9 +286,10 @@ export function score(result, holdout, fitProfile) {
     ...result,
     train: train.reduce((s, i) => s + iou[i], 0) / train.length,
     check: (iou[1] + iou[3]) / 2,
+    tail: (iou[6] + iou[7]) / 2,
     profileError: (result.edge * 512) / (2 * W * (profile.end - profile.start)),
     loss:
       train.reduce((s, i) => s + mismatch[i] + 1.35 * labels[i], 0) +
-      (fitProfile ? 1.2 * result.edge : 0),
+      (fitProfile ? 1.2 * result.edge + 0.5 * (mismatch[6] + mismatch[7]) : 0),
   };
 }

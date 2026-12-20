@@ -19,6 +19,28 @@ function coordinates({ mesh, id, name }) {
   const slot = back ? 3 + ((id % 11) % 3) : curl ? (id === 7 ? 5 : 3) : id % 3;
   const count = mesh.geometry.attributes.uv.count,
     rows = count / 13;
+  // Local coordinates for painted root shade, edge ink and under-layer
+  // tint. They follow the ribbon even when the UV rails taper to a point.
+  const role =
+    name === "waves"
+      ? id === 6
+        ? 6
+        : id % 11 < 6 || id === 17
+          ? 4
+          : 5
+      : name === "wisps"
+        ? 8
+        : hook
+          ? 0
+          : curl
+            ? 7
+            : id < 3
+              ? 1
+              : id < 5
+                ? 2
+                : 3;
+  const card = new T.BufferAttribute(new Float32Array(3 * count), 3);
+  mesh.geometry.setAttribute("cardCoord", card);
   const uv = new T.BufferAttribute(new Float32Array(2 * count), 2);
   const start = hook || curl || name === "wisps" || (back && id % 11 < 6) ? 235 : 31;
   for (let j = 0; j < rows; j++) {
@@ -27,8 +49,10 @@ function coordinates({ mesh, id, name }) {
     const v = start > 200 ? t : back ? t * (1.26 - 0.26 * t) : t * (0.13 + 0.87 * t);
     const y = T.MathUtils.lerp(start, hook ? 600 : 841, v);
     const half = widths[slot] * span(y);
-    for (let i = 0; i < 13; i++)
+    for (let i = 0; i < 13; i++) {
+      card.setXYZ(j * 13 + i, i / 6 - 1, t, role);
       uv.setXY(j * 13 + i, (centers[slot] + half * (i / 6 - 1)) / 1774, y / 887);
+    }
   }
   return uv;
 }

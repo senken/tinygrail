@@ -600,7 +600,7 @@ async function startHair() {
   const fork = forkEnds(ribbons.cards);
   const palette = hairPalette(groups, flat.material);
   const strands = strandStudy(
-    six,
+    { six, sheet },
     groups,
     ribbons.cards,
     () => parts.filter((p) => p.skin).map((p) => p.mesh),
@@ -925,6 +925,37 @@ async function startHair() {
       0
     );
     ref.drawImage(six, (index % 3) * 512, Math.floor(index / 3) * 512, 512, 512, 0, 0, 512, 512);
+    // Keep the six-view crop for the head. Show the actual lower reference
+    // separately on long shots, including the mirrored profile at -90°.
+    const tail = $("tailRef"),
+      long = shot !== "head" && shot !== "detail";
+    tail.hidden = !long;
+    const rear = index === 5,
+      side = index === 2 || index === 4;
+    $("tailInfo").textContent = long
+      ? "原三视图 · " +
+        (rear ? "背面发尾" : side ? (index === 4 ? "侧面发尾（镜像）" : "侧面发尾") : "正面发尾")
+      : "";
+    if (long) {
+      const lower = tail.getContext("2d");
+      lower.save();
+      if (index === 4) {
+        lower.translate(tail.width, 0);
+        lower.scale(-1, 1);
+      }
+      lower.drawImage(
+        sheet,
+        (rear ? 1234 : side ? 783 : 300) - 227,
+        285,
+        454,
+        284,
+        0,
+        0,
+        tail.width,
+        tail.height
+      );
+      lower.restore();
+    }
     $("hairInfo").textContent = "带发六视图 · " + angles[index] + "° 参考";
   }
   refreshHair = () => {
@@ -938,6 +969,7 @@ async function startHair() {
       preview();
     }
     if (e.target.dataset.yaw !== undefined) {
+      if (e.target.closest("#tailViews")) shot = "hair";
       $("hairAngle").value = e.target.dataset.yaw;
       preview();
     }
@@ -965,9 +997,18 @@ async function startHair() {
   $("sideProfile").checked = query.get("profile") === "1";
   $("fringeOnly").checked = query.get("fringe") === "1";
   preview();
+  const layer = query.get("layer");
+  if (
+    !$("fringeOnly").checked &&
+    Array.from($("layerSelect").options).some((o) => o.value === layer)
+  ) {
+    $("layerSelect").value = layer;
+    preview();
+  }
   const lock = query.get("lock");
   if (
     lock !== null &&
+    $("layerSelect").value === "all" &&
     !$("fringeOnly").checked &&
     $("hairMethod").value === "radial" &&
     Array.from($("lockSelect").options).some((o) => o.value === lock && o.value !== "all")
@@ -1574,6 +1615,7 @@ async function run() {
     $("hairMethod").value = "radial";
     $("lockSelect").value = "all";
     $("strandSeparation").value = "0";
+    $("layerSelect").value = "all";
     $("bendDirections").value = "1.6";
     for (const el of $("hairPanel").querySelectorAll("input")) {
       if (el.type === "checkbox") el.checked = el.defaultChecked;
