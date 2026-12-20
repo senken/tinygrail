@@ -57,7 +57,7 @@ export function attach(coil, rows) {
 // Interpolate a tangent-matched shoulder bend into the free coil. The
 // cylinder axis stays fixed for the full descent. Shorten just the last
 // pitch to give the very narrow tips a small return.
-export function wind(coil, p, dr = 0, phase = 0, taper = 0) {
+export function wind(coil, p, dr = 0, phase = 0, taper = 0, leadOut = 0) {
   const { start, side, s, c, x, z, angle, height, turns, join } = coil;
   const h = p.drop;
   if (h <= join) return p;
@@ -70,7 +70,7 @@ export function wind(coil, p, dr = 0, phase = 0, taper = 0) {
   const nominal = (tau * turns * initial) / height;
   const lead = 1.1 / max(1.1, abs(nominal));
   const progress = t * (1 - (1 - lead) * max(0, 1 - t / 0.45) ** 3);
-  const phi = b + tau * turns * progress;
+  const phi = b + tau * turns * progress + Math.sign(turns) * leadOut * ease(t, 0.68, 1);
   const f = ease(h, join, start);
   // Keep the exit in place when varying phase or radius. Begin the
   // turn below the ear, with a bounded tangent at high turn counts.

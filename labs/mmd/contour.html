@@ -267,6 +267,28 @@
       border-top: 1px solid #364965;
       padding-top: 10px;
     }
+    #reviewPanel {
+      margin: 12px 0;
+      padding: 12px;
+      border: 1px solid #43577d;
+      border-radius: 12px;
+      background: #15253f;
+    }
+    #reviewPanel small {
+      white-space: pre-line;
+      line-height: 1.65;
+      display: block;
+      margin: 7px 0;
+    }
+    #reviewPanel summary {
+      cursor: pointer;
+      font-size: 13px;
+    }
+    #reviewPanel button {
+      padding: 7px 9px;
+      font-size: 13px;
+    }
+    #hairLayout #reviewRounds,
     #hairLayout #strandRounds,
     #hairLayout #gpuRounds {
       display: grid;
@@ -653,11 +675,31 @@
               <label><input id="strandHold" type="checkbox" />留出 ±45° 验证</label>
             </div>
             <div class="row">
-              <button id="strandRun">六视图拟合 · 6 轮</button><small id="strandStatus"></small>
+              <button id="strandRun">六视图拟合 · 6 轮</button>
+              <button id="strandAuto" title="六轮初拟合后，按参考图自动精修最多四轮">
+                自动迭代精修
+              </button>
+              <small id="strandStatus" role="status"></small>
             </div>
             <div id="strandResults" hidden>
               <small>头肩发型 · 参与拟合视角平均 IoU</small>
               <div class="row" id="strandRounds"></div>
+              <div id="reviewPanel" hidden>
+                <strong>局部精修 · 鲸蓝模板</strong>
+                <div class="row" id="reviewRounds"></div>
+                <small id="reviewInfo"></small>
+                <details>
+                  <summary>查看本轮改动及淘汰原因</summary>
+                  <small id="reviewLog"></small>
+                </details>
+                <button id="reviewSave" disabled>下载参数与迭代记录</button>
+                <button
+                  id="reviewMesh"
+                  title="包含发帽和全部发片，以当前选中的轮次导出原始贴图，不含网页光照"
+                >
+                  导出当前发型 GLB
+                </button>
+              </div>
               <div id="strandViews" role="group" aria-label="六视图发型误差，点击切换角度"></div>
               <div id="tailViews" role="group" aria-label="原三视图发尾误差"></div>
               <small>点图切换角度 · 蓝重合，橙多出，绿缺失，灰忽略</small>

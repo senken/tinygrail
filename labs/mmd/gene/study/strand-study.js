@@ -1,3 +1,4 @@
+import { review } from "./hair-review.js";
 import { traceFront } from "./front-outline.js";
 import * as T from "three";
 import { sample, zero, meridian } from "./radial-hair.js";
@@ -28,7 +29,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     return { angle, tile, caption };
   });
   const dialog = $("frontDialog");
-  let selected;
+  let selected, report, initialPick;
   const drawFront = () => {
     const view = +$("traceAngle").value;
     $("traceBrow").disabled = view === 5;
@@ -99,7 +100,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       el.value = manual?.[k] ?? 100;
       $("widthOut" + k).value = el.value + "%";
     });
-    const rows = sample(rig, coeffs?.[index] || zero());
+    const rows = sample(rig, coeffs?.[index] || zero(), selected?.details?.[index]);
     const values = [0.18, 0.43, 0.68, 0.93].map((t) =>
       Math.round(rows[Math.round(t * (rows.length - 1))].w * 2)
     );
@@ -186,12 +187,79 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     }
     ctx.restore();
   }
+  function showReview(value) {
+    const panel = $("reviewPanel");
+    if (panel.hidden) return;
+    const round = value.review;
+    for (const b of $("reviewRounds").children)
+      b.classList.toggle("active", b.dataset.index === String(snapshots.indexOf(value)));
+    if (!round && value !== snapshots[initialPick]) {
+      $("reviewInfo").textContent = "正在查看初拟合，点击精修轮次对比";
+      $("reviewLog").textContent = "";
+      return;
+    }
+    const base = snapshots[initialPick];
+    const d = round?.result.local ?? base.local;
+    const fmt = (x) => (x == null ? "未识别" : x.toFixed(2));
+    const pair = (k) => fmt(base.local[k]) + " → " + fmt(d[k]);
+    $("reviewInfo").textContent = [
+      "±45° 双侧外缘 " + fmt(base.obliqueError) + " → " + fmt(value.obliqueError) + " px",
+      "长鬓发锚点偏差 " + pair("hookPx") + " px",
+      "后发下缘偏差 " + pair("outlinePx") + " px",
+      "局部起伏 " + pair("ripplePx") + " px（参考 " + fmt(d.referenceRipple) + "）",
+      "后发平均回勾高度 " + pair("returnPx") + " px",
+      "鬓角分叉深度（模板） " + pair("notchUnits") + " 模型单位",
+      "背面可见相交采样 " + base.rear.visible.length + " → " + value.rear.visible.length,
+      ...(report?.issues?.length ? ["最终结果待复核 · " + report.issues.join("、")] : []),
+    ].join("\n");
+    $("reviewLog").textContent = round
+      ? [
+          round.trials + " 个候选 · 采纳 " + round.changes.length + " 组",
+          ...round.changes.map((v) => v.names.join("、")),
+          ...Object.entries(round.rejected).map(([k, v]) => k + " · 淘汰 " + v + " 个"),
+          "其余候选未胜过同组最优解",
+        ].join("\n")
+      : "精修前选用六轮搜索中的推荐结果。回勾高度按中心线投影测量，分叉由模板指定。";
+  }
+  function addReviewButton(title, index) {
+    const b = document.createElement("button");
+    b.textContent = title;
+    b.dataset.index = index;
+    b.onclick = () => choose(index);
+    $("reviewRounds").append(b);
+  }
+  function download(name, content, type) {
+    const link = document.createElement("a");
+    link.download = name;
+    link.href = URL.createObjectURL(new Blob([content], { type }));
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  }
+  $("reviewSave").onclick = () => {
+    if (report) download("hair-review.json", JSON.stringify(report, null, 2), "application/json");
+  };
+  $("reviewMesh").onclick = async () => {
+    const source = model,
+      checkpoint = selected;
+    $("reviewMesh").disabled = true;
+    try {
+      const { exportHair } = await import("./hair-export.js");
+      if (source !== model || checkpoint !== selected) return;
+      download("hair.glb", await exportHair(model), "model/gltf-binary");
+    } catch (e) {
+      $("strandStatus").textContent = "导出失败 · " + e.message;
+      console.error(e);
+    } finally {
+      $("reviewMesh").disabled = false;
+    }
+  };
   function choose(i) {
     const value = (selected = snapshots[i]);
     model.apply(value.pose);
     if (dialog.open) drawFront();
     coeffs = value.coeffs;
     showContacts(value);
+    showReview(value);
     tiles.forEach(({ angle, tile, caption }, k) => {
       tile.height = tile.width = value.mask.height;
       tile.getContext("2d").putImageData(value.mask, -k * tile.width, 0);
@@ -247,6 +315,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
   }
   function stop() {
     job = null;
+    $("strandAuto").textContent = "自动迭代精修";
     $("strandRun").textContent = "六视图拟合 · 6 轮";
     $("gpuRun").disabled = false;
   }
@@ -260,7 +329,10 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     $("rearPair").replaceChildren();
     if (dialog.open) dialog.close();
     model = null;
-    selected = null;
+    selected = report = null;
+    $("reviewSave").disabled = true;
+    $("reviewPanel").hidden = true;
+    $("reviewRounds").replaceChildren();
     snapshots = [];
     $("strandRounds").replaceChildren();
     $("strandResults").hidden = true;
@@ -285,7 +357,9 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     $("layerSelect").value = "all";
     $("fringeOnly").checked = false;
   };
-  $("strandRun").onclick = async () => {
+  $("strandRun").onclick = () => run(false);
+  $("strandAuto").onclick = () => run(true);
+  async function run(auto) {
     if (job) {
       stop();
       $("strandStatus").textContent = "已停止";
@@ -295,6 +369,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     reset();
     const token = (job = {});
     $("strandRun").textContent = "停止搜索";
+    if (auto) $("strandAuto").textContent = "停止精修";
     $("gpuRun").disabled = true;
     try {
       model = capture(
@@ -334,14 +409,57 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       if (job !== token) return;
       const pick = snapshots.reduce((best, v, i) => (v.cost < snapshots[best].cost ? i : best), 0);
       choose(pick);
-      $("strandStatus").textContent += " · 推荐" + (pick ? "第 " + pick + " 轮" : "基线");
+      if (auto && model.rigs) {
+        initialPick = pick;
+        const base = snapshots[pick];
+        $("strandStatus").textContent = "正在复测局部几何…";
+        const result = await review(
+          model,
+          image,
+          canvas,
+          base,
+          $("strandHold").checked,
+          () => job === token,
+          (value, initial) => {
+            if ($("reviewPanel").hidden) {
+              base.local = initial.local;
+              $("reviewPanel").hidden = false;
+              addReviewButton("精修前 · 第 " + pick + " 轮", pick);
+            }
+            const index = snapshots.length;
+            addReviewButton("精修 " + value.review.pass + " · " + percent(value.train), index);
+            snapshots.push({
+              ...value,
+              mask: canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height),
+            });
+            choose(index);
+            $("strandStatus").textContent = "已复测第 " + value.review.pass + " 轮";
+          }
+        );
+        if (job !== token) return;
+        const { field, widths, ...config } = settings;
+        report = {
+          ...result,
+          initialRound: pick,
+          settings: {
+            ...config,
+            widths: Object.fromEntries(widths),
+            separation: model.separation,
+            fitPieces: model.fitPieces,
+          },
+        };
+        $("reviewSave").disabled = false;
+        choose(snapshots.length - 1);
+        $("strandStatus").textContent =
+          "自动精修 · " + report.trials + " 次复测 · 推荐第 " + report.passes.length + " 轮";
+      } else $("strandStatus").textContent += " · 推荐" + (pick ? "第 " + pick + " 轮" : "基线");
     } catch (error) {
       if (job === token) $("strandStatus").textContent = error.message;
       console.error(error);
     } finally {
       if (job === token) stop();
     }
-  };
+  }
   return {
     reset,
     mark,
@@ -421,7 +539,8 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
         rig,
         coeffs?.[index] || zero(),
         lock,
-        $("sideProfile").checked ? model.baseline[index] : null
+        $("sideProfile").checked ? model.baseline[index] : null,
+        selected?.details?.[index]
       );
       drawSection($("leafSection"), lock, $("thinPreview").checked);
       const pair = $("rearPair").value;
@@ -451,7 +570,14 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
             "°") +
           " · 虚线为初始值，实线为当前值";
       if (showCoil) {
-        const view = drawCoil($("orbitView"), $("coilInfo"), rig, coeffs?.[index] || zero(), lock);
+        const view = drawCoil(
+          $("orbitView"),
+          $("coilInfo"),
+          rig,
+          coeffs?.[index] || zero(),
+          lock,
+          selected?.details?.[index]
+        );
         if ($("coilFocus").checked) return view;
       }
     },
@@ -471,14 +597,16 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       }
       current = session;
       $("strandPanel").hidden = !session;
+      $("strandAuto").hidden = !settings;
+      $("strandAuto").disabled = !!busy;
       $("strandRun").disabled = !!busy;
     },
   };
 }
 
 // Draw the actual centre vertices and the fitted axis together.
-function drawCoil(canvas, info, rig, coeff, lock) {
-  const rows = sample(rig, coeff),
+function drawCoil(canvas, info, rig, coeff, lock, detail) {
+  const rows = sample(rig, coeff, detail),
     a = meridian(rig, coeff);
   const p = lock.mesh.geometry.attributes.position;
   const first = rows.findIndex((v) => v.orbit?.t > 0);
@@ -691,10 +819,10 @@ function sideLines(rest, lock) {
     ])
   );
 }
-function draw(canvas, rig, coeff, lock, rest) {
+function draw(canvas, rig, coeff, lock, rest, detail) {
   const profile = rest && sideLines(rest, lock);
   const g = canvas.getContext("2d"),
-    rows = sample(rig, coeff),
+    rows = sample(rig, coeff, detail),
     base = rig.points;
   g.fillStyle = "#101d32";
   g.fillRect(0, 0, canvas.width, canvas.height);

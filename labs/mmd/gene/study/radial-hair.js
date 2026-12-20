@@ -303,9 +303,11 @@ export const zero = () => Array(21).fill(0);
 export function meridian(rig, coeff) {
   return rig.a + rig.yaw * coeff[6];
 }
-export function sample(rig, coeff) {
+export function sample(rig, coeff, detail) {
   return rig.guides.map((row) => {
-    const guided = rig.coil ? wind(rig.coil, row, coeff[2], coeff[9], coeff[19]) : row;
+    const guided = rig.coil
+      ? wind(rig.coil, row, coeff[2], coeff[9], coeff[19], detail?.lead)
+      : row;
     const p = rig.rear?.enabled ? localShape(rig, guided, coeff) : guided;
     const [u, v, w] = p.basis;
     // Translate the entire free axis, never individual turns.
@@ -313,16 +315,61 @@ export function sample(rig, coeff) {
       ? u * coeff[0] * (1 - ease(row.drop, 310, rig.coil.start)) +
         coeff[1] * ease(row.drop, 268, rig.coil.start)
       : u * coeff[0] + v * coeff[1] + w * coeff[2];
-    return {
+    const point = {
       ...p,
       r: p.r + 14 * (p.crown * coeff[7] + p.occiput * coeff[8]) + rig.range * shift,
       spin: p.spin + rig.roll * (u * coeff[3] + v * coeff[4] + w * coeff[5]),
     };
+    if (detail) shapeEnd(rig, meridian(rig, coeff), point, detail);
+    return point;
   });
 }
+// Additional low-frequency modes for residual fitting. Keep the scalp and
+// the six-pass coefficients unchanged. All distances are in model units.
+function shapeEnd(rig, a, p, { hook = 0, drop = 0, reach = 0, depth = 0, rise = 0, lift = 0 }) {
+  const { t, h } = p;
+  if (rig.coil) {
+    const u = p.orbit?.t ?? 0;
+    p.h += drop * ease(u, 0.36, 0.92) - rise * (max(0, u - 0.86) / 0.14) ** 2;
+    p.w *= 1 + rise * 0.003 * ease(u, 0.76, 0.96) * (1 - ease(u, 0.965, 1));
+    return;
+  }
+  const ear = rig.arc === "ear";
+  const bend =
+    ease(h, ear ? 82 : 159, ear ? 209 : 327) * (1 - ease(h, ear ? 260 : 352, ear ? 324 : 478));
+  const end = ease(t, 0.876, 1);
+  const dx = -rig.side * reach * end;
+  const dz = depth * bend + lift * ease(t, 0.835, 0.965);
+  p.r += dx * sin(a) + dz * cos(a);
+  p.across += dx * cos(a) - dz * sin(a);
+  p.h += drop * ease(t, 0.797, 0.944) - hook * 36 * (max(0, t - 0.92) / 0.08) ** 2;
+  p.w *= 1 - hook * 0.46 * ease(t, 0.84, 0.947) * (1 - ease(t, 0.966, 1));
+}
+
+// Cut a tapered notch into a single leaf. Re-sample each longitudinal
+// rail monotonically so the V is geometry in all views, including depth.
+function splitTip(data, amount) {
+  const stride = cols * 3,
+    last = data.length / stride - 1;
+  const span = Math.ceil(last * 0.4);
+  for (let j = last; j > last - span; j--) {
+    const v = (j - last + span) / span;
+    for (let k = 0; k < cols; k++) {
+      const cut = k <= 7 ? (k / 7) ** 1.7 : 1 - (k - 7) * 0.088;
+      const q = j - amount * span * 0.51 * cut * v ** 1.36;
+      const row = Math.floor(q);
+      for (let d = k * 3; d < k * 3 + 3; d++) {
+        const n = row * stride + d;
+        if (row < j) data[j * stride + d] = lerp(data[n], data[n + stride], q - row);
+      }
+      // Shorter second tine lifts away from the cheek on the return.
+      data[j * stride + k * 3 + 1] += amount * 21 * v ** 3 * ease(k, 7, 12);
+    }
+  }
+}
 // Transport width along the spatial guides. Only the tuft follows a fixed plane.
-export function sweep(rig, coeff) {
-  const rows = sample(rig, coeff),
+export function sweep(rig, coeff, detail) {
+  const rows = sample(rig, coeff, detail),
     data = new Float32Array(rows.length * cols * 3);
   // Pivot the complete bend plane around its root, preserving section
   // length and orthogonality at every row, including the first one.
@@ -335,7 +382,11 @@ export function sweep(rig, coeff) {
   const ox = ds * root.r + dc * root.across;
   const oz = dc * root.r - ds * root.across + (rig.z || 0);
 
-  if (rig.transport) return sweepLayer(rig, rows, a, ox, oz, data);
+  if (rig.transport) {
+    sweepLayer(rig, rows, a, ox, oz, data);
+    if (detail?.fork) splitTip(data, detail.fork);
+    return data;
+  }
   let k = 0;
   for (let j = 0; j < rows.length; j++) {
     const { r, h, across, w, spin } = rows[j];

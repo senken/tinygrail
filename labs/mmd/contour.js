@@ -1042,6 +1042,7 @@ async function startHair(base) {
   if (query.has("yaw") && Number.isFinite(+query.get("yaw")))
     $("hairAngle").value = query.get("yaw");
   $("showCuts").checked = query.get("cuts") === "1";
+  $("strandHold").checked = query.get("holdStrands") === "1";
   $("jointRear").checked = query.get("joint") !== "0";
   $("fitPieces").checked = query.get("pieces") !== "0";
   $("zones").checked = query.get("zones") === "1";
@@ -1084,7 +1085,8 @@ async function startHair(base) {
     await $("gpuRun").onclick();
     if (rounds.length !== 7) return;
   }
-  if (query.get("strands") === "1") $("strandRun").click();
+  if (query.get("auto") === "1") $("strandAuto").click();
+  else if (query.get("strands") === "1") $("strandRun").click();
 }
 function inspect() {
   const open = $("inspect").checked && (mode === 1 || mode === 4);

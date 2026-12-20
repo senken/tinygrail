@@ -295,6 +295,9 @@ export function capture(session, cards, groups, skin, settings) {
     depth: session.depth,
     field: settings?.field,
     joint: settings?.joint,
+    reviewer(image, holdout) {
+      return reviewer(this, image, holdout);
+    },
   };
 }
 // Evaluate clearance without moving a vertex or changing a section width.
@@ -501,6 +504,41 @@ function foldCost(lock, p, coil) {
     }
   }
   return cost;
+}
+// Late detail changes can affect the frontmost label of an unchanged
+// neighbour. Re-render the complete thickened mesh for every comparison.
+function reviewer(model, image, holdout) {
+  const { locks, rigs, fixed, field } = model;
+  const full = pack(fixed, locks, false);
+  const gpu = sixEvaluator(image, full.index, true, model.fitPieces);
+  const pose = [];
+  const order = layerOrder(locks, rigs, pose),
+    cuts = sectionIndex(locks, rigs, pose);
+  const cache = new WeakMap();
+  return (next, canvas) => {
+    let penetration = 0;
+    next.forEach((p, i) => {
+      const l = locks[i];
+      if (pose[i] !== p) {
+        pose[i] = p;
+        full.updates[i](full.buffer, p);
+      }
+      if (!cache.has(p)) {
+        const contact = field ? intrusion(l, l.surface?.trial(p) ?? p, field) : 0;
+        cache.set(p, { contact, section: slices(p) });
+      }
+      penetration = Math.max(penetration, cache.get(p).contact);
+    });
+    const sections = pose.map((p) => cache.get(p).section);
+    const overlaps = sections.reduce((s, v, i) => s + collision(v, sections, i), 0) / 2;
+    return {
+      ...score(gpu.evaluate([full.buffer], canvas)[0], holdout, true),
+      intrusion: field ? penetration : null,
+      overlaps,
+      layers: order(),
+      rear: cuts(),
+    };
+  };
 }
 export async function optimize(model, image, canvas, progress, active, holdout, seed = 7103) {
   const { locks, fixed, baseline, depth, rigs } = model,
