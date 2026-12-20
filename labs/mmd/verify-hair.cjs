@@ -207,7 +207,81 @@ async function verify(p) {
       if (match !== -1) return match;
       return frames.push(pixels) - 1;
     });
+  // Check the rendered shell itself, including the shared tip and side
+  // seams, separately from the unchanged paper pattern under the solver.
+  async function checkLeaves() {
+    const result = await p.evaluate(() => {
+      let count = 0,
+        triangles = 0,
+        drift = 0,
+        ratio = 0;
+      for (const lock of window.testHair.locks) {
+        const { mesh, surface } = lock,
+          control = mesh.geometry.attributes.position;
+        const { geometry: g, front, point } = surface,
+          { position: q, uv, normal } = g.attributes;
+        if (front !== (2 * lock.rows - 1) * 13 || !normal.array.every(Number.isFinite))
+          throw Error("Bad subdivision");
+        const edges = new Map();
+        const idx = g.index.array;
+        for (let k = 0; k < idx.length; k++) {
+          const i = idx[k],
+            j = idx[k % 3 === 2 ? k - 2 : k + 1];
+          const id = Math.min(i, j) * q.count + Math.max(i, j);
+          // count and orientation in one integer. Two opposite uses give 4.
+          edges.set(id, (edges.get(id) ?? 0) + (i < j ? 1 : 3));
+        }
+        if (edges.size * 2 !== idx.length || [...edges.values()].some((x) => x !== 4))
+          throw Error("Open or reversed leaf");
+        const dist = (i, j) =>
+          Math.hypot(q.getX(i) - q.getX(j), q.getY(i) - q.getY(j), q.getZ(i) - q.getZ(j));
+        const last = front / 13 - 1;
+        for (let j = 0; j <= last; j++) {
+          let middle = 0;
+          const span = dist(j * 13, j * 13 + 12);
+          for (let k = 0; k < 13; k++) {
+            const a = point(j, k, false),
+              b = point(j, k, true);
+            if (!j || j === last || !k || k === 12) {
+              if (a !== b) throw Error("Unwelded tip or edge");
+            } else if (a === b || dist(a, b) <= 0) throw Error("Collapsed core");
+            if (uv.getX(a) !== uv.getX(b) || uv.getY(a) !== uv.getY(b)) throw Error("Split UV");
+            if (j % 2 === 0)
+              for (let d = 0; d < 3; d++)
+                drift = Math.max(
+                  drift,
+                  Math.abs(control.array[3 * ((j / 2) * 13 + k) + d] - q.array[3 * a + d])
+                );
+            if (k === 6) middle = dist(a, b);
+          }
+          if (dist(point(j, 3, false), point(j, 3, true)) > middle + 0.0002)
+            throw Error("Inverted section");
+          ratio = Math.max(ratio, (2 * middle) / span);
+        }
+        count++;
+        triangles += idx.length / 3;
+      }
+      return { count, triangles, drift, ratio };
+    });
+    assert.equal(result.count, 46);
+    assert.equal(result.drift, 0);
+    assert.ok(Math.abs(result.ratio - 0.35) < 0.0001, JSON.stringify(result));
+    console.log("Leaf surfaces", result);
+  }
   const initial = await render();
+  await checkLeaves();
+  await p.click("#thinPreview");
+  const paper = await render();
+  assert.notEqual(initial, paper);
+  await p.click("#thinPreview");
+  await p.click("#subdivide");
+  await p.locator("#leafDepth").evaluate((e) => {
+    e.value = 0;
+    e.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.equal(paper, await render());
+  await p.click("#reset");
+  assert.equal(initial, await render());
   await p.click("#matchHair");
   assert.ok(initial !== (await render()));
   await p.click("#matchHair");
@@ -258,13 +332,13 @@ async function verify(p) {
       await b.click();
       // Recount the visible mask entirely on CPU. Exclude grey ignored areas.
       const percent = await p.evaluate((hold) => {
-        let edges = 0,
-          front = 0;
+        let edges = 0;
+        const outside = Array(6).fill(0);
         const scores = Array.from(
           document.querySelectorAll("#strandViews canvas,#tailViews canvas"),
           (el, view) => {
             const d = el.getContext("2d").getImageData(0, 0, el.width, el.height).data;
-            if (view === 0) {
+            if ([0, 1, 3, 5].includes(view)) {
               for (let y = 36; y < 182; y++) {
                 const range = [235, 46].map((colour) => {
                   const hits = [];
@@ -274,7 +348,8 @@ async function verify(p) {
                   }
                   return [hits[0], hits.at(-1)];
                 });
-                front += Math.abs(range[0][0] - range[1][0]) + Math.abs(range[0][1] - range[1][1]);
+                outside[view] +=
+                  Math.abs(range[0][0] - range[1][0]) + Math.abs(range[0][1] - range[1][1]);
               }
             }
             if (view === 2 || view === 4) {
@@ -303,9 +378,16 @@ async function verify(p) {
         if (!document.getElementById("strandStats").innerText.includes(error + " px"))
           throw Error("Incorrect rear edge error: " + error);
         const stats = document.getElementById("strandStats").innerText;
-        const mae = ((front * 512) / (2 * 146 * 192)).toFixed(2);
+        const mae = ((outside[0] * 512) / (2 * 146 * 192)).toFixed(2);
         if (!stats.includes("正面外缘平均偏差 " + mae + " px"))
           throw Error("Incorrect front edge error: " + mae);
+        const oblique = (((outside[1] + outside[3]) * 512) / (4 * 146 * 192)).toFixed(2);
+        const rear = ((outside[5] * 512) / (2 * 146 * 192)).toFixed(2);
+        if (
+          !stats.includes("斜视双侧 " + oblique + " px") ||
+          !stats.includes("背面双侧 " + rear + " px")
+        )
+          throw Error("Incorrect oblique or back error");
         const tails = scores.splice(6);
         if (tails.length !== 2 || !stats.includes(((tails[0] + tails[1]) * 50).toFixed(2) + "%"))
           throw Error("Incorrect tail IoU");
@@ -319,6 +401,13 @@ async function verify(p) {
       console.log(i, await p.innerText("#strandStats"));
     }
     assert.match(await p.innerText("#strandStatus"), /2208/);
+    await checkLeaves();
+    const solid = await render();
+    await p.click("#thinPreview");
+    assert.notEqual(solid, await render());
+    await p.click("#thinPreview");
+    assert.equal(solid, await render());
+    assert.equal(await p.locator("#strandRounds button").count(), 7);
     const profile = await p.evaluate(() => {
       const { locks } = window.testHair;
       return locks
@@ -433,6 +522,16 @@ async function verify(p) {
     await p.click("#arcPaths");
     assert.notEqual(outline, await trace());
     await p.click("#arcPaths");
+    assert.equal(outline, await trace());
+    await p.click("#traceBrow");
+    assert.notEqual(outline, await trace());
+    await p.click("#traceBrow");
+    for (let i = 1; i < 6; i++) {
+      await p.selectOption("#traceAngle", String(i));
+      assert.notEqual(outline, await trace());
+      assert.equal(await p.isDisabled("#traceBrow"), i === 5);
+    }
+    await p.selectOption("#traceAngle", "0");
     assert.equal(outline, await trace());
     await p.click("#closeFront");
     await p.click("#tailViews button:first-child");

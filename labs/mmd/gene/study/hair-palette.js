@@ -41,7 +41,10 @@ const layerLight = `
         base+=vec3(14.,22.,26.)*smoothstep(.55,.94,along);
         delta+=3.*sin(9.*along+card.x);
       }
-      delta-=6.*rim+17.*inkEdge;
+      // Blend root joins into the cap, retaining the ink near the tips.
+      float seam=smoothstep(.09,.43,along);
+      delta*=mix(.52,1.,seam);
+      delta-=(5.*rim+13.*inkEdge)*seam + 13.*innerShade;
 `;
 export function hairPalette(groups, flat) {
   const enabled = { value: true };
@@ -57,15 +60,17 @@ export function hairPalette(groups, flat) {
         shader.uniforms.lightProfile = { value: values };
         const flatCard = name === "flat";
         shader.vertexShader =
-          (flatCard ? "attribute vec3 cardCoord; varying vec3 card;\n" : "") +
+          (flatCard
+            ? "attribute vec3 cardCoord; attribute float leafShade; varying float innerShade; varying vec3 card;\n"
+            : "") +
           "varying float hairDrop;\n" +
           shader.vertexShader.replace(
             "#include <begin_vertex>",
             "#include <begin_vertex>\n hairDrop=226.-position.y;" +
-              (flatCard ? "card=cardCoord;" : "")
+              (flatCard ? "card=cardCoord;innerShade=leafShade;" : "")
           );
         shader.fragmentShader =
-          (flatCard ? "varying vec3 card;\n" : "") +
+          (flatCard ? "varying float innerShade; varying vec3 card;\n" : "") +
           "varying float hairDrop; uniform bool matchBlue; uniform float lightProfile[6];\n" +
           shader.fragmentShader.replace(
             "#include <color_fragment>",

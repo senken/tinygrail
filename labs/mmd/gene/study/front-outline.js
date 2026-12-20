@@ -1,18 +1,68 @@
-// Rasterize just the outside of the full-resolution triangle mesh in
+// Rasterize the full-resolution triangle mesh in
 // reference coordinates. This inspection is independent of the 192 px
 // search mask, the turntable camera and the editor's visibility toggles.
-export function traceFront(canvas, image, model, showArcs) {
+export function traceFront(canvas, image, model, showArcs, view = 0, showBrow = true) {
   const g = canvas.getContext("2d");
   g.setTransform(canvas.width / 512, 0, 0, canvas.height / 512, 0, 0);
-  g.drawImage(image, 0, 0, 512, 512, 0, 0, 512, 512);
+  const angle = ([0, 45, 90, -45, -90, 180][view] * Math.PI) / 180;
+  const c = Math.cos(angle),
+    s = Math.sin(angle),
+    cx = [277, 258, 256, 238, 257, 250][view];
+  const drawCell = (ctx) =>
+    ctx.drawImage(image, (view % 3) * 512, view >= 3 ? 512 : 0, 512, 512, 0, 0, 512, 512);
+  drawCell(g);
+  const face = showBrow && view !== 5;
+  const visible = new Uint8Array(512 * 512);
+  const depth = new Float32Array(visible.length).fill(-Infinity);
   const left = new Float32Array(486).fill(Infinity);
   const right = new Float32Array(486).fill(-Infinity);
-  function scan({ mesh }, arc) {
+  function scan({ mesh, surface, label }, arc) {
     const { scale, position } = mesh.parent;
-    const p = mesh.geometry.attributes.position;
-    const x = (i) => 277 + (p.getX(i) * scale.x) / 1.35;
-    const y = (i) => 388 - (170 + position.y + p.getY(i) * scale.y) / 1.35;
-    const edges = mesh.geometry.index.array;
+    const geo = surface?.render() ?? mesh.geometry,
+      p = geo.attributes.position;
+    const x = (i) => cx + (p.getX(i) * scale.x * c - p.getZ(i) * scale.z * s) / 1.35;
+    const z = (i) => p.getX(i) * scale.x * s + p.getZ(i) * scale.z * c;
+    const y = (i) => 388 - (view >= 3 ? 12 : 0) - (170 + position.y + p.getY(i) * scale.y) / 1.35;
+    const edges = geo.index.array;
+    // Depth-test each triangle against the fitted head. Drawing only the
+    // front ribbons would also trace the hidden fringe on the far cheek.
+    if (face)
+      for (let k = 0; k < edges.length; k += 3) {
+        const a = edges[k],
+          b = edges[k + 1],
+          d = edges[k + 2];
+        const ya = y(a),
+          yb = y(b),
+          yd = y(d);
+        const top = Math.max(142, Math.ceil(Math.min(ya, yb, yd) - 0.5)),
+          bottom = Math.min(345, Math.ceil(Math.max(ya, yb, yd) - 0.5));
+        if (top >= bottom) continue;
+        const xa = x(a),
+          xb = x(b),
+          xd = x(d),
+          za = z(a),
+          zb = z(b),
+          zd = z(d);
+        const lo = Math.max(0, Math.ceil(Math.min(xa, xb, xd) - 0.5)),
+          hi = Math.min(512, Math.ceil(Math.max(xa, xb, xd) - 0.5));
+        const det = (xb - xa) * (yd - ya) - (yb - ya) * (xd - xa);
+        if (Math.abs(det) < 1e-8) continue;
+        for (let h = top; h < bottom; h++)
+          for (let u = lo; u < hi; u++) {
+            const dx = u + 0.5 - xa,
+              dy = h + 0.5 - ya;
+            const v = (dx * (yd - ya) - dy * (xd - xa)) / det,
+              w = (dy * (xb - xa) - dx * (yb - ya)) / det;
+            if (v < 0 || w < 0 || v + w > 1) continue;
+            const index = h * 512 + u,
+              t = za + v * (zb - za) + w * (zd - za);
+            if (t > depth[index]) {
+              depth[index] = t;
+              visible[index] = label ? 2 : 1;
+            }
+          }
+      }
+    if (!label) return;
     for (let k = 0; k < edges.length; k++) {
       const a = edges[k],
         b = edges[k % 3 === 2 ? k - 2 : k + 1];
@@ -29,23 +79,29 @@ export function traceFront(canvas, image, model, showArcs) {
         right[h] = Math.max(right[h], u);
       }
     }
-    const colour = { ear: "#00c5d5", shoulder: "#cc33be", outer: "#1fbd6f" }[arc];
+    const colour = {
+      ear: "#00c5d5",
+      shoulder: "#cc33be",
+      outer: "#1fbd6f",
+      back: "#9e66fc",
+      trail: "#126cff",
+    }[arc];
     if (showArcs && colour) {
       g.beginPath();
-      for (let i = 6; i < p.count; i += 13) g.lineTo(x(i), y(i));
+      for (let i = 6; i < (surface?.front ?? p.count); i += 13) g.lineTo(x(i), y(i));
       g.lineWidth = 2.4;
       g.strokeStyle = colour;
       g.stroke();
     }
   }
-  for (const part of model.fixed) if (part.label) scan(part);
+  for (const part of model.fixed) scan(part);
   model.locks.forEach((part, i) => scan(part, model.rigs?.[i].arc));
   // Check the native cell as well. Raster quantization in the search
   // mask can make shifts below 2.67 reference pixels invisible.
   const reference = document.createElement("canvas");
   reference.width = reference.height = 512;
   const ctx = reference.getContext("2d");
-  ctx.drawImage(image, 0, 0, 512, 512, 0, 0, 512, 512);
+  drawCell(ctx);
   const pixels = ctx.getImageData(0, 0, 512, 512).data;
   let total = 0,
     count = 0;
@@ -73,6 +129,21 @@ export function traceFront(canvas, image, model, showArcs) {
     g.strokeStyle = "#ff692b";
     g.lineWidth = 1.75;
     g.stroke();
+  }
+  if (face) {
+    g.fillStyle = "#ff2968";
+    for (let h = 143; h < 344; h++)
+      for (let x = 1; x < 511; x++) {
+        const i = h * 512 + x;
+        if (visible[i] !== 2) continue;
+        if (
+          visible[i - 1] === 1 ||
+          visible[i + 1] === 1 ||
+          visible[i - 512] === 1 ||
+          visible[i + 512] === 1
+        )
+          g.fillRect(x - 0.35, h - 0.35, 1.7, 1.7);
+      }
   }
   return { count, mae: count ? total / count : NaN };
 }

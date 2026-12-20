@@ -226,6 +226,15 @@ function targets({ six: image, sheet }, layered) {
   ctx.clearRect(0, 0, 512 * N, 512);
   if (layered) guideLayers(ctx);
   const marks = ctx.getImageData(0, 0, W * N, H).data;
+  // Face openings, including the two eyebrows and the returned tips.
+  // Keep the far temple and the rear silhouette out of this term.
+  const forehead = [
+    [173, 382],
+    [93, 310],
+    [70, 244],
+    [166, 410],
+    [270, 445],
+  ];
   const band = new Uint8Array(W * N * H);
   for (let i = 0; i < band.length; i++) {
     const j = 4 * i;
@@ -253,7 +262,7 @@ function targets({ six: image, sheet }, layered) {
           : x > (drop < 415 ? 806 : drop < 470 ? 830 : 830 + 0.43 * (drop - 470));
       const hair = b > r + 33 && b > g + 21 && g > 56 && b > 108 && r < 171;
       ref[k] = hair ? 255 : 0;
-      ref[k + 1] = 0;
+      ref[k + 1] = ref[k + 2] = 0;
       ref[k + 3] = visible ? 255 : 0;
       continue;
     }
@@ -272,6 +281,10 @@ function targets({ six: image, sheet }, layered) {
     // Mark only enclosed white runs in the outer bands. Filling an arch
     // must cost more than simply closing a few silhouette pixels.
     const local = (((k / 4) % W) * 512) / W;
+    ref[k + 2] =
+      layered && i < 5 && y >= 154 && y < 306 && local >= forehead[i][0] && local < forehead[i][1]
+        ? 255
+        : 0;
     if (
       layered &&
       !hair &&
@@ -302,7 +315,8 @@ function targets({ six: image, sheet }, layered) {
   }
   return ref;
 }
-// Compare the back edge below the crown and above the shoulder crop.
+// The profile uses the posterior edge and a separate capped near-face
+// penalty. The other four head views compare both silhouette endpoints.
 const profile = { right: 2, left: 4, start: 42, end: 177, frontStart: 36, frontEnd: 182 };
 const evaluators = new Map();
 export function sixEvaluator(image, index, layered) {
@@ -318,7 +332,7 @@ export function sixEvaluator(image, index, layered) {
       ref: targets(image, layered),
       index,
       depth: true,
-      profile,
+      profile: { ...profile, layered },
     });
   else gpu.setIndex(index);
   evaluators.set(layered, gpu);
@@ -334,10 +348,18 @@ export function score(result, holdout, fitProfile) {
     tail: (iou[6] + iou[7]) / 2,
     frontError: (result.frontEdge * 512) / (2 * W * (profile.frontEnd - profile.frontStart)),
     profileError: (result.edge * 512) / (2 * W * (profile.end - profile.start)),
+    obliqueError:
+      ((result.edges[1] + result.edges[3]) * 512) /
+      (4 * W * (profile.frontEnd - profile.frontStart)),
+    backError: (result.edges[5] * 512) / (2 * W * (profile.frontEnd - profile.frontStart)),
     loss:
       train.reduce((s, i) => s + mismatch[i] + 1.35 * labels[i], 0) +
       (fitProfile
-        ? 4 * result.frontEdge + 1.2 * result.edge + 0.5 * (mismatch[6] + mismatch[7])
+        ? 6 * result.frontEdge +
+          3.5 * result.edge +
+          1.6 * result.edges[5] +
+          (holdout ? 0 : 1.2 * (result.edges[1] + result.edges[3])) +
+          0.5 * (mismatch[6] + mismatch[7])
         : 0),
   };
 }

@@ -28,10 +28,27 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     return { angle, tile, caption };
   });
   const dialog = $("frontDialog");
+  let selected;
   const drawFront = () => {
-    const { mae, count } = traceFront($("frontTrace"), image.six, model, $("arcPaths").checked);
+    const view = +$("traceAngle").value;
+    $("traceBrow").disabled = view === 5;
+    const { mae, count } = traceFront(
+      $("frontTrace"),
+      image.six,
+      model,
+      $("arcPaths").checked,
+      view,
+      $("traceBrow").checked
+    );
     $("nativeEdge").textContent =
-      "原图复核 · 512 × 512 · " + count + " 个边缘采样点 · 平均偏差 " + mae.toFixed(2) + " px";
+      "原图复核 · 512 × 512 · " +
+      count +
+      " 个边缘采样点 · 外缘平均偏差 " +
+      mae.toFixed(2) +
+      " px" +
+      (model.rigs && view !== 5
+        ? " · 额前错位 " + selected.brow[view] + " 像素（192 × 192 遮罩）"
+        : "");
   };
   $("frontInspect").onclick = () => {
     $("arcLegend").hidden = !model.rigs;
@@ -39,9 +56,15 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
     dialog.showModal();
   };
   $("closeFront").onclick = () => dialog.close();
-  $("arcPaths").oninput = drawFront;
+  $("arcPaths").oninput =
+    $("traceBrow").oninput =
+    $("traceAngle").oninput =
+      (e) => {
+        e.stopPropagation();
+        drawFront();
+      };
   function choose(i) {
-    const value = snapshots[i];
+    const value = (selected = snapshots[i]);
     model.apply(value.pose);
     if (dialog.open) drawFront();
     coeffs = value.coeffs;
@@ -64,7 +87,17 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       " px" +
       " · 两侧后缘平均偏差 " +
       value.profileError.toFixed(2) +
-      " px · 截面接近量 " +
+      " px" +
+      (value.layers
+        ? " · 斜视双侧 " +
+          value.obliqueError.toFixed(2) +
+          " px · 背面双侧 " +
+          value.backError.toFixed(2) +
+          " px · 正面额前错位 " +
+          value.brow[0] +
+          " 像素（192 × 192 遮罩）"
+        : "") +
+      " · 截面接近量 " +
       value.overlaps.toFixed(1) +
       (value.intrusion == null
         ? ""
@@ -82,10 +115,14 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
   }
   function reset() {
     stop();
-    if (model) model.apply(model.original);
+    if (model) {
+      model.apply(model.original);
+      for (const lock of model.locks) lock.surface?.geometry.dispose();
+    }
     coeffs = null;
     if (dialog.open) dialog.close();
     model = null;
+    selected = null;
     snapshots = [];
     $("strandRounds").replaceChildren();
     $("strandResults").hidden = true;
@@ -165,6 +202,22 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
         key = next;
       }
     },
+    display() {
+      if (!model?.rigs || $("thinPreview").checked) return;
+      for (const lock of model.locks)
+        if (lock.surface) {
+          const geo = lock.surface.render();
+          lock.control = lock.mesh.geometry;
+          lock.mesh.geometry = geo;
+        }
+    },
+    restore() {
+      for (const lock of model?.locks ?? [])
+        if (lock.control) {
+          lock.mesh.geometry = lock.control;
+          lock.control = null;
+        }
+    },
     inspect() {
       if (!model?.rigs) return;
       const i = +$("lockSelect").value;
@@ -220,6 +273,7 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
         lock,
         $("sideProfile").checked ? model.baseline[index] : null
       );
+      drawSection($("leafSection"), lock, $("thinPreview").checked);
       $("patternInfo").textContent =
         (triple ? "中央三片" : model.locks.filter(include).length + " 片") +
         " · " +
@@ -248,6 +302,54 @@ export function strandStudy(image, groups, ribbons, skin, preview) {
       $("strandRun").disabled = !!busy;
     },
   };
+}
+
+// Two real cross sections, drawn at a common scale. The top is the
+// fitted outer surface. The depth is measured in the moving local frame.
+function drawSection(canvas, lock, thin) {
+  const g = canvas.getContext("2d");
+  const surface = thin ? null : lock.surface;
+  const p = (surface?.render() ?? lock.mesh.geometry).attributes.position;
+  const last = (surface?.front ?? p.count) / 13 - 1;
+  const at = (j, k, back = false) =>
+    new T.Vector3().fromBufferAttribute(p, surface ? surface.point(j, k, back) : j * 13 + k);
+  let peak = 0,
+    row = 0;
+  for (let j = 0; j <= last; j++) {
+    const width = at(j, 0).distanceTo(at(j, 12));
+    if (width > peak) {
+      peak = width;
+      row = j;
+    }
+  }
+  g.fillStyle = "#101d32";
+  g.fillRect(0, 0, 600, 122);
+  const scale = 242 / peak;
+  g.font = "21px system-ui";
+  g.textAlign = "center";
+  for (const [j, x, title] of [
+    [row, 150, "最宽处"],
+    [Math.round(0.94 * last), 450, "近发梢"],
+  ]) {
+    const origin = at(j, 6),
+      axis = at(j, 12).sub(at(j, 0)).normalize();
+    const depth = at(j, 6, true).sub(origin);
+    g.fillStyle = "#c5d7f4";
+    g.fillText(title + " · 厚 " + depth.length().toFixed(1), x, 27);
+    depth.normalize();
+    g.beginPath();
+    for (const back of [false, true])
+      for (let k = 0; k <= 12; k++) {
+        const v = at(j, back ? 12 - k : k, back).sub(origin);
+        g.lineTo(x + scale * axis.dot(v), 42 + scale * depth.dot(v));
+      }
+    g.closePath();
+    g.fillStyle = "#4667a9";
+    g.fill();
+    g.strokeStyle = "#72e0d8";
+    g.lineWidth = 2.5;
+    g.stroke();
+  }
 }
 
 // Draw the current UVs on the flat paper silhouette, before any bend
@@ -334,7 +436,7 @@ function draw(canvas, rig, coeff, lock, rest) {
     start = Math.min(0, ...radii),
     span = Math.max(1, Math.max(...radii) - start);
   const turn = Math.max(0.1, ...[...rows, ...base].map((p) => Math.abs(p.spin)));
-  const textured = rig.lean != null || lock.mesh.userData.paint.userData.flatAtlas;
+  const textured = rig.frontAtlas || lock.mesh.userData.paint.userData.flatAtlas;
   const y = (i) => 48 + (201 * i) / (rows.length - 1);
   for (const [j, title] of [
     textured ? "展开纹理" : "展开轮廓",
@@ -352,7 +454,7 @@ function draw(canvas, rig, coeff, lock, rest) {
     g.stroke();
   }
   if (textured) {
-    const w = lock.kind === "curl" ? 76 : rig.lean != null ? 122 : 44;
+    const w = lock.kind === "curl" ? 76 : rig.frontAtlas ? 122 : 44;
     g.drawImage(flatView(lock.mesh, rows), 100 - w / 2, 48, w, 202);
   } else {
     g.beginPath();

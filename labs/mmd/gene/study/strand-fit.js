@@ -1,3 +1,4 @@
+import { leafSurface } from "./hair-surface.js";
 import { intrusion } from "./outfit-depth.js";
 import { pattern, sweep, zero, propose, restraint } from "./radial-hair.js";
 import * as T from "three";
@@ -185,23 +186,42 @@ function pack(fixed, locks, coarse) {
       verts.push(arr[i] * scale.x, arr[i + 1] * scale.y + offsetY, arr[i + 2] * scale.z, label);
     for (const v of geo.index.array) indices.push(offset + v);
   }
-  const updates = locks.map(({ rows, label, mesh }) => {
+  const updates = locks.map(({ rows, label, mesh, surface }) => {
     const { scale, position } = mesh.parent;
     const step = coarse ? 3 : 1,
       offset = verts.length;
-    const ids = [];
-    for (let j = 0; j < rows - 1 + step; j += step) {
-      const row = Math.min(rows - 1, j);
-      for (let k = 0; k < cols; k += step) {
-        const n = verts.length / 4,
-          m = 1 + 12 / step;
-        if (j && k) indices.push(n - m - 1, n - 1, n, n - m - 1, n, n - m);
+    if (!coarse && surface) {
+      for (const v of surface.geometry.index.array) indices.push(offset / 4 + v);
+      for (let i = 0; i < surface.geometry.attributes.position.count; i++)
         verts.push(0, 0, 0, label);
-        ids.push(3 * (row * cols + k));
-      }
-      if (row === rows - 1) break;
+      return (buffer, arr) => {
+        const q = surface.trial(arr);
+        for (let n = offset, j = 0; j < q.length; n += 4, j += 3) {
+          buffer[n] = q[j] * scale.x;
+          buffer[n + 1] = q[j + 1] * scale.y + position.y;
+          buffer[n + 2] = q[j + 2] * scale.z;
+        }
+      };
     }
+    const low = surface?.coarse();
+    const ids = low?.ids ?? [];
+    if (low) {
+      for (const v of low.index) indices.push(offset / 4 + v);
+      for (let i = 0; i < ids.length; i++) verts.push(0, 0, 0, label);
+    } else
+      for (let j = 0; j < rows - 1 + step; j += step) {
+        const row = Math.min(rows - 1, j);
+        for (let k = 0; k < cols; k += step) {
+          const n = verts.length / 4,
+            m = 1 + 12 / step;
+          if (j && k) indices.push(n - m - 1, n - 1, n, n - m - 1, n, n - m);
+          verts.push(0, 0, 0, label);
+          ids.push(3 * (row * cols + k));
+        }
+        if (row === rows - 1) break;
+      }
     return (buffer, arr) => {
+      if (surface) arr = surface.trial(arr);
       let n = offset;
       for (const id of ids) {
         buffer[n] = arr[id] * scale.x;
@@ -244,10 +264,12 @@ export function capture(session, cards, groups, skin, settings) {
         ? { ear: 7, shoulder: 8, outer: 9, back: 10, trail: 11 }[arc]
         : { temple: 4, shield: 5, curtain: 6 }[layer];
       if (label) locks[i].label = label;
+      locks[i].surface = leafSurface(locks[i], rigs[i], settings);
     });
   const baseline = rigs ? rigs.map((r) => sweep(r, zero())) : original;
   function apply(pose) {
-    locks.forEach(({ mesh }, i) => {
+    locks.forEach(({ mesh, surface }, i) => {
+      surface?.invalidate();
       const g = mesh.geometry,
         p = g.attributes.position;
       p.array.set(pose[i]);
@@ -272,7 +294,11 @@ export function capture(session, cards, groups, skin, settings) {
 function clearanceCost(depth, field) {
   const cache = new Map();
   return (lock, p) => {
-    const contact = Math.max(0, intrusion(lock, p, field) + 4);
+    let points = p;
+    if (field && lock.surface && lock.kind !== "face" && lock.kind !== "tuft") {
+      points = lock.surface.trial(p);
+    }
+    const contact = Math.max(0, intrusion(lock, points, field) + 4);
     if (lock.kind !== "face" && lock.kind !== "curl") return 12 * contact ** 2;
     const { scale, position } = lock.mesh.parent;
     let worst = contact;
@@ -472,7 +498,10 @@ export async function optimize(model, image, canvas, progress, active, holdout, 
       ...result,
       overlaps,
       intrusion: model.field
-        ? Math.max(0, ...locks.map((l, i) => intrusion(l, pose[i], model.field)))
+        ? Math.max(
+            0,
+            ...locks.map((l, i) => intrusion(l, l.surface?.trial(pose[i]) ?? pose[i], model.field))
+          )
         : null,
       cost:
         result.loss +

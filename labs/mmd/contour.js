@@ -815,6 +815,7 @@ async function startHair() {
     const enabled = radial || $("ribbons").checked,
       twist = enabled ? +$("twist").value / 100 : 0,
       turns = +$("turns").value;
+    $("leafValue").value = $("leafDepth").value + "%";
     $("twistValue").value = "扭转强度 " + Math.round(twist * 100) + "%";
     $("turnValue").value = turns.toFixed(1);
     $("twist").disabled = $("turns").disabled = !enabled;
@@ -830,6 +831,8 @@ async function startHair() {
         $("hairBend").value,
         $("bendDirections").value,
         $("hairGap").value,
+        $("leafDepth").value,
+        $("subdivide").checked,
         $("searchFringe").checked,
       ].join()
     );
@@ -879,6 +882,8 @@ async function startHair() {
             turns,
             bend,
             field,
+            thickness: +$("leafDepth").value / 100,
+            subdivide: $("subdivide").checked,
             directions: +$("bendDirections").value,
             gap: +$("hairGap").value,
           }
@@ -915,12 +920,14 @@ async function startHair() {
       renderer.autoClear = false;
       renderer.clippingPlanes = [];
       root.visible = true;
+      strands.display();
       cam.layers.set(1);
       renderer.render(scene, cam);
       ctx.fillStyle = "#f1f5fc";
       ctx.fillRect(0, 0, 1024, 1024);
       ctx.drawImage(renderer.domElement, 0, 0);
     } finally {
+      strands.restore();
       root.visible = false;
       renderer.autoClear = true;
       renderer.clippingPlanes = planes;

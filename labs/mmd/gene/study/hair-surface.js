@@ -1,0 +1,161 @@
+import * as T from "three";
+
+// The solver owns a 13-column control net. Keep it intact for fitting,
+// changing UV maps, and inspecting the original bend and twist separately.
+const cols = 13,
+  stride = cols * 3;
+const { smoothstep } = T.MathUtils;
+export function leafSurface(lock, rig, { thickness, subdivide }) {
+  if (!thickness && !subdivide) return null;
+  const steps = subdivide ? 2 : 1,
+    last = (lock.rows - 1) * steps;
+  const front = (last + 1) * cols;
+  const count = front + (thickness ? (last - 1) * (cols - 2) : 0);
+  const geometry = new T.BufferGeometry(),
+    indices = [];
+  const attr = (key, size) => {
+    const a = new T.BufferAttribute(new Float32Array(count * size), size);
+    geometry.setAttribute(key, a);
+    return a;
+  };
+  const position = attr("position", 3),
+    shade = attr("leafShade", 1);
+  const inner = (j, k) => front + (j - 1) * (cols - 2) + k - 1;
+  const point = (j, k, back) => (back && j && j < last && k && k < 12 ? inner(j, k) : j * cols + k);
+  // Use the same two surfaces at a reduced stride for GPU proposals.
+  function coarse() {
+    const ids = [],
+      index = [];
+    for (const back of thickness ? [false, true] : [false]) {
+      for (let j = 0; j < last + 3 * steps; j += 3 * steps) {
+        for (let k = 0; k <= 12; k += 3) {
+          const n = ids.length;
+          ids.push(point(Math.min(j, last), k, back) * 3);
+          if (j && k) index.push(n - 6, n - 1, n, n - 6, n, n - 5);
+        }
+        if (j >= last) break;
+      }
+    }
+    return { ids, index };
+  }
+  // Share the whole perimeter. At a corner use the diagonal through
+  // the interior vertex, otherwise the two faces share a triangle.
+  for (const back of thickness ? [false, true] : [false]) {
+    const index = (j, k) => point(j, k, back);
+    const tri = (a, b, c) =>
+      rig.side < 0 !== back ? indices.push(a, c, b) : indices.push(a, b, c);
+    for (let j = 0; j < last; j++)
+      for (let k = 0; k < 12; k++) {
+        const a = index(j, k),
+          b = index(j, k + 1),
+          c = index(j + 1, k),
+          d = index(j + 1, k + 1);
+        if ((!j && k === 11) || (j === last - 1 && !k)) {
+          tri(a, c, b);
+          tri(b, c, d);
+        } else {
+          tri(a, c, d);
+          tri(a, d, b);
+        }
+      }
+  }
+  geometry.setIndex(indices);
+  const axis = new T.Vector3(),
+    width = new T.Vector3(),
+    tmp = new T.Vector3();
+  // Cubic interpolating subdivision only along the flow. Preserve all
+  // control rows and extrapolate the missing neighbour at either end.
+  function update(p, q = position.array) {
+    for (let j = 0; j <= last; j++) {
+      const i = Math.floor(j / steps) * stride;
+      if (j % steps === 0) q.set(p.subarray(i, i + stride), j * stride);
+      else
+        for (let k = i; k < i + stride; k++) {
+          const a = p[k],
+            b = p[k + stride],
+            lo = i ? p[k - stride] : 2 * a - b;
+          const hi = j === last - 1 ? 2 * b - a : p[k + 2 * stride];
+          q[j * stride + k - i] = (9 * (a + b) - lo - hi) / 16;
+        }
+    }
+    if (thickness)
+      for (let j = 1; j < last; j++) {
+        const i = j * stride,
+          t = j / last;
+        axis.fromArray(q, i + stride + 18).sub(tmp.fromArray(q, i - stride + 18));
+        width.fromArray(q, i + 36).sub(tmp.fromArray(q, i));
+        // The transported frame, not the camera or world Z, chooses the
+        // inside. No sign changes when a helix turns through 90 degrees.
+        const half = width.length() / 2;
+        const depth =
+          thickness * half * smoothstep(t, 0, 0.15) * (1 - 0.94 * smoothstep(t, 0.83, 1));
+        axis
+          .cross(width)
+          .normalize()
+          .multiplyScalar(-rig.side * depth);
+        for (let k = 1; k < 12; k++) {
+          const f = 1 - (k / 6 - 1) ** 2,
+            id = inner(j, k);
+          tmp
+            .fromArray(q, i + 3 * k)
+            .addScaledVector(axis, f)
+            .toArray(q, id * 3);
+          if (q === position.array) shade.setX(id, Math.min(1, thickness * 3) * Math.sqrt(f));
+        }
+      }
+    return q;
+  }
+  // Candidate poses are immutable. Reuse one temporary array for the
+  // two consumers (garment clearance and mask projection). Never put
+  // trial vertices in the currently displayed BufferGeometry.
+  let scratch, previous;
+  function trial(p) {
+    if (previous !== p) {
+      scratch ??= new Float32Array(position.array.length);
+      update(p, scratch);
+      previous = p;
+    }
+    return scratch;
+  }
+  const mapped = new Map();
+  function render() {
+    // UVs use linear midpoints so no texel can overshoot an atlas rail.
+    const source = lock.mesh.geometry;
+    for (const key of ["uv", "cardCoord", "color"]) {
+      const a = source.attributes[key];
+      if (!a || mapped.get(key) === a) continue;
+      mapped.set(key, a);
+      const n = a.itemSize,
+        dst = geometry.attributes[key] || attr(key, n);
+      for (let j = 0; j <= last; j++)
+        for (let k = 0; k < cols; k++)
+          for (let d = 0; d < n; d++) {
+            const i = (Math.floor(j / steps) * cols + k) * n + d;
+            const v = j % steps ? (a.array[i] + a.array[i + n * cols]) / 2 : a.array[i];
+            dst.array[(j * cols + k) * n + d] = v;
+            if (thickness && j && j < last && k && k < 12) dst.array[inner(j, k) * n + d] = v;
+          }
+      dst.needsUpdate = true;
+    }
+    if (dirty) {
+      update(source.attributes.position.array);
+      position.needsUpdate = true;
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+      dirty = false;
+    }
+    return geometry;
+  }
+  let dirty = true;
+  return {
+    geometry,
+    front,
+    point: (j, k, back) => point(j, k, back && thickness),
+    coarse,
+    trial,
+    render,
+    invalidate() {
+      dirty = true;
+    },
+  };
+}

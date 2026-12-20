@@ -17,32 +17,28 @@ const names = [
   "长鬓发",
   "短鬓发",
 ];
-// A straight, slightly inclined axis in the tangent plane fixes the parting.
-// The only displacement away from this axis is along one constant radial
-// vector per lock. The first three meridians fan out at the brow, then taper
-// back together. All points and widths use the same smooth arc coordinate.
-// Columns: meridian yaw (deg), start/end transverse offsets, control polygon
-// [drop, forward depth (0-4) or radius (5-8), half width, twist in degrees].
+// The five fringe rails are registered to the inner silhouette on the
+// brow. Their tips turn across the face as well as back towards the skin.
+// [drop, forward depth, half width, roll in degrees, transverse X].
+// Each pattern specifies the yaw of its undeformed cross section.
+// prettier-ignore
+const outer=[[-11,61,5,-2,8],[11,116,29,-13,30],[70,152,51,-28,77],[122,154,45,-26,101],[174,143,36,-20,109],[216,115,21,-17,122],[242,82,.35,-8,137]];
 // prettier-ignore
 const patterns=[
- [-27,20,70,[[-11,61,6,9],[16,124,20,6],[71,168,24,-4],[147,180,25,-5],[201,179,19,2],[239,173,9,14],[253,168,.35,28]]],
- [-19,17,83,[[-14,62,5,-19],[14,130,35,-14],[69,177,48,-12],[129,192,44,-10],[192,196,41,-6],[230,185,29,-1],[254,177,12,3],[269,162,.35,10]]],
- [27,-23,-85,[[-11,61,6,-9],[16,125,20,-6],[72,168,25,4],[149,181,25,5],[212,180,20,-2],[248,174,13,-12],[264,167,.35,-21]]],
- [12,-5,94,[[-11,61,5,-2],[11,130,28,-6],[70,164,52,-20],[131,168,55,-21],[184,153,45,-20],[218,131,25,-13],[234,111,.35,3]]],
- [12,-5,94,[[-11,61,5,-2],[11,130,28,-6],[70,164,52,-20],[131,168,55,-21],[184,153,45,-20],[218,131,25,-13],[234,111,.35,3]]],
+ [-27,[[-11,61,6,9,-9],[16,124,24,6,-29],[71,168,32,-4,-42],[134,184,27,-5,-43],[192,184,20,0,-37],[235,175,13,7,-29],[258,154,.35,13,-15]]],
+ [-19,[[-14,62,5,-19,-5],[14,130,35,-14,-14],[69,177,52,-12,-15],[129,197,56,-10,-12],[186,202,48,-9,-8],[220,199,36,-8,-4],[245,196,23,-6,4],[263,186,11,-3,16],[271,172,.35,0,33]]],
+ [27,[[-11,61,6,-9,10],[16,125,23,-6,28],[72,169,29,4,35],[146,190,25,5,31],[201,188,22,0,26],[237,181,16,-9,14],[259,166,9,-12,-6],[268,144,.35,-15,-22]]],
+ [12,outer],
+ [12,outer],
  null, null, // Folded temples use the crown guides in hair-layers.js.
- [36,135,4,[[185,105,3,3],[239,148,23,-5],[304,170,30,-10],[350,131,28,-9],[388,113,26,-6],[434,191,26,-4],[471,218,22,-5],[498,205,15,5],[503,178,.35,25]]],
- [154,-140,-192,[[201,65,3,110],[265,90,18,119],[328,71,22,123],[379,43,22,125],[414,4,17,122],[436,-6,10,112],[443,23,.35,102]]]
+ [36,[[185,20,3,3,165],[239,46,21,-5,169],[304,63,30,-10,157],[350,41,29,-9,128],[390,49,27,-6,108],[430,114,26,-4,122],[462,160,22,-5,142],[494,176,15,5,128],[506,158,.35,25,100]]],
+ [56,[[100,98,2,-4,125],[165,117,6,-11,184],[216,114,8,-18,219],[269,97,9,-18,218],[312,58,11,-8,202],[351,34,15,8,163],[384,54,17,13,146],[420,91,17,8,161],[443,113,9,6,182],[436,91,.35,3,194]]]
 ];
 
 function front(lock, piece, settings, depth) {
   const { id, sign } = piece;
-  const [deg, lo, hi, keys] = patterns[id];
+  const [deg, keys] = patterns[id];
   const a = (sign * deg * PI) / 180;
-  const h0 = keys[0][0],
-    h1 = keys[keys.length - 1][0];
-  const lean = (sign * (hi - lo)) / (h1 - h0);
-  const scale = (h) => sign * lo + lean * (h - h0);
   const { scale: size, position } = piece.mesh.parent;
   // Sample the fitted skull once. A global offset avoids copying local
   // triangles and brow features into the smooth fringe.
@@ -57,23 +53,24 @@ function front(lock, piece, settings, depth) {
       if (Number.isFinite(z)) offset += clamp(z - base, -14, 14) / 3;
     }
   }
-  const polygon = keys.map(([h, z, w, angle]) => {
-    const radius = id < 5 ? z / cos(a) + scale(h) * Math.tan(a) : z;
-    return [h, radius, w, angle];
+  const polygon = keys.map(([h, z, w, angle, x]) => {
+    x *= sign;
+    return [h, sin(a) * x + cos(a) * z, w, angle, cos(a) * x - sin(a) * z];
   });
-  const at = reparametrize(polygon, (p, q) => hypot((p[0] - q[0]) * hypot(1, lean), p[1] - q[1]));
+  const at = reparametrize(polygon, (p, q) => hypot(p[0] - q[0], p[1] - q[1], p[4] - q[4]));
   const points = lock.frames.map(({ t }) => {
-    const [h, radius, w, angle] = at(t);
+    const [h, radius, w, angle, across] = at(t);
     const f = ease(t, 0.04, 0.43);
     const fit = id < 5 ? offset + settings.gap - 5 : 0;
     const r = radius + f * (fit + (settings.bend - 1) * (24 - 52 * ease(t, 0.48, 1)));
     const spin =
       ((sign * settings.twist * angle * PI) / 180) * (id >= 7 ? settings.turns / 1.2 : 1);
-    return { t, h, r, across: scale(h), w, spin };
+    return { t, h, r, across, w, spin };
   });
   return {
     a,
-    lean,
+    frontAtlas: true,
+    transport: true,
     points,
     side: sign,
     title: (id > 4 ? (sign < 0 ? "左" : "右") : "") + names[id],
@@ -107,6 +104,8 @@ function rear(lock, { length, bend, twist, turns }) {
     const outer = !inner && j !== 0;
     const radius =
       root -
+      // Leave space underneath the fitted rear shield at the crown.
+      (!inner && j < 2 ? 10 * ease(h, -16, 44) * (1 - ease(h, 92, 175)) : 0) -
       (1 - back) * (sign > 0 ? 20 : 13) * ease(h, 0, 45) * (1 - ease(h, 100, 183)) +
       (inner ? 66 : 98) * fan +
       (1 - back) * (54 * fan + 44 * shoulder) +
@@ -195,7 +194,9 @@ export function pattern(lock, source, settings, depth) {
     : hook
       ? 10
       : lock.kind === "curl"
-        ? 15
+        ? lock.id === 7
+          ? 9
+          : 15
         : rig.layer === "shield"
           ? 6
           : rig.layer === "arch"
@@ -226,7 +227,7 @@ export function pattern(lock, source, settings, depth) {
         ? 2
         : lock.kind === "curl"
           ? lock.id === 7
-            ? 9
+            ? 4
             : 6
           : 1.5;
   return { ...rig, range, roll, yaw: (rig.side * limit * PI * (settings.directions ?? 1)) / 180 };
@@ -245,9 +246,7 @@ export function sample(rig, coeff) {
     };
   });
 }
-// D = radial, U = transverse. In the inclined meridian the descent
-// vector is (lean U - Y) / g and the unrolled width is (U + lean Y) / g.
-// Rotate the latter about the true tangent; no sideways shear or arch.
+// Transport width along the spatial guides. Only the tuft follows a fixed plane.
 export function sweep(rig, coeff) {
   const rows = sample(rig, coeff),
     data = new Float32Array(rows.length * cols * 3);
@@ -270,18 +269,15 @@ export function sweep(rig, coeff) {
       after = rows[min(rows.length - 1, j + 1)];
     const dh = after.h - before.h,
       dr = after.r - before.r;
-    const lean = rig.lean ?? (dh ? (after.across - before.across) / dh : 0);
-    const g = hypot(1, lean);
-    const norm = hypot(dh * g, dr);
+    const norm = hypot(dh, dr);
     const f = norm ? sin(spin) / norm : 0;
     const x = s * r + c * across + ox,
       y = 226 - h,
       z = c * r - s * across + oz;
-    const transverse = norm ? cos(spin) : 1;
-    const uAxis = (transverse - lean * dr * f) / g;
-    const dx = c * uAxis + s * dh * g * f,
-      dy = (lean * transverse + dr * f) / g,
-      dz = -s * uAxis + c * dh * g * f;
+    const uAxis = norm ? cos(spin) : 1;
+    const dx = c * uAxis + s * dh * f,
+      dy = dr * f,
+      dz = -s * uAxis + c * dh * f;
     for (let col = 0; col < cols; col++) {
       const u = (col / 6 - 1) * w * rig.side;
       data[k++] = x + dx * u;

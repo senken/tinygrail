@@ -58,7 +58,8 @@ void main(){
  gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
 }`;
 // Each output pixel stores counts of missing, excess and intersecting
-// pixels along one scanline. W < 256, so RGBA8 suffices, even on mobile.
+// pixels along one scanline. The six-view path uses R for XOR, G for
+// edge distance, B for intersection and A for bounded extra penalties.
 function compareRows(W, H, profile) {
   // The optional side-view metric uses the two first channels for the
   // total XOR (at most W) and the distance between outermost pixels.
@@ -67,16 +68,17 @@ function compareRows(W, H, profile) {
     float d=float(p.x==${profile.right}?k+1:${W}-k);
     vec2 maskPair=vec2(a,b)*step(.5,dst.a);
     extent=max(extent,d*maskPair);
-    if(p.x==0)other=max(other,float(k+1)*maskPair);`
+    other=max(other,(float(${W}+1)-d)*maskPair);`
     : "";
   const finish = profile
     ? `
     int y=p.y%${H};
     bool sideView=(p.x==${profile.left}||p.x==${profile.right})&&y>=${profile.start}&&y<${profile.end};
-    bool front=p.x==0&&y>=${profile.frontStart}&&y<${profile.frontEnd};
+    bool bothSides=p.x<6&&p.x!=${profile.left}&&p.x!=${profile.right}&&y>=${profile.frontStart}&&y<${profile.frontEnd};
     float distanceX=abs(extent.x-extent.y);
-    if(front) distanceX+=abs(other.x-other.y);
-    sum.rg=vec2(sum.r+sum.g,(front||sideView)?distanceX:0.);`
+    if(${profile.layered ? "true" : "false"} && sideView && y>=110) sum.a+=min(52.,abs(other.x-other.y));
+    if(bothSides) distanceX+=abs(other.x-other.y);
+    sum.rg=vec2(sum.r+sum.g,(bothSides||sideView)?distanceX:0.);`
     : "";
   return `#version 300 es
 precision highp float;
@@ -94,6 +96,12 @@ void main(){
  ${scan}
  // Green 1 is reserved for background openings between cards.
  float wrong=dst.g>.97?a:step(.04,dst.g)*step(.04,abs(dst.g-src.g));
+ ${
+   profile
+     ? `// A blue reference flag marks the forehead, including visible gaps.
+ if(dst.b>.5) wrong+=(p.x==0?2.:1.)*abs(a-b);`
+     : ""
+ }
  sum+=vec4((1.-a)*b,a*(1.-b),a*b,wrong)*step(.5,dst.a);
  }
  ${finish}
@@ -211,6 +219,7 @@ export function maskEvaluator({
         N
       );
     });
+    const brow = Array(N).fill(0);
     if (canvas) {
       canvas.width = N * W;
       canvas.height = H;
@@ -221,6 +230,8 @@ export function maskEvaluator({
       for (let i = 0; i < d.length; i += 4) {
         const a = d[i] > 127,
           b = ref[i] > 127;
+        if (profile && ref[i + 2] === 255 && ref[i + 3] && a !== b)
+          brow[Math.floor(i / (4 * W)) % N]++;
         d.set(
           ref[i + 3] < 128
             ? [218, 222, 229, 255]
@@ -246,8 +257,7 @@ export function maskEvaluator({
     if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error("GPU 遮罩比较失败");
     return list.map((_, i) => {
       let loss = 0;
-      let edge = 0,
-        frontEdge = 0;
+      const edges = Array(N).fill(0);
       const mismatch = [],
         labels = [];
       const iou = Array.from({ length: N }, (v, j) => {
@@ -258,8 +268,7 @@ export function maskEvaluator({
         for (let y = 0; y < H; y++) {
           const k = 4 * ((i * H + y) * N + j),
             diff = pixels[k] + (profile ? 0 : pixels[k + 1]);
-          if (profile && j === 0) frontEdge += pixels[k + 1];
-          else if (profile) edge += pixels[k + 1];
+          if (profile) edges[j] += pixels[k + 1];
           loss += diff * (y > 139 ? 3 : 1) * (j === 0 ? 2 : 1);
           err += diff;
           wrong += pixels[k + 3];
@@ -275,8 +284,10 @@ export function maskEvaluator({
         iou,
         mismatch,
         labels,
-        edge,
-        frontEdge,
+        edges,
+        edge: profile ? edges[profile.right] + edges[profile.left] : 0,
+        frontEdge: edges[0],
+        brow: canvas ? brow : null,
         mean: iou.reduce((s, v) => s + v, 0) / N,
       };
     });
