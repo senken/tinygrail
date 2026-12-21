@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>2026 · 小圣杯个人年度回顾</title>
+<link rel="stylesheet" href="style.css">
+<canvas id="sky" aria-hidden="true"></canvas>
+<div class="page">
+<header><strong><svg viewBox="0 0 40 40" width="36" fill="currentColor" aria-hidden="true"><path d="M4 9h32l-6 7-3 6-6 4v5l8 4H11l8-4v-5l-6-4-3-6zM20 0l2 4 4 1-4 1-2 3-2-3-4-1 4-1z"/></svg>小圣杯</strong><span>2026 年度回顾</span><button id="info">统计说明</button></header>
+<main>
+<section id="story" aria-live="polite"></section>
+<div id="art" aria-hidden="true"></div>
+<div id="detail"></div>
+</main>
+<footer><nav aria-label="回顾章节"></nav><div class="controls"><button id="prev" aria-label="上一章">←</button><span id="count"></span><button id="next" aria-label="下一章">→</button></div></footer>
+</div>
+<dialog><form method="dialog"><button aria-label="关闭">×</button></form><h2>统计说明</h2>
+<p id="source"></p>
+<p>统计区间为北京时间 2026 年 1 月 1 日零点至 12 月 21 日 18:15 前。12 月仅包含截至该时刻的数据。</p>
+<p>成交指市场撮合的买卖记录，每次撮合计一笔。成交日按自然日去重。角色按市场买入笔数排名，股数为累计买入量。</p>
+<p>ICO 按参与记录的开始时间统计并按项目去重，包含之后退出的项目。竞拍只计实际获得股份的记录。献祭统计累计股数。</p>
+<p>年度称号取自这位玩家连续 355 天成交的记录，仅作回顾纪念。</p></dialog>
+<script src="sample.js"></script>
+<script src="art.js"></script>
+<script src="story.js"></script>
+</html>
