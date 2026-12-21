@@ -1,3 +1,4 @@
+import { openRecap } from "../recap.js";
 import { openDuel } from "@src/modules/duel/index.js";
 import { Avatar } from "@src/components/Avatar.jsx";
 import {
@@ -127,7 +128,7 @@ export function UserInfoBox(userData) {
       className="tg-bg-content tg-border-card my-2 flex flex-wrap items-center gap-2 rounded-xl p-3 shadow-sm transition-shadow hover:shadow-md"
       data-name={name}
     >
-      <div id="tg-rakuen-home-user-info" className="mr-auto flex flex-shrink-0 items-center gap-3">
+      <div id="tg-rakuen-home-user-info" className="mr-auto flex min-w-0 items-center gap-3">
         <Avatar
           src={avatar}
           alt={nickname}
@@ -183,6 +184,9 @@ export function UserInfoBox(userData) {
           </button>
         ))}
       </div>
+      <button type="button" id="tg-rakuen-home-recap" aria-haspopup="dialog" onClick={openRecap}>
+        年度回顾 <span aria-hidden="true">›</span>
+      </button>
     </div>
   );
 }
