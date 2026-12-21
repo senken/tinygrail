@@ -28,6 +28,6 @@ function paintSky() {
 paintSky();
 window.addEventListener("resize", paintSky);
 
-const artwork = grailArtwork();
+const artwork = grailArtwork(recap.active);
 document.querySelector("#art").innerHTML = artwork.cup;
-document.querySelector("#art svg").insertAdjacentHTML("beforeend",artwork.medal);
+document.querySelector("#art svg").insertAdjacentHTML("beforeend", artwork.medal);

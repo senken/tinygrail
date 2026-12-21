@@ -1,6 +1,13 @@
 const recap = {
   nickname: "星杯旅人",
   active: 355,
+  elapsed: 355,
+  through: "12.21",
+  asOf: "2026.12.21 18:15",
+  firstBuy: true,
+  bigBuy: true,
+  bigName: "芙莉莲",
+  ties: 2,
   source: "模拟玩家 · 示例数据",
   monthly: [220, 210, 520, 340, 310, 190, 245, 350, 240, 225, 230, 220],
   buys: 3000,

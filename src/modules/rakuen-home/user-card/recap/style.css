@@ -891,3 +891,25 @@ figure img[data-key="9"] {
     height: 26svh;
   }
 }
+#story,
+#detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#story h1 b {
+  font-weight: inherit;
+}
+.eyebrow span,
+figcaption h2 {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+figcaption h2 {
+  display: block;
+}
+@media (max-width: 800px) {
+  .page:has(nav button:nth-child(15)) nav button {
+    width: min(2.9vw, 21px);
+  }
+}

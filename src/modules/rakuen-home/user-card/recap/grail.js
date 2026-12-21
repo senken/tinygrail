@@ -1,5 +1,5 @@
 // Shared by the standalone recap and the bundled home card.
-function grailArtwork() {
+function grailArtwork(active = 0) {
   const repeat = (n, draw) => Array.from({ length: n }, (_, i) => draw(i)).join("");
   const ring = (r, extra = "") => `<circle r="${r}" ${extra}/>`;
   const star = (x, y, s) =>
@@ -64,8 +64,8 @@ ${star(221, 110, 1.25)}${star(-215, -174, 1)}${star(-171, 152, 0.6)}
   )}
   ${star(0, -142, 1.55)}
   <text y="-67" font-size="29" letter-spacing="6">2026</text>
-  <text y="45" font-family="Georgia" font-size="118" fill="url(#gold)">355</text>
-  <text y="100" font-size="25" letter-spacing="4">连续成交日</text>
+  <text y="45" font-family="Georgia" font-size="118" fill="url(#gold)">${active}</text>
+  <text y="100" font-size="25" letter-spacing="4">年度成交天数</text>
   ${star(0, 149, 1)}
 </g>`;
   return { cup, medal };

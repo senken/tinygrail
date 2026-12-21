@@ -41,6 +41,9 @@ function showAuction(data, summary) {
       const img = panel.querySelector("img");
       const src = d.images[data.art[item.id]];
       img.hidden = !src;
+      img.onerror = () => {
+        img.hidden = true;
+      };
       img.style.objectPosition = i === 0 ? "center 3%" : "center 12%";
       if (src) img.src = src;
       panel.querySelector("h2").textContent = item.name;
