@@ -68,3 +68,10 @@ const recap = {
   heroWins: 5,
   images: {},
 };
+
+// The standalone sample uses initials in place of the private snapshot's images.
+recap.projects = Array.from({ length: recap.ico }, (_, i) => ({
+  name: ["星", "月", "风", "海", "雪", "花", "夜"][i % 7] + " · 示例项目 " + (i + 1),
+  amount: i === 0 ? recap.stake : (recap.ico - i) * 100,
+  state: i < recap.listed ? 1 : i < recap.listed + recap.pending ? 0 : 3,
+}));

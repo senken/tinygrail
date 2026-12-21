@@ -307,7 +307,7 @@ dialog::backdrop {
     letter-spacing: 1px;
     gap: 4px;
   }
-  strong svg {
+  strong img {
     width: 26px;
   }
   header span {
@@ -617,5 +617,122 @@ figure img[data-key="9"] {
   }
   .metric {
     font-size: 12px;
+  }
+}
+#detail.projects {
+  width: min(100%, 70vh, 620px);
+  padding: clamp(12px, 1.6vw, 24px);
+  background: linear-gradient(145deg, #132c50f2, #08142de8);
+}
+.project-tools,
+.project-tools > div,
+.project-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.project-tools {
+  color: var(--gold);
+  font-size: 14px;
+}
+.project-tools select {
+  max-width: none;
+  margin-left: 5px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.project-tools button {
+  width: 32px;
+  height: 32px;
+  font: 25px Georgia;
+  line-height: 1;
+  padding-bottom: 4px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+}
+.project-tools output {
+  min-width: 68px;
+  text-align: center;
+  font: 15px Georgia;
+}
+.avatars {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: clamp(5px, 0.63vw, 10px);
+  margin: 20px 0;
+  aspect-ratio: 10/6;
+  align-content: start;
+}
+.avatars button {
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  min-width: 0;
+  box-shadow: 0 0 0 1px #cfe7ff66;
+  transition: transform 0.15s;
+}
+.avatars img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 24%;
+}
+.avatars button:hover {
+  transform: scale(1.1);
+}
+.avatars button[aria-pressed="true"] {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  box-shadow: 0 0 14px #ffbd4f99;
+}
+.project-info {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  gap: 8px;
+}
+.project-info strong {
+  display: block;
+  letter-spacing: 0;
+  font-size: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.project-info small {
+  white-space: nowrap;
+  color: var(--gold);
+}
+@media (max-width: 800px) {
+  #detail.projects {
+    width: min(100%, 430px);
+    margin: 0;
+  }
+  .project-tools,
+  .project-tools select,
+  .project-info small {
+    font-size: 12px;
+  }
+  .project-info strong {
+    font-size: 15px;
+  }
+  .project-tools select {
+    margin: 0;
+    padding: 5px 3px;
+  }
+  .project-tools button {
+    width: 26px;
+    height: 26px;
+  }
+  .project-tools output {
+    min-width: 51px;
+    font-size: 12px;
+  }
+  .avatars {
+    margin: 14px 0;
+    gap: 5px;
+  }
+  .project-info {
+    padding-top: 10px;
   }
 }
