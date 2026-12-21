@@ -7,6 +7,7 @@ import { getCachedUserAssets } from "@src/utils/session.js";
 import { RakuenHomeTabs } from "./rakuen-home-tabs";
 import stylesCSS from "./styles.css?inline";
 import { UserCard } from "./user-card";
+import { homeArtwork } from "./user-card/recap.js";
 
 /**
  * 加载样式
@@ -21,7 +22,7 @@ function loadStyles() {
 
   const styleElement = document.createElement("style");
   styleElement.id = styleId;
-  styleElement.textContent = stylesCSS;
+  styleElement.textContent = stylesCSS + homeArtwork();
   document.head.appendChild(styleElement);
 }
 

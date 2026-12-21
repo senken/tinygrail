@@ -33,3 +33,154 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb {
 html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   background-color: rgba(255, 255, 255, 0.3);
 }
+
+#tg-rakuen-home-user-card {
+  container-type: inline-size;
+}
+#tg-rakuen-home-user-info-box {
+  --cup-position: right 73px top 38%;
+  --cup-size: 274px;
+  --glow-position: calc(100% - 210px) 42%;
+  position: relative;
+  min-height: 104px;
+  padding-right: 324px;
+  color: #fff4d8;
+  border-color: #385378;
+  background:
+    var(--tg-recap-grail) var(--cup-position) / var(--cup-size) var(--cup-size) no-repeat,
+    var(--tg-recap-stars) center / 340px 160px repeat,
+    radial-gradient(ellipse 245px 168px at var(--glow-position), #226f99, transparent 85%),
+    linear-gradient(148deg, #070f24 5%, #11284e 54%, #0a162d 95%);
+}
+#tg-rakuen-home-user-info .tg-link {
+  color: #cddff6;
+}
+#tg-rakuen-home-user-info a.tg-link {
+  color: #fff4d8;
+}
+#tg-rakuen-home-user-info .tg-link:hover {
+  color: #ffda8c;
+}
+#tg-rakuen-home-balance {
+  color: #e0eaff;
+  opacity: 0.9;
+}
+#tg-rakuen-home-user-info a {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#tg-rakuen-home-user-info #tg-user-avatar {
+  flex-shrink: 0;
+}
+#tg-rakuen-home-recap {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  height: 34px;
+  border-radius: 20px;
+  border: 1px solid #ffedbf;
+  background: linear-gradient(115deg, #fff1c9, #efbe75);
+  color: #30213b;
+  font:
+    bold 14px/1 "Microsoft YaHei",
+    sans-serif;
+  cursor: pointer;
+  box-shadow: 0 0 15px #f3bd5228;
+}
+#tg-rakuen-home-recap span {
+  font: 20px/1 Arial;
+}
+#tg-rakuen-home-recap:hover {
+  filter: brightness(1.1);
+}
+@container (max-width: 740px) {
+  #tg-rakuen-home-user-info-box {
+    padding-right: 12px;
+    --cup-position: right -41px top -49px;
+    --cup-size: 229px;
+    --glow-position: calc(100% - 74px) 50px;
+  }
+  #tg-rakuen-home-user-info {
+    min-height: 105px;
+    width: calc(100% - 139px);
+  }
+  #tg-rakuen-home-user-actions {
+    width: 100%;
+  }
+  #tg-rakuen-home-recap {
+    top: 99px;
+    right: 22px;
+    height: 30px;
+  }
+}
+@container (max-width: 360px) {
+  #tg-rakuen-home-user-info {
+    gap: 6px;
+    width: calc(100% - 111px);
+  }
+  #tg-rakuen-home-user-info-box {
+    --cup-position: right -41px top -36px;
+    --cup-size: 196px;
+    --glow-position: calc(100% - 56px) 50px;
+  }
+  #tg-rakuen-home-user-info .tg-avatar {
+    width: 36px;
+    height: 36px;
+  }
+  #tg-rakuen-home-user-info-box #tg-rakuen-home-recap {
+    right: 8px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  #tg-rakuen-home-user-info .mb-1 {
+    gap: 4px;
+  }
+  #tg-rakuen-home-balance {
+    overflow-wrap: anywhere;
+  }
+}
+#tg-annual-recap {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  background: #060d1f;
+  color: #ffdc9d;
+  padding: 0;
+  border: 0;
+}
+#tg-annual-recap[open] {
+  display: flex;
+  flex-direction: column;
+}
+#tg-annual-recap > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 13px/1.5 sans-serif;
+  padding: 6px 4%;
+  border-bottom: 1px solid #ffdc9d40;
+}
+#tg-annual-recap button {
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  padding: 6px;
+}
+#tg-annual-recap iframe {
+  border: 0;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+html:has(#tg-annual-recap[open]) {
+  overflow: hidden;
+}
