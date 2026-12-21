@@ -1,4 +1,4 @@
-// Render the preview and export from the same canvas. No user identifiers.
+// Render the preview and export from the same canvas. Include only the display name for attribution.
 function setupPoster() {
   const choices = [
     [5, d.invested, "年度最大成交"],
@@ -77,7 +77,8 @@ function drawPoster(canvas, img, who, why) {
   c.lineWidth = 2;
   c.strokeRect(33, 33, 1014, 1854);
   c.strokeRect(43, 43, 994, 1834);
-  label("小 圣 杯     ✦     2 0 2 6", 138, 44, gold);
+  label("小 圣 杯     ✦     2 0 2 6", 109, 36, gold);
+  label(d.nickname, 187, 68, white);
   const frame = () => {
     c.beginPath();
     c.arc(540, 640, 415, Math.PI, 2 * Math.PI);

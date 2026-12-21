@@ -620,9 +620,10 @@ figure img[data-key="9"] {
   }
 }
 #detail.projects {
-  width: min(100%, 70vh, 620px);
-  padding: clamp(12px, 1.6vw, 24px);
-  background: linear-gradient(145deg, #132c50f2, #08142de8);
+  width: min(100%, 78vh, 680px);
+  padding: 0;
+  background: none;
+  border: 0;
 }
 .project-tools,
 .project-tools > div,
@@ -656,35 +657,67 @@ figure img[data-key="9"] {
   font: 15px Georgia;
 }
 .avatars {
-  display: grid;
-  grid-template-columns: repeat(10, 1fr);
-  gap: clamp(5px, 0.63vw, 10px);
-  margin: 20px 0;
-  aspect-ratio: 10/6;
-  align-content: start;
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 100/64;
+  margin: 14px 0;
+  background: radial-gradient(ellipse, #6dc6ff55, transparent 70%);
+}
+.avatars::before,
+.avatars::after {
+  content: "";
+  position: absolute;
+  inset: 18% -1%;
+  border: 1px solid #ffe4ac66;
+  border-radius: 50%;
+  transform: rotate(-15deg);
+  pointer-events: none;
+}
+.avatars::after {
+  transform: rotate(12deg);
+  border-style: dashed;
+  opacity: 0.6;
 }
 .avatars button {
+  position: absolute;
+  transform: translate(-50%, -50%);
   overflow: hidden;
   aspect-ratio: 1;
   border-radius: 50%;
-  min-width: 0;
-  box-shadow: 0 0 0 1px #cfe7ff66;
-  transition: transform 0.15s;
+  background: #203654;
+  box-shadow:
+    0 0 0 1.5px #b3d8f2ab,
+    0 5px 13px #040f29a8;
+  transition:
+    transform 0.2s,
+    box-shadow 0.2s;
+}
+.avatars button:nth-child(-n + 6) {
+  box-shadow:
+    0 0 0 2px #ffe2a4,
+    0 5px 18px #041231aa;
+}
+.avatars button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  z-index: 100 !important;
+  transform: translate(-50%, -50%) scale(1.07);
+  box-shadow:
+    0 0 0 2px #ffdc92,
+    0 0 22px #ffbc4aa3;
+}
+.avatars button[aria-pressed="true"] {
+  outline: 1px solid var(--gold);
+  outline-offset: 5px;
 }
 .avatars img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 24%;
+  object-position: center 20%;
 }
-.avatars button:hover {
-  transform: scale(1.1);
-}
-.avatars button[aria-pressed="true"] {
-  outline: 2px solid var(--gold);
-  outline-offset: 2px;
-  box-shadow: 0 0 14px #ffbd4f99;
+.project-tools,
+.project-info {
+  margin-inline: 5%;
 }
 .project-info {
   border-top: 1px solid var(--line);
@@ -728,10 +761,7 @@ figure img[data-key="9"] {
     min-width: 51px;
     font-size: 12px;
   }
-  .avatars {
-    margin: 14px 0;
-    gap: 5px;
-  }
+
   .project-info {
     padding-top: 10px;
   }
