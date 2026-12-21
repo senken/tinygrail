@@ -100,8 +100,8 @@ const chapters = [
   [
     "造星计划",
     `<em>${fmt(d.listed)}</em> 个项目<br>成功上市。`,
-    `你参与了 ${gold(d.ico)} 个 ICO，仍有 ${gold(d.pending)} 个进行中。<br>成功上市的项目共投入 ${gold(d.funding)} cc。<br>其中你为${d.star}投入了 ${gold(d.stake)} cc。`,
-    portrait(7, d.star, "成功上市项目中注资最多", [["今年上市获配", fmt(d.issued) + " 股"]]),
+    `你参与了 ${gold(d.ico)} 个 ICO，仍有 ${gold(d.pending)} 个进行中。<br>成功上市的项目共投入 ${gold(d.funding)} cc。<br>为${d.star}投入 ${gold(d.stake)} cc，获配 ${gold(d.issued)} 股。`,
+    "<div id=project-wall></div>",
   ],
   [
     "魔法",
@@ -152,6 +152,7 @@ function show(i) {
   $("#detail").className = i === last ? "print" : $("#detail figure") ? "gallery" : "";
   $("#story").innerHTML = `<article><div class="eyebrow">✦　2026　/　${i ? label : d.source}</div>
     <h1>${heading}</h1><p>${body}</p></article>`;
+  if ($("#project-wall")) showProjects(d.projects);
   if (i === last - 1) chooseBadge();
   if (i === last) setupPoster();
   const action = document.createElement("button");
@@ -201,4 +202,4 @@ document.addEventListener("touchend", (e) => {
   if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(start.clientY - end.clientY) * 1.5)
     show(current + Math.sign(dx));
 });
-show(0);
+show(location.hash === "#ico" ? chapters.findIndex(([label]) => label === "造星计划") : 0);
