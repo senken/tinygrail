@@ -82,6 +82,9 @@ function showProjects(projects) {
       if (item.icon) {
         const img = new Image();
         img.alt = "";
+        img.onerror = () => {
+          button.textContent = item.name[0] || "✦";
+        };
         img.src = item.icon;
         button.append(img);
       } else {
@@ -94,7 +97,7 @@ function showProjects(projects) {
         panel.querySelector("strong").textContent = item.name;
         panel.querySelector("strong").title = item.name;
         panel.querySelector("small").textContent =
-          `${status.get(item.state)} · ${fmt(item.amount)} cc`;
+          `${status.get(item.state) ?? "已结束"} · ${fmt(item.amount)} cc`;
       }
       button.onclick = button.onfocus = select;
       grid.append(button);

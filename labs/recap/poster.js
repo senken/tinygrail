@@ -1,21 +1,46 @@
+const posterImages = new Map();
+async function posterSource(key) {
+  if (d.images[key].startsWith("data:")) return d.images[key];
+  if (posterImages.has(key)) return posterImages.get(key);
+  // Ask the authenticated parent for a known image slot. The sandbox never sees credentials.
+  const channel = new MessageChannel();
+  const url = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      channel.port1.close();
+      reject();
+    }, 15000);
+    channel.port1.onmessage = ({ data }) => {
+      clearTimeout(timeout);
+      channel.port1.close();
+      if (data instanceof Blob) resolve(URL.createObjectURL(data));
+      else reject();
+    };
+    parent.postMessage({ type: "tg-recap-poster", key }, "*", [channel.port2]);
+  });
+  posterImages.set(key, url);
+  return url;
+}
 // Render the preview and export from the same canvas. Include only the display name for attribution.
 function setupPoster() {
   const choices = [
-    [5, d.invested, "年度最大成交"],
-    [9, d.hero, "并肩作战"],
-    [0, name, "买入最多次"],
-    [4, d.holder, "持股最多"],
-    [6, d.giftName, "最大单次献祭"],
-    [7, d.star, "造星计划"],
-    [3, d.first, "元旦首单"],
-    [8, d.lucky, "幸运相遇"],
-    [1, d.favorites[1][0], "买入榜第二"],
-    [2, d.favorites[2][0], "买入榜第三"],
-  ];
-  $("#story").insertAdjacentHTML(
-    "beforeend",
-    `<select id="character" aria-label="海报角色">${choices.map(([, who, why]) => `<option>${who} · ${why}</option>`).join("")}</select>`
-  );
+    [5, recap.bigName, "年度最大成交"],
+    [10, d.auction.records.length ? auction.highlights[0].name : null, "最高单笔拍卖"],
+    [9, recap.hero, "并肩作战"],
+    [0, recap.favorites[0]?.[0], "买入最多次"],
+    [4, recap.holder, "持股最多"],
+    [6, recap.giftName, "最大单次献祭"],
+    [7, recap.star, "造星计划"],
+    [3, recap.first, "年度首单"],
+    [8, recap.lucky, "幸运相遇"],
+    [1, recap.favorites[1]?.[0], "买入榜第二"],
+    [2, recap.favorites[2]?.[0], "买入榜第三"],
+  ].filter(([key, who]) => who && d.images[key]);
+  choices.push([-1, "小圣杯", "星空纪念版"]);
+  const picker = document.createElement("select");
+  picker.id = "character";
+  picker.setAttribute("aria-label", "海报角色");
+  for (const [, who, why] of choices) picker.add(new Option(who + " · " + why));
+  $("#story").append(picker);
   chooseBadge();
   $("#story").insertAdjacentHTML(
     "beforeend",
@@ -32,7 +57,20 @@ function setupPoster() {
     let image = null;
     if (d.images[key]) {
       image = new Image();
-      image.src = d.images[key];
+      try {
+        image.src = await posterSource(key);
+        await image.decode();
+      } catch {
+        image = null;
+      }
+    }
+    const isCup = !image;
+    if (isCup) {
+      const svg = $("#art svg").cloneNode(true);
+      svg.querySelector(".medal")?.remove();
+      image = new Image();
+      image.src =
+        "data:image/svg+xml," + encodeURIComponent(new XMLSerializer().serializeToString(svg));
       try {
         await image.decode();
       } catch {
@@ -40,7 +78,7 @@ function setupPoster() {
       }
     }
     if (id !== revision) return;
-    drawPoster(canvas, image, who, why);
+    drawPoster(canvas, image, who, why, isCup);
     save.disabled = false;
   };
   save.onclick = () =>
@@ -54,7 +92,7 @@ function setupPoster() {
     });
   select.onchange();
 }
-function drawPoster(canvas, img, who, why) {
+function drawPoster(canvas, img, who, why, isCup) {
   const c = canvas.getContext("2d"),
     gold = "#ffdc9d",
     white = "#fff9ed";
@@ -89,7 +127,8 @@ function drawPoster(canvas, img, who, why) {
   c.save();
   frame();
   c.clip();
-  if (img) {
+  if (img && isCup) c.drawImage(img, 125, 265, 830, 830);
+  else if (img) {
     const w = img.naturalWidth,
       h = img.naturalHeight;
     c.fillStyle = "#faf9f7";
@@ -114,12 +153,12 @@ function drawPoster(canvas, img, who, why) {
   label(badges[badge][0], 1390, 100, gold);
   label(badges[badge][1], 1484, 39);
   [
-    [355, "成交天数"],
+    [d.active, "成交天数"],
     [fmt(total), "市场成交"],
     [fmt(d.ico), "参与 ICO"],
   ].forEach(([n, t], i) => {
     label(n, 1630, 67, gold, 240 + i * 300);
     label(t, 1695, 34, white, 240 + i * 300);
   });
-  label("2026.01.01   —   12.21     /     个人年度回顾", 1815, 32, gold);
+  label(`2026.01.01   —   ${d.through}     /     个人年度回顾`, 1815, 32, gold);
 }
