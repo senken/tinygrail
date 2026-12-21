@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="style.css">
 <canvas id="sky" aria-hidden="true"></canvas>
 <div class="page">
-<header><strong><svg viewBox="0 0 40 40" width="36" fill="currentColor" aria-hidden="true"><path d="M4 9h32l-6 7-3 6-6 4v5l8 4H11l8-4v-5l-6-4-3-6zM20 0l2 4 4 1-4 1-2 3-2-3-4-1 4-1z"/></svg>小圣杯</strong><span>2026 年度回顾</span><button id="info">统计说明</button></header>
+<header><strong><svg viewBox="0 0 40 40" width="36" fill="currentColor" aria-hidden="true"><path d="M4 9h32l-6 7-3 6-6 4v5l8 4H11l8-4v-5l-6-4-3-6zM20 0l2 4 4 1-4 1-2 3-2-3-4-1 4-1z"/></svg>小圣杯</strong><span>2026 年度回顾</span><button id="share">分享海报</button><button id="info">统计说明</button></header>
 <main>
 <section id="story" aria-live="polite"></section>
 <div id="art" aria-hidden="true"></div>
@@ -19,8 +19,12 @@
 <p>统计区间为北京时间 2026 年 1 月 1 日零点至 12 月 21 日 18:15 前。12 月仅包含截至该时刻的数据。</p>
 <p>成交指市场撮合的买卖记录，每次撮合计一笔。成交日按自然日去重。角色按市场买入笔数排名，股数为累计买入量。</p>
 <p>ICO 按参与记录的开始时间统计并按项目去重，包含之后退出的项目。竞拍只计实际获得股份的记录。献祭统计累计股数。</p>
-<p>年度称号取自这位玩家连续 355 天成交的记录，仅作回顾纪念。</p></dialog>
+<p>注册日计为第 1 天。持仓取 12 月 21 日查询时的流通股，按当时市价估算，不含挂单和圣殿。初遇取现持角色最早的获得记录，不代表连续持有。</p>
+<p>现金为各月最后一条资金流水的余额，12 月取统计截止前的记录。未留存完整历史总资产，现金不含持股市值。股息扣除分红税，金额按 cc 四舍五入。</p>
+<p>圣殿按现存记录统计，今年创建的包含零级。最近升级时间晚于创建且在今年的，每座只计一次，无法还原升级总次数。</p>
+<p>魔法按主动使用的流水计数，刮奖按单条获奖股数比较。对战包含排位与非排位，胜率按胜场除以全部场次计算。角色图取自小圣杯与 Bangumi 公开角色资料或圣殿封面。</p>
+<p>称号仅作纪念。全勤需连续成交 355 天，其他称号分别对应新建 10 座圣殿、100 个参与项目上市、30 天买入同一角色、成交 1,000 笔或主动使用魔法 1,000 次。</p></dialog>
 <script src="sample.js"></script>
 <script src="art.js"></script>
-<script src="story.js"></script>
+<script src="poster.js"></script><script src="story.js"></script>
 </html>
