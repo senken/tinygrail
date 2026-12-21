@@ -1,3 +1,36 @@
+// Work in a 100 × 64 ellipse. A stable seed keeps each collage in place on resize.
+function scatterPortraits(count, seed) {
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const circles = [];
+  for (let i = 0; i < count; i++) {
+    // Give the highest contributions the largest portraits, with room for smaller satellites.
+    const base = [13, 10, 9, 8, 7.5, 7][i] ?? (i < 20 ? 5 + random() * 2 : 3 + random() * 1.9);
+    const r = base * Math.min(1.08, Math.sqrt(46 / count));
+    let best,
+      score = -Infinity;
+    for (let j = 0; j < 220; j++) {
+      const a = random() * 2 * Math.PI;
+      const distance = Math.sqrt(random());
+      const x = 50 + Math.cos(a) * distance * (50 - 0.86 * r);
+      const y = 32 + Math.sin(a) * distance * (32 - 0.86 * r);
+      let clearance = 1;
+      for (const p of circles) {
+        // Leave each face reachable even when the portraits overlap.
+        const gap = Math.hypot(x - p.x, y - p.y) - Math.max(r, p.r);
+        clearance = Math.min(clearance, gap / Math.min(r, p.r));
+      }
+      const quality =
+        Math.min(clearance, 0.55 + random() * 0.32) - distance * (i < 6 ? 0.58 : 0.06);
+      if (quality > score) {
+        best = { x, y, r };
+        score = quality;
+      }
+    }
+    circles.push(best);
+  }
+  return circles;
+}
+
 function showProjects(projects) {
   const panel = $("#detail");
   panel.className = "projects";
@@ -35,8 +68,14 @@ function showProjects(projects) {
     panel.querySelector("output").textContent = `${page + 1} / ${pages}`;
     grid.replaceChildren();
     const items = visible.slice(page * size, (page + 1) * size);
-    for (const item of items) {
+    const circles = scatterPortraits(items.length, 2026 + index);
+    for (const [i, item] of items.entries()) {
       const button = document.createElement("button");
+      const { x, y, r } = circles[i];
+      button.style.left = x + "%";
+      button.style.top = (y / 64) * 100 + "%";
+      button.style.width = 2 * r + "%";
+      button.style.zIndex = items.length - i;
       button.title = item.name;
       button.setAttribute("aria-label", item.name);
       button.setAttribute("aria-pressed", "false");

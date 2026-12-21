@@ -129,7 +129,7 @@ const chapters = [
   [
     "分享海报",
     "把这一年，<br><em>收藏起来。</em>",
-    "选好角色和称号，保存你的年度海报。",
+    "选好角色和称号，保存带有昵称的年度海报。",
     '<canvas id="poster" width="1080" height="1920" aria-label="年度分享海报预览"></canvas>',
   ],
 ];
