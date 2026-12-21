@@ -40,6 +40,7 @@ function portrait(key, who, line, rows = []) {
 function chart(values) {
   return `<h2 id="month"></h2><div class="bars">${values.map((n, i) => `<button style="--ratio:${n / Math.max(...values)}" aria-label="${i + 1} 月 ${fmt(n)}">${i + 1}</button>`).join("")}</div>`;
 }
+const auction = auctionSummary(d.auction.records);
 const chapters = [
   [
     "序章",
@@ -55,7 +56,7 @@ const chapters = [
   [
     "每月成交",
     `最忙的 <em>${peak + 1} 月</em>，<br>成交了 <em>${d.monthly[peak]}</em> 笔。`,
-    `全年至今共 ${gold(total)} 笔，买入 ${gold(d.buys)} 笔，卖出 ${gold(total - d.buys)} 笔。<br>买入 ${gold(d.bought)} 股，卖出 ${gold(d.sold)} 股。<br>市场之外，还有 ${gold(d.auctions)} 笔竞拍成交。`,
+    `全年至今共 ${gold(total)} 笔，买入 ${gold(d.buys)} 笔，卖出 ${gold(total - d.buys)} 笔。<br>买入 ${gold(d.bought)} 股，卖出 ${gold(d.sold)} 股。`,
     chart(d.monthly),
   ],
   [
@@ -96,6 +97,12 @@ const chapters = [
     `一次买入<br><em>${fmt(d.bigQuantity)}</em> 股。`,
     `${d.bigDay}，你为${d.invested}花了 ${gold(d.bigTrade)} cc。<br>这是你今年金额最大的一笔市场成交。`,
     portrait(5, d.invested, `年度最大单　/　每股 ${fmt(d.bigTrade / d.bigQuantity)} cc`),
+  ],
+  [
+    "年度拍卖",
+    `落槌 <em>${fmt(d.auction.records.length)}</em> 次，<br>竞得 <em>${fmt(auction.shares)}</em> 股。`,
+    `你发起了 ${gold(d.auction.bids)} 次竞拍，修改 ${gold(d.auction.edits)} 次，撤回 ${gold(d.auction.cancels)} 次。<br>这一年，你拍下了 ${gold(auction.characters)} 位角色的股份，<br>成交总额 ${gold(auction.cents / 100)} cc。`,
+    '<div id="auction"></div>',
   ],
   [
     "造星计划",
@@ -153,6 +160,7 @@ function show(i) {
   $("#story").innerHTML = `<article><div class="eyebrow">✦　2026　/　<span></span></div>
     <h1>${heading}</h1><p>${body}</p></article>`;
   $(".eyebrow span").textContent = i ? label : d.nickname;
+  if ($("#auction")) showAuction(d.auction, auction);
   if ($("#project-wall")) showProjects(d.projects);
   if (i === last - 1) chooseBadge();
   if (i === last) setupPoster();
@@ -190,17 +198,18 @@ $("#share").onclick = () => show(last);
 $("#prev").onclick = () => show(current - 1);
 $("#next").onclick = () => show(current + 1);
 document.addEventListener("keydown", (e) => {
-  if ($("dialog").open || e.target.tagName === "SELECT") return;
+  if ($("dialog[open]") || e.target.tagName === "SELECT") return;
   if (e.key === "ArrowLeft") show(current - 1);
   if (e.key === "ArrowRight") show(current + 1);
 });
 let start;
 document.addEventListener("touchstart", (e) => (start = e.touches[0]), { passive: true });
 document.addEventListener("touchend", (e) => {
-  if (!start || $("dialog").open) return;
+  if (!start || $("dialog[open]")) return;
   const end = e.changedTouches[0],
     dx = start.clientX - end.clientX;
   if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(start.clientY - end.clientY) * 1.5)
     show(current + Math.sign(dx));
 });
-show(location.hash === "#ico" ? chapters.findIndex(([label]) => label === "造星计划") : 0);
+const entry = { "#ico": "造星计划", "#auction": "年度拍卖" }[location.hash];
+show(entry ? chapters.findIndex(([label]) => label === entry) : 0);
