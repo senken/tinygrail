@@ -38,12 +38,13 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   container-type: inline-size;
 }
 #tg-rakuen-home-user-info-box {
-  --cup-position: right 73px top 38%;
-  --cup-size: 274px;
-  --glow-position: calc(100% - 210px) 42%;
+  --cup-size: clamp(310px, 31cqw, 390px);
+  /* Keep the center of the SVG aligned with the glow as the card resizes. */
+  --cup-position: calc(71% + var(--cup-size) * 0.21) 42%;
+  --glow-position: 71% 42%;
   position: relative;
   min-height: 104px;
-  padding-right: 324px;
+  padding-right: calc(29% + var(--cup-size) * 0.32);
   color: #fff4d8;
   border-color: #385378;
   background:
@@ -101,8 +102,8 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
 @container (max-width: 740px) {
   #tg-rakuen-home-user-info-box {
     padding-right: 12px;
-    --cup-position: right -41px top -49px;
-    --cup-size: 229px;
+    --cup-position: right -54px top -61px;
+    --cup-size: 256px;
     --glow-position: calc(100% - 74px) 50px;
   }
   #tg-rakuen-home-user-info {
@@ -124,8 +125,8 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
     width: calc(100% - 111px);
   }
   #tg-rakuen-home-user-info-box {
-    --cup-position: right -41px top -36px;
-    --cup-size: 196px;
+    --cup-position: right -49px top -43px;
+    --cup-size: 212px;
     --glow-position: calc(100% - 56px) 50px;
   }
   #tg-rakuen-home-user-info .tg-avatar {
