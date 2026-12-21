@@ -150,8 +150,9 @@ function show(i) {
   $("#detail").hidden = !detail;
   $("#detail").innerHTML = detail || "";
   $("#detail").className = i === last ? "print" : $("#detail figure") ? "gallery" : "";
-  $("#story").innerHTML = `<article><div class="eyebrow">✦　2026　/　${i ? label : d.source}</div>
+  $("#story").innerHTML = `<article><div class="eyebrow">✦　2026　/　<span></span></div>
     <h1>${heading}</h1><p>${body}</p></article>`;
+  $(".eyebrow span").textContent = i ? label : d.nickname;
   if ($("#project-wall")) showProjects(d.projects);
   if (i === last - 1) chooseBadge();
   if (i === last) setupPoster();
