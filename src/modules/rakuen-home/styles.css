@@ -219,6 +219,22 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   height: 16px;
   flex: none;
 }
+@container (max-width: 740px) {
+  #tg-rakuen-home-user-actions .tg-action-row > button {
+    width: 98px;
+    font-size: 13px;
+    padding: 0 4px;
+    gap: 5px;
+  }
+}
+@container (max-width: 400px) {
+  #tg-rakuen-home-user-actions .tg-action-row > button {
+    width: calc((100% - 16px) / 3);
+    font-size: 12px;
+    padding: 0 1px;
+    gap: 3px;
+  }
+}
 @container (max-width: 360px) {
   #tg-rakuen-home-user-info {
     gap: 6px;

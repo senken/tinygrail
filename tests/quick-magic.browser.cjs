@@ -107,9 +107,15 @@ const assert = require("node:assert/strict");
           buttons.map((b) => [b.offsetWidth, b.offsetHeight, getComputedStyle(b).fontSize])
         );
       assert(sizes.length >= 6);
+      const viewport = p.viewportSize().width;
+      const row = await p
+        .locator(".tg-action-row")
+        .first()
+        .evaluate((el) => el.clientWidth);
+      const expected = viewport <= 400 ? Math.round((row - 16) / 3) : viewport <= 740 ? 98 : 85;
       for (const [width, height, fontSize] of sizes) {
-        assert.equal(width, 85);
-        assert.equal(fontSize, "12px");
+        assert.equal(width, expected);
+        assert.equal(fontSize, viewport > 400 && viewport <= 740 ? "13px" : "12px");
         assert.equal(height, 30);
       }
     }
