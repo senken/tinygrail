@@ -89,6 +89,19 @@ const assert = require("node:assert/strict");
       await p.locator("#tg-tabs-nav").first().innerText(),
       /我的资产\s+番市首富\s+精炼天梯\s+交易榜单/
     );
+    const balance = p.locator("#tg-rakuen-home-balance");
+    const shortAmount = await balance.innerText();
+    await balance.click();
+    assert.notEqual(await balance.innerText(), shortAmount);
+    await balance.click();
+    assert.equal(await balance.innerText(), shortAmount);
+    const log = p.getByRole("button", { name: "资金日志", exact: true });
+    assert.equal(await log.count(), 0);
+    await p.getByRole("button", { name: "资金余额", exact: true }).click();
+    await log.waitFor();
+    assert.equal(await balance.innerText(), shortAmount);
+    await p.locator("dialog[open] .modal-box > form > button").click();
+    await log.waitFor({ state: "hidden" });
     const tab = (t) => p.getByRole("button", { name: t, exact: true }).first().click();
     await tab("番市首富");
     await p.locator('.row[data-rank="1"]').waitFor();
