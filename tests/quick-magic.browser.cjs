@@ -103,10 +103,13 @@ const assert = require("node:assert/strict");
     async function checkButtons() {
       const sizes = await p
         .locator(".tg-action-row > button")
-        .evaluateAll((buttons) => buttons.map((b) => [b.offsetWidth, b.offsetHeight]));
+        .evaluateAll((buttons) =>
+          buttons.map((b) => [b.offsetWidth, b.offsetHeight, getComputedStyle(b).fontSize])
+        );
       assert(sizes.length >= 6);
-      for (const [width, height] of sizes) {
-        assert.equal(width, sizes[0][0]);
+      for (const [width, height, fontSize] of sizes) {
+        assert.equal(width, 85);
+        assert.equal(fontSize, "12px");
         assert.equal(height, 30);
       }
     }

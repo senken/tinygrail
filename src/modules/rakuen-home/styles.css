@@ -113,7 +113,9 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
 #tg-rakuen-home-holiday-bonus-button {
   --action-colors: #f99a24, #e45712 42%, #b42b24;
 }
-#tg-rakuen-home-user-actions #tg-rakuen-home-temple-duel,
+#tg-rakuen-home-temple-duel {
+  --action-colors: #bc8b25, #996909 44%, #79510c;
+}
 #tg-rakuen-home-recap {
   border: 1px solid #ffedbf;
   background: linear-gradient(115deg, #fff1c9, #efbe75);
@@ -203,11 +205,11 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   justify-content: center;
   align-items: center;
   box-sizing: border-box;
-  width: 98px;
+  width: 85px;
   height: 30px;
-  padding: 0 4px;
-  gap: 5px;
-  font-size: 13px;
+  padding: 0 3px;
+  gap: 4px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -216,14 +218,6 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   width: 16px;
   height: 16px;
   flex: none;
-}
-@container (max-width: 400px) {
-  #tg-rakuen-home-user-actions .tg-action-row > button {
-    width: calc((100% - 16px) / 3);
-    font-size: 12px;
-    padding: 0 1px;
-    gap: 3px;
-  }
 }
 @container (max-width: 360px) {
   #tg-rakuen-home-user-info {
