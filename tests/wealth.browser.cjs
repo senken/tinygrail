@@ -188,7 +188,14 @@ const assert = require("node:assert/strict");
     assert.match(await p.locator("dialog[open]").textContent(), /持股股息—[\s\S]*圣殿股息—/);
     assert.equal(await p.locator(".lots").count(), 0);
     await p.keyboard.press("Escape");
+    const shared = await p.locator("#tg-home-wealth").elementHandle();
     await tab("我的资产");
+    assert.ok(
+      await shared.evaluate(
+        (el) => el.nextElementSibling?.id === "tg-rakuen-home-assets-tab" && el.isConnected
+      )
+    );
+    assert.equal(await p.locator(".board:visible").count(), 0);
     await tab("查看股息");
     assert.match(
       await p.locator("#mine:visible").textContent(),
@@ -198,7 +205,11 @@ const assert = require("node:assert/strict");
     await tab("查看资产");
     await p.click("#detail");
     await p.keyboard.press("Escape");
+    await tab("番市首富");
+    await p.waitForSelector(".board");
+    assert.ok(await shared.evaluate((el) => el.isConnected));
     await tab("精炼天梯");
+    assert.equal(await p.locator("#tg-home-wealth").count(), 0);
     await p.getByText("/ 精炼天梯").waitFor();
     await tab("交易榜单");
     await tab("最高股息");

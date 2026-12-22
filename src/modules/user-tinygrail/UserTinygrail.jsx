@@ -1,4 +1,3 @@
-import { createWealth } from "../wealth/index.js";
 import { getUserCharaLinks, getUserCharas, getUserICOs, getUserTemples } from "@src/api/chara.js";
 import { banUser, unbanUser } from "@src/api/user.js";
 import { UserAssetsFeedback } from "@src/components/UserAssetsFeedback.jsx";
@@ -400,7 +399,6 @@ export function createMyAssetsTab({ name, nickname, assets }) {
       {content}
     </div>
   );
-  element.prepend(createWealth(true));
   return { element, destroy };
 }
 
