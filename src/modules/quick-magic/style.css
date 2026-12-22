@@ -88,10 +88,6 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.tg-magic-actions .qm-shortcut {
-  flex: 1;
-  min-width: 0;
-}
 .tg-magic-actions .qm-shortcut:hover,
 .tg-quick-magic .qm-tab:hover:enabled,
 .tg-quick-magic .qm-tab[aria-pressed="true"] {
@@ -135,8 +131,8 @@
   display: grid;
   place-items: center;
   overflow: hidden;
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   background: #ece5fb;
   color: #6944a0;
@@ -148,13 +144,6 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-@container (max-width:400px) {
-  .tg-magic-actions .qm-shortcut {
-    font-size: 12px;
-    padding: 6px 1px;
-    gap: 3px;
-  }
 }
 .tg-quick-magic small {
   display: block;
@@ -241,8 +230,8 @@
     width: 100%;
   }
   .tg-quick-magic .qm-avatar {
-    width: 28px;
-    height: 28px;
+    width: 34px;
+    height: 34px;
   }
   .tg-quick-magic .qm-row {
     gap: 4px;

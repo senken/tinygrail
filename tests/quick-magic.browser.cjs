@@ -46,7 +46,13 @@ const assert = require("node:assert/strict");
             Items: [1, 5, 6].map((Id) => ({ Id, Amount: 4 - casts.length, Limit: 0 })),
           };
         else if (path.endsWith("/chara/list")) Value = [{ Id: 11, Icon }];
-        else if (path.includes("user/temple/"))
+        else if (path.endsWith("/temple/0/1/48") || path.endsWith("/temple/0/2/48")) {
+          const full = { ...temple, Name: "满塔", CharacterId: 55, Assets: 1000 };
+          Value =
+            new URL(o.url).searchParams.get("keyword") === "满塔"
+              ? { TotalPages: 1, Items: [full] }
+              : { TotalPages: 2, Items: path.endsWith("/1/48") ? [full] : [temple] };
+        } else if (path.includes("user/temple/"))
           Value = {
             TotalPages: 2,
             Items: [
@@ -91,6 +97,18 @@ const assert = require("node:assert/strict");
     const first = p.locator(".qm-group").first().locator(".qm-row").first();
     const second = p.locator(".qm-group").last().locator(".qm-row").first();
     const cast = p.locator(".qm-cast");
+    async function checkButtons() {
+      const sizes = await p
+        .locator(".tg-action-row > button")
+        .evaluateAll((buttons) => buttons.map((b) => [b.offsetWidth, b.offsetHeight]));
+      assert(sizes.length >= 6);
+      for (const [width, height] of sizes) {
+        assert.equal(width, sizes[0][0]);
+        assert.equal(height, 30);
+      }
+    }
+    await p.locator("#tg-magic-6").waitFor();
+    await checkButtons();
     await p.click("#tg-magic-6");
     assert(
       await p
@@ -120,11 +138,14 @@ const assert = require("node:assert/strict");
     assert.match(await p.innerText(".qm-6"), /剩余 3/);
     await p.keyboard.press("Escape");
     await p.setViewportSize({ width: 360, height: 740 });
+    await checkButtons();
     await p.click("#tg-magic-1");
     await first.click();
     await second.click();
     const mode = p.getByRole("checkbox", { name: "降塔" });
     assert(!(await mode.isChecked()));
+    assert.equal(await p.locator(".qm-row").filter({ hasText: "满塔" }).count(), 0);
+    assert.equal(await first.locator(".qm-avatar").evaluate((a) => a.offsetWidth), 34);
     assert.equal(await p.locator(".tg-magic-actions svg").count(), 3);
     for (const row of [first, second]) await row.locator("img").waitFor();
     assert(await cast.isDisabled());
@@ -140,12 +161,13 @@ const assert = require("node:assert/strict");
     await p.fill('[aria-label="消耗股数"]', "16");
     await mode.check();
     assert.match(await p.innerText(".qm-footer"), /资产上限 1000 → 996/);
-    const full = p.locator(".qm-group").first().locator(".qm-row").last();
+    const full = p.locator(".qm-row").filter({ hasText: "满塔" });
     await full.click();
     assert.match(await p.innerText(".qm-footer"), /资产上限 1000 → 996\s*当前资产 1000 → 996/);
     await mode.uncheck();
     assert(await cast.isDisabled());
-    assert(await full.isDisabled());
+    await first.waitFor();
+    assert.equal(await full.count(), 0);
     await mode.check();
     await full.click();
     await p.getByRole("button", { name: "最大", exact: true }).click();
@@ -153,6 +175,11 @@ const assert = require("node:assert/strict");
     await cast.click();
     await p.locator(".qm-result").waitFor();
     assert(!(await mode.isChecked()));
+    const search = p.locator(".qm-group").first().locator("input");
+    await search.fill("满塔");
+    await p.getByText("没有匹配的未充满圣殿").waitFor();
+    await mode.check();
+    await full.waitFor();
     await p.click(".qm-5");
     await first.click();
     await cast.click();

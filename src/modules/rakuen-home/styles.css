@@ -93,7 +93,7 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   color: white;
   border: 0;
   border-radius: 8px;
-  min-height: 26px;
+  min-height: 30px;
   box-shadow: inset 0 1px 0 #ffffff40, 0 2px 5px #030d2638;
   text-shadow: 0 1px 2px #07132e55;
   transition: filter 150ms, box-shadow 150ms;
@@ -194,13 +194,31 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
     gap: 4px;
   }
 }
-@container (max-width: 374px) {
-  #tg-rakuen-home-user-actions .tg-action-row {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  #tg-rakuen-home-user-actions .tg-action-row:has(> :nth-child(3):last-child) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+#tg-rakuen-home-user-actions .tg-action-row > button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+  width: 98px;
+  height: 30px;
+  padding: 0 4px;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+#tg-rakuen-home-user-actions .tg-action-row > button svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+@container (max-width: 400px) {
+  #tg-rakuen-home-user-actions .tg-action-row > button {
+    width: calc((100% - 16px) / 3);
+    font-size: 12px;
+    padding: 0 1px;
+    gap: 3px;
   }
 }
 @container (max-width: 360px) {
