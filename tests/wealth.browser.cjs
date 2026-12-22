@@ -106,6 +106,15 @@ const assert = require("node:assert/strict");
     );
     for (const theme of ["dark", "light"]) {
       await p.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+      const active = p.locator('.switch [aria-pressed="true"]');
+      assert.ok(
+        await active.evaluate(
+          (button) =>
+            getComputedStyle(button).backgroundColor !==
+            getComputedStyle(button.parentElement).backgroundColor
+        ),
+        "选中按钮与切换栏底色应不同"
+      );
       const colors = await badges.evaluateAll((nodes) =>
         nodes.slice(0, 4).map((n) => getComputedStyle(n).backgroundColor)
       );
