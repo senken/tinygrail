@@ -1,4 +1,4 @@
-import grailArtwork from "../../../labs/recap/grail.js";
+import wealthArtwork from "./wealth.svg?inline";
 import base from "../../../labs/wealth/style.css?inline";
 import styles from "./wealth.css?inline";
 import view from "./view.html?inline";
@@ -90,7 +90,6 @@ const css = base
   .replace(":root", ":host")
   .replace("body {", ":host {")
   .replaceAll("@media (", "@container wealth (");
-const cup = grailArtwork().cup;
 async function request(url, params) {
   const result = await get("chara/wealth" + url, params, { cache: false });
   if (result?.State !== 0 || !result.Value) throw Error(result?.Message || "资产数据暂不可用");
@@ -132,7 +131,7 @@ export function createWealth(openProfile) {
           )
           .join("")
       : "";
-    $("#mine").innerHTML = `<div class="trophy" aria-hidden="true">${cup}</div>
+    $("#mine").innerHTML = `<div class="trophy" aria-hidden="true">${wealthArtwork}</div>
    <div><div class="tag">${dividend ? "我的每周股息" : "我的总资产"} · ${escapeHtml(me.name)}</div>
    <div class="total">₵ ${money(dividend ? me.share : me.total)}</div>
    <div class="rank">${dividend ? "股息排名" : "资产排名"} <strong>第 ${dividend ? me.dividendRank : me.assetRank} 名</strong> ${dividend || me.assetRank > 100 ? "" : delta(me)}</div></div>
