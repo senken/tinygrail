@@ -144,7 +144,7 @@ export function UserInfoBox(userData) {
               aria-haspopup="dialog"
               onClick={onBalanceLog}
             >
-              <strong>{formatCurrency(balance, "₵", 2, abbreviateBalance)}</strong>
+              <span>{formatCurrency(balance, "₵", 2, abbreviateBalance)}</span>
             </button>
             <button
               type="button"
