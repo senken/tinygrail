@@ -44,6 +44,7 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   --glow-position: 71% 42%;
   position: relative;
   min-height: 104px;
+  column-gap: 18px;
   padding-right: calc(29% + var(--cup-size) * 0.32);
   color: #fff4d8;
   border-color: #385378;
@@ -184,6 +185,14 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
     height: 30px;
   }
 }
+@container (max-width: 400px) {
+  #tg-rakuen-home-user-info a.tg-link svg {
+    display: none;
+  }
+  #tg-rakuen-home-user-info .mb-1 {
+    gap: 4px;
+  }
+}
 @container (max-width: 374px) {
   #tg-rakuen-home-user-actions {
     display: grid;
@@ -211,10 +220,6 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
     right: 8px;
     padding: 0 10px;
     font-size: 13px;
-  }
-
-  #tg-rakuen-home-user-info .mb-1 {
-    gap: 4px;
   }
 }
 #tg-annual-recap {

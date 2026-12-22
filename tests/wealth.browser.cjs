@@ -154,6 +154,22 @@ const assert = require("node:assert/strict");
       await p.setViewportSize({ width, height: 860 });
       await p.locator('.row[data-rank="1"]').waitFor();
 
+      const layout = await p.locator("#tg-rakuen-home-user-info-box").evaluate((box) => {
+        const rect = (selector) => box.querySelector(selector).getBoundingClientRect();
+        const info = rect("#tg-rakuen-home-user-info");
+        const actions = rect("#tg-rakuen-home-user-actions");
+        const name = rect("a.tg-link");
+        const forecast = rect("#tg-rakuen-home-test-button");
+        return {
+          sameLine:
+            forecast.top < name.bottom &&
+            name.top < forecast.bottom &&
+            forecast.right <= info.right + 1,
+          gap: actions.left - info.right,
+        };
+      });
+      assert.ok(layout.sameLine);
+      if (width === 1120) assert.ok(layout.gap >= 0 && layout.gap <= 24);
       await checkScale(1, 0, 0);
       await checkScale(20, 19, 0);
       const centers = await p.locator(".board-title h2, .board-title button").evaluateAll((nodes) =>
