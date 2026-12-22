@@ -39,11 +39,12 @@ function bar(p) {
 }
 function delta(p) {
   const d = p.change;
-  return d === null
-    ? '<span class="delta new">新上榜</span>'
-    : d === 0
-      ? '<span class="delta">— 持平</span>'
-      : `<span class="delta ${d > 0 ? "up" : "down"}">${d > 0 ? "↑" : "↓"} ${Math.abs(d)} 名</span>`;
+  if (d === null)
+    return '<span class="movement new"><span aria-hidden="true">✦</span>新上榜</span>';
+  if (d === 0) return '<span class="movement steady">持平</span>';
+  const direction = d > 0 ? "上升" : "下降";
+  return `<span class="movement ${d > 0 ? "up" : "down"}" title="较昨日${direction} ${Math.abs(d)} 名">
+    <span role="img" aria-label="${direction}">${d > 0 ? "↑" : "↓"}</span>${Math.abs(d)} 名</span>`;
 }
 function place(n) {
   if (n > 3) return n;

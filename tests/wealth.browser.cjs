@@ -35,7 +35,7 @@ const assert = require("node:assert/strict");
         Frozen: 450000,
         Stocks: 114550000.55 - i * 1000000,
         Temples: 20000000 - i * 200000,
-        LastIndex: i + 2,
+        LastIndex: [13, 0, 1, 4, 8][i] ?? i + 2,
         Share: 12345.55 * i,
       }));
       $.ajax = async (o) => {
@@ -89,6 +89,18 @@ const assert = require("node:assert/strict");
     const tab = (t) => p.getByRole("button", { name: t, exact: true }).first().click();
     await tab("番市首富");
     await p.locator('.row[data-rank="1"]').waitFor();
+    const badges = p.locator(".row .movement");
+    assert.deepEqual(
+      (await badges.allTextContents()).slice(0, 4).map((s) => s.trim()),
+      ["↑12 名", "✦新上榜", "↓2 名", "持平"]
+    );
+    for (const theme of ["dark", "light"]) {
+      await p.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+      const colors = await badges.evaluateAll((nodes) =>
+        nodes.slice(0, 4).map((n) => getComputedStyle(n).backgroundColor)
+      );
+      assert.equal(new Set(colors).size, 4);
+    }
     for (const width of [1120, 768, 712, 430, 375, 320]) {
       await p.setViewportSize({ width, height: 860 });
       await p.locator('.row[data-rank="1"]').waitFor();
@@ -119,6 +131,7 @@ const assert = require("node:assert/strict");
     await tab("最高股息");
     await p.waitForSelector('.row[data-rank="1"]');
     assert.match(await p.locator('.row[data-rank="1"]').innerText(), /104/);
+    assert.equal(await badges.count(), 0);
     await p.click("#locate");
     assert.match(await p.locator("dialog[open]").innerText(), /101/);
     await p.keyboard.press("Escape");
