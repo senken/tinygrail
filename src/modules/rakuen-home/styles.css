@@ -67,17 +67,17 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   color: #e0eaff;
   cursor: pointer;
 }
-#tg-rakuen-home-balance strong {
+#tg-rakuen-home-balance > span {
   color: #ffda80;
   font-size: clamp(16px, 2cqw, 20px);
-  font-weight: 700;
+  font-family: Georgia, serif;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   text-align: left;
   text-shadow: 0 1px 3px #07132e80;
 }
-#tg-rakuen-home-balance:hover strong {
+#tg-rakuen-home-balance:hover > span {
   color: #fff1c9;
 }
 #tg-rakuen-home-user-info a {
@@ -113,8 +113,9 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
 #tg-rakuen-home-holiday-bonus-button {
   --action-colors: #f99a24, #e45712 42%, #b42b24;
 }
-#tg-rakuen-home-temple-duel {
-  --action-colors: #bc8b25, #996909 44%, #79510c;
+#tg-rakuen-home-user-actions #tg-rakuen-home-temple-duel {
+  --action-colors: #ffd454, #d9a00b 44%, #bd8105;
+  text-shadow: 0 1px 2px #754000b3;
 }
 #tg-rakuen-home-recap {
   border: 1px solid #ffedbf;
