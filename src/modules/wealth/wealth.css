@@ -120,10 +120,10 @@ main {
     sans-serif;
 }
 .movement.up {
-  background: linear-gradient(120deg, #00976f, #00768b);
+  background: linear-gradient(105deg, #25c85b, #009765 44%, #005565);
 }
 .movement.down {
-  background: linear-gradient(120deg, #e34842, #bd2369);
+  background: linear-gradient(105deg, #ff8336, #ee3543 44%, #a00753);
 }
 .movement.new {
   background: linear-gradient(120deg, #5962e8, #a637cc);
