@@ -87,6 +87,10 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
 #tg-rakuen-home-user-info #tg-user-avatar {
   flex-shrink: 0;
 }
+#tg-rakuen-home-user-actions { flex-direction: column; min-width: 0; }
+#tg-magic-5 { --action-colors: #995adf, #6237b2; }
+#tg-magic-6 { --action-colors: #3599dc, #2858ae; }
+#tg-magic-1 { --action-colors: #e49424, #b45713; }
 #tg-rakuen-home-user-actions .btn {
   background: linear-gradient(108deg, var(--action-colors));
   color: white;
@@ -194,11 +198,11 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   }
 }
 @container (max-width: 374px) {
-  #tg-rakuen-home-user-actions {
+  #tg-rakuen-home-user-actions .tg-action-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  #tg-rakuen-home-user-actions:has(> :nth-child(3):last-child) {
+  #tg-rakuen-home-user-actions .tg-action-row:has(> :nth-child(3):last-child) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
