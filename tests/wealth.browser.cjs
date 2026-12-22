@@ -89,6 +89,16 @@ const assert = require("node:assert/strict");
     const tab = (t) => p.getByRole("button", { name: t, exact: true }).first().click();
     await tab("番市首富");
     await p.locator('.row[data-rank="1"]').waitFor();
+    const checkScale = async (rank, index, maxIndex) => {
+      const ratio = await p
+        .locator(`.row[data-rank="${rank}"] .bar`)
+        .evaluate(
+          (el) =>
+            el.firstElementChild.getBoundingClientRect().width / el.getBoundingClientRect().width
+        );
+      const assets = (i) => 150000000.55 - i * 1200000;
+      assert.ok(Math.abs(ratio - assets(index) / assets(maxIndex)) < 0.001);
+    };
     const badges = p.locator(".row .movement");
     assert.deepEqual(
       (await badges.allTextContents()).slice(0, 4).map((s) => s.trim()),
@@ -105,6 +115,8 @@ const assert = require("node:assert/strict");
       await p.setViewportSize({ width, height: 860 });
       await p.locator('.row[data-rank="1"]').waitFor();
 
+      await checkScale(1, 0, 0);
+      await checkScale(20, 19, 0);
       const centers = await p.locator(".board-title h2, .board-title button").evaluateAll((nodes) =>
         nodes.map((node) => {
           const rect = node.getBoundingClientRect();
@@ -120,6 +132,9 @@ const assert = require("node:assert/strict");
           .evaluate((e) => e.scrollWidth <= e.clientWidth)
       );
     }
+    await p.getByPlaceholder("搜索玩家").fill("远山有雾99");
+    await checkScale(100, 99, 0);
+    await p.getByPlaceholder("搜索玩家").fill("");
     await tab("排名规则");
     await p.getByText("查看时间折价公式").waitFor();
     await p.click("#close");
@@ -132,6 +147,7 @@ const assert = require("node:assert/strict");
     await p.waitForSelector('.row[data-rank="1"]');
     assert.match(await p.locator('.row[data-rank="1"]').innerText(), /104/);
     assert.equal(await badges.count(), 0);
+    await checkScale(1, 104, 5);
     await p.click("#locate");
     assert.match(await p.locator("dialog[open]").innerText(), /101/);
     await p.keyboard.press("Escape");
