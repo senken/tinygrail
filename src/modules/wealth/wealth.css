@@ -79,6 +79,18 @@ main {
   flex-wrap: wrap;
   gap: 7px;
 }
+.row .bar {
+  background: var(--line);
+}
+.composition {
+  display: flex;
+  overflow: hidden;
+  border-radius: inherit;
+}
+#mine .composition,
+.box .composition {
+  gap: 2px;
+}
 .movement,
 #mine .movement {
   display: inline-flex;

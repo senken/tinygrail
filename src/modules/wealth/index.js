@@ -33,9 +33,14 @@ function player(row, dividend) {
   };
 }
 const key = (i) => `<span class="key" style="--c:var(--${colors[i]})">${labels[i]}</span>`;
-function bar(p) {
-  const desc = labels.map((name, i) => name + " " + percent(p, i)).join(" · ");
-  return `<div class="bar" role="img" title="${desc}" aria-label="${desc}">${p.parts.map((v, i) => `<b style="flex:${Math.max(0, v)};background:var(--${colors[i]})"></b>`).join("")}</div>`;
+function bar(p, maxAssets = null) {
+  const ratio = maxAssets === null ? 1 : maxAssets > 0 ? Math.max(0, p.total) / maxAssets : 0;
+  const scale = maxAssets > 0 ? `总资产为本榜最高值的 ${(ratio * 100).toFixed(1)}% · ` : "";
+  const desc = scale + labels.map((name, i) => name + " " + percent(p, i)).join(" · ");
+  const segments = p.parts
+    .map((v, i) => (v > 0 ? `<b style="flex:${v};background:var(--${colors[i]})"></b>` : ""))
+    .join("");
+  return `<div class="bar" role="img" title="${desc}" aria-label="${desc}"><span class="composition" style="width:${ratio * 100}%">${segments}</span></div>`;
 }
 function delta(p) {
   const d = p.change;
@@ -102,6 +107,7 @@ export function createWealth(mineOnly = false, openProfile) {
   }
 
   function render() {
+    const maxAssets = Math.max(0, ...people.map((p) => p.total));
     const data = people.filter((p) =>
       p.name.toLowerCase().includes(search.value.trim().toLowerCase())
     );
@@ -116,7 +122,7 @@ export function createWealth(mineOnly = false, openProfile) {
    <span class="place">${place(p.rank)}</span>
    <span class="person"><img alt="" loading="lazy"><span style="min-width:0"><span class="name">${escapeHtml(p.name)}${self(p) ? '<span class="me">我</span>' : ""}</span>
    ${dividend ? `<span class="delta">资产 #${p.assetRank}</span>` : delta(p)}</span></span>
-   <span class="amount">${money(dividend ? p.share : p.total)}</span>${bar(p)}
+   <span class="amount">${money(dividend ? p.share : p.total)}</span>${bar(p, maxAssets)}
    <span class="yield">${money(dividend ? p.total : p.share)}</span><span class="arrow">›</span></button>`
         )
         .join("") || '<div class="empty">前百名中没有匹配的玩家</div>';
