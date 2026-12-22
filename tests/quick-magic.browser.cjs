@@ -24,7 +24,8 @@ const assert = require("node:assert/strict");
     });
     await p.evaluate(() => {
       window.casts = [];
-      const person = { Id: 22, Name: "白夜", Level: 1, UserAmount: 127, UserTotal: 150 };
+      const Icon = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+      const person = { Icon, Id: 22, Name: "白夜", Level: 1, UserAmount: 127, UserTotal: 150 };
       const temple = {
         CharacterId: 11,
         Name: "星野",
@@ -44,8 +45,16 @@ const assert = require("node:assert/strict");
             TotalPages: 1,
             Items: [1, 5, 6].map((Id) => ({ Id, Amount: 4 - casts.length, Limit: 0 })),
           };
+        else if (path.endsWith("/chara/list")) Value = [{ Id: 11, Icon }];
         else if (path.includes("user/temple/"))
-          Value = { TotalPages: 2, Items: [temple, { ...temple, CharacterId: 33, Assets: 4 }] };
+          Value = {
+            TotalPages: 2,
+            Items: [
+              temple,
+              { ...temple, CharacterId: 33, Assets: 4 },
+              { ...temple, CharacterId: 55, Assets: 1000, Level: 0 },
+            ],
+          };
         else if (path.includes("user/chara/")) Value = { TotalPages: 1, Items: [person] };
         else if (path.includes("search/character")) Value = [{ ...person, Id: 44, Name: "月光" }];
         else if (path.includes("/magic/")) {
@@ -114,6 +123,10 @@ const assert = require("node:assert/strict");
     await p.click("#tg-magic-1");
     await first.click();
     await second.click();
+    const mode = p.getByRole("checkbox", { name: "降塔" });
+    assert(!(await mode.isChecked()));
+    assert.equal(await p.locator(".tg-magic-actions svg").count(), 3);
+    for (const row of [first, second]) await row.locator("img").waitFor();
     assert(await cast.isDisabled());
     await p.getByRole("button", { name: "最大", exact: true }).click();
     assert.match(await p.innerText(".qm-footer"), /127 股.*842/);
@@ -122,6 +135,24 @@ const assert = require("node:assert/strict");
     );
     await cast.click();
     await p.locator(".qm-result").waitFor();
+    await first.click();
+    await second.click();
+    await p.fill('[aria-label="消耗股数"]', "16");
+    await mode.check();
+    assert.match(await p.innerText(".qm-footer"), /资产上限 1000 → 996/);
+    const full = p.locator(".qm-group").first().locator(".qm-row").last();
+    await full.click();
+    assert.match(await p.innerText(".qm-footer"), /资产上限 1000 → 996\s*当前资产 1000 → 996/);
+    await mode.uncheck();
+    assert(await cast.isDisabled());
+    assert(await full.isDisabled());
+    await mode.check();
+    await full.click();
+    await p.getByRole("button", { name: "最大", exact: true }).click();
+    assert.match(await p.innerText(".qm-footer"), /124 股[\s\S]*上限 1000 → 969/);
+    await cast.click();
+    await p.locator(".qm-result").waitFor();
+    assert(!(await mode.isChecked()));
     await p.click(".qm-5");
     await first.click();
     await cast.click();
@@ -129,6 +160,7 @@ const assert = require("node:assert/strict");
     assert.deepEqual(await p.evaluate(() => casts), [
       "/api/magic/guidepost/11/44",
       "/api/magic/stardust/22/11/127/false",
+      "/api/magic/stardust2/22/55/124/false",
       "/api/magic/chaos/11",
     ]);
     assert.deepEqual(errors, []);

@@ -1,4 +1,11 @@
-import { getUserCharas, getUserItems, getUserTemples, searchCharacter } from "@src/api/chara.js";
+import { normalizeAvatar } from "@src/utils/oos.js";
+import {
+  getCharacterList,
+  getUserCharas,
+  getUserItems,
+  getUserTemples,
+  searchCharacter,
+} from "@src/api/chara.js";
 import { chaosCube, guidepost, stardust } from "@src/api/magic.js";
 import { openModal } from "@src/utils/modalManager.js";
 import { openScratchCardModal } from "@src/modules/scratch-card/index.js";
@@ -8,7 +15,7 @@ import "./style.css";
 export const spells = [
   {
     id: 5,
-    icon: "⬡",
+    icon: "M12 2 22 7.5V17L12 22 2 17V7.5Z M2 7.5 12 13 22 7.5 M12 13V22 M7 5 17 10.3V19.5 M2 12.3 12 17.5 22 12.3",
     name: "混沌魔方",
     daily: 3,
     cost: 10,
@@ -16,7 +23,7 @@ export const spells = [
   },
   {
     id: 6,
-    icon: "◈",
+    icon: "M12 2a10 10 0 1 1 0 20a10 10 0 1 1 0-20 M17 6l-3 8-7 4 3-8zM10 10l4 4",
     name: "虚空道标",
     daily: 5,
     cost: 100,
@@ -24,11 +31,32 @@ export const spells = [
   },
   {
     id: 1,
-    icon: "✦",
+    icon: "M9 4Q10 13 17 14Q10 15 9 23Q8 15 1 14Q8 13 9 4ZM18 1Q18 6 23 7Q18 7 18 12Q17 7 13 7Q17 6 18 1Z",
     name: "星光碎片",
     help: "消耗其他角色的可用持股，为圣殿补充固定资产。等级差会影响充能比例。",
   },
 ];
+
+export function magicIcon(spell) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", spell.icon);
+  svg.append(path);
+  return svg;
+}
+
+function setAvatar(container, icon) {
+  if (!icon) return;
+  const img = el("img", "");
+  img.alt = "";
+  img.loading = "lazy";
+  img.onerror = () => img.remove();
+  img.src = normalizeAvatar(icon);
+  container.append(img);
+}
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -61,9 +89,12 @@ function remaining(spell, item) {
 }
 
 // Match MagicController.Stardust. A partial unit rounds up only when spending the full holding.
-function quote(temple, source) {
+function quote(temple, source, down = false) {
   const rate = 2 ** Math.min(5, Math.max(0, temple.CharacterLevel - source.Level - 1));
-  const max = Math.min(source.UserAmount, (temple.Sacrifices - temple.Assets) * rate);
+  const gap = temple.Sacrifices - temple.Assets;
+  let max = Math.min(source.UserAmount, (down ? temple.Sacrifices : gap) * rate);
+  // Stardust2 floors partial units when the reduction exceeds the uncharged gap.
+  if (down && max > gap * rate) max -= max % rate;
   return { rate, max };
 }
 
@@ -77,6 +108,7 @@ export function openMagic(initial) {
     items,
     temple,
     other,
+    down = false,
     quantity,
     preview,
     cast,
@@ -113,11 +145,11 @@ export function openMagic(initial) {
         if (spell.id === 6 && row.CharacterLevel < 1) return "角色等级不足";
       } else {
         if (row.Sacrifices < 500) return "献祭不足 500";
-        if (row.Assets >= row.Sacrifices) return "已充满";
+        if (!down && row.Assets >= row.Sacrifices) return "已充满";
       }
     } else if (spell.id === 1) {
       if (!row.UserAmount) return "无可用持股";
-      if (temple?.CharacterId === row.Id) return "不能给自己充能";
+      if (temple?.CharacterId === row.Id) return "请选择其他角色的持股";
       if (temple && row.UserAmount < quote(temple, row).rate) return "可用持股不足";
     } else if (temple && row.Level > temple.CharacterLevel + 2) return "超出等级范围";
     return "";
@@ -139,7 +171,7 @@ export function openMagic(initial) {
         const row = b.record;
         const hint = reason(row, isTemple);
         b.disabled = !!hint;
-        b.lastChild.textContent = hint;
+        b.querySelector(".qm-hint").textContent = hint;
         b.setAttribute("aria-pressed", row === (isTemple ? temple : other));
       }
     }
@@ -174,6 +206,7 @@ export function openMagic(initial) {
       const rows = searching ? result.data : result.data.items;
       list.textContent = rows.length ? "" : "没有匹配的角色";
       list.scrollTop = 0;
+      const missing = new Map();
       for (const row of rows) {
         const b = button(
           "",
@@ -193,15 +226,29 @@ export function openMagic(initial) {
         const info = isTemple
           ? `资产 ${row.Assets} / ${row.Sacrifices}`
           : `可用 ${row.UserAmount} 股`;
-        b.append(
+        const avatar = el("span", "qm-avatar", row.Name?.slice(0, 1));
+        avatar.setAttribute("aria-hidden", "true");
+        if (isTemple && !row.Icon) missing.set(id, avatar);
+        else setAvatar(avatar, row.Icon);
+        const text = el("span", "qm-details");
+        text.append(
           el("strong", "", row.Name),
           el("small", "", `#${id} · Lv.${level}`),
           el("span", "", info),
           el("small", "qm-hint")
         );
+        b.append(avatar, text);
         list.append(b);
       }
       refresh();
+      if (missing.size)
+        getCharacterList([...missing.keys()]).then((result) => {
+          if (!result.success || closed || current !== version || seq !== request) return;
+          for (const c of result.data) {
+            const avatar = missing.get(c.Id);
+            if (avatar) setAvatar(avatar, c.Icon);
+          }
+        });
       const pages = result.data.totalPages;
       if (pages > 1) {
         const prev = button("上一页", () => read(page - 1)),
@@ -234,13 +281,17 @@ export function openMagic(initial) {
     else if (spell.cost)
       summary = `${temple.Name} 资产 ${temple.Assets} → ${temple.Assets - spell.cost} · ${other?.Name || "随机角色"}`;
     else {
-      const { rate, max } = quote(temple, other);
+      const { rate, max } = quote(temple, other, down);
       const n = quantity.valueAsNumber;
       if (!Number.isInteger(n) || n < rate || n > max || (n % rate && n !== other.UserAmount))
         error =
-          `每 ${rate} 股充能 1 点，请输入 ${rate} 的倍数，最多 ${max} 股` +
+          `每 ${rate} 股${down ? "降低上限" : "充能"} 1 点，请输入 ${rate} 的倍数，最多 ${max} 股` +
           (max % rate ? "（可全部使用）" : "");
-      else
+      else if (down) {
+        const cap = temple.Sacrifices - Math.ceil(n / rate);
+        summary = `${other.Name} −${n} 股 · ${temple.Name}\n资产上限 ${temple.Sacrifices} → ${cap}`;
+        if (cap < temple.Assets) summary += `\n当前资产 ${temple.Assets} → ${cap}`;
+      } else
         summary = `${other.Name} −${n} 股 · ${temple.Name} 资产 ${temple.Assets} → ${temple.Assets + Math.ceil(n / rate)}`;
     }
     preview.textContent = error || summary;
@@ -249,6 +300,7 @@ export function openMagic(initial) {
   async function submit() {
     if (pending || cast.disabled) return;
     pending = true;
+    root.querySelector(".qm-result")?.remove();
     root.inert = true;
     cast.disabled = true;
     cast.textContent = "施法中…";
@@ -258,7 +310,7 @@ export function openMagic(initial) {
         ? chaosCube(temple.CharacterId)
         : spell.id === 6
           ? guidepost(temple.CharacterId, other.Id)
-          : stardust(other.Id, temple.CharacterId, quantity.valueAsNumber));
+          : stardust(other.Id, temple.CharacterId, quantity.valueAsNumber, down));
     } finally {
       pending = false;
       root.inert = false;
@@ -280,6 +332,7 @@ export function openMagic(initial) {
   function render(active, message = "") {
     ++version;
     spell = active;
+    down = false;
     temple = other = null;
     refreshRows = [];
     const tabs = el("div", "qm-tabs"),
@@ -287,7 +340,8 @@ export function openMagic(initial) {
       footer = el("div", "qm-footer");
     for (const s of spells) {
       const item = items.find((i) => i.Id === s.id);
-      const tab = button(s.icon + " " + s.name, () => render(s), "qm-tab qm-" + s.id);
+      const tab = button(s.name, () => render(s), "qm-tab qm-" + s.id);
+      tab.prepend(magicIcon(s));
       tab.append(el("small", "", "剩余 " + (item?.Amount || 0)));
       tab.setAttribute("aria-pressed", s === spell);
       tabs.append(tab);
@@ -303,6 +357,25 @@ export function openMagic(initial) {
     groups.append(picker(true, spell.cost ? "消耗圣殿" : "充能圣殿"));
     if (spell.id !== 5) groups.append(picker(false, spell.cost ? "目标角色" : "消耗持股"));
     if (!spell.cost) {
+      const mode = el("label", "qm-mode");
+      const toggle = el("input", "");
+      toggle.type = "checkbox";
+      toggle.checked = false;
+      const help = root.querySelector(".qm-help");
+      const description = el("span", "", spell.help);
+      mode.append(toggle, "降塔");
+      help.replaceChildren(mode, description);
+      toggle.onchange = () => {
+        down = toggle.checked;
+        description.textContent = down
+          ? "消耗其他角色的可用持股，降低圣殿资产上限。超出新上限的资产也会扣除。"
+          : spell.help;
+        groups.querySelector("b").textContent = down ? "降塔圣殿" : "充能圣殿";
+        cast.textContent = down ? "降塔 · 星光碎片 × 1" : "使用星光碎片 × 1";
+        if (temple && reason(temple, true)) temple = null;
+        for (const update of refreshRows) update();
+        updatePreview();
+      };
       quantity = el("input", "");
       quantity.type = "number";
       quantity.min = 1;
@@ -314,7 +387,7 @@ export function openMagic(initial) {
         "消耗股数",
         quantity,
         button("最大", () => {
-          if (temple && other) quantity.value = quote(temple, other).max;
+          if (temple && other) quantity.value = quote(temple, other, down).max;
           updatePreview();
         })
       );

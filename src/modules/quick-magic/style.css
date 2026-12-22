@@ -53,18 +53,108 @@
 .tg-quick-magic .qm-tabs {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.tg-quick-magic .qm-footer span {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#tg-magic-5,
+.qm-tab.qm-5 {
+  --accent: #8353c1;
+  --wash: #f6f1ff;
+}
+#tg-magic-6,
+.qm-tab.qm-6 {
+  --accent: #2878ba;
+  --wash: #edf7ff;
+}
+#tg-magic-1,
+.qm-tab.qm-1 {
+  --accent: #b57117;
+  --wash: #fff6e5;
+}
+.tg-magic-actions .qm-shortcut,
 .tg-quick-magic .qm-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--accent);
+  background: var(--wash);
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  padding: 7px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tg-magic-actions .qm-shortcut {
+  flex: 1;
+  min-width: 0;
+}
+.tg-magic-actions .qm-shortcut:hover,
+.tg-quick-magic .qm-tab:hover:enabled,
+.tg-quick-magic .qm-tab[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--wash);
+}
+.tg-quick-magic .qm-tab[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.tg-magic-actions svg,
+.tg-quick-magic .qm-tab svg {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  flex: none;
+}
+.tg-quick-magic .qm-tab small {
+  color: inherit;
+}
+.tg-quick-magic .qm-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 12px;
   font-weight: bold;
-  background: color-mix(in srgb, var(--accent) 6%, var(--paper));
+  cursor: pointer;
 }
-.qm-5 {
-  --accent: #a574e6;
+.tg-quick-magic .qm-mode input {
+  appearance: auto;
+  width: 16px;
+  height: 16px;
+  accent-color: #cc506c;
+  margin: 0;
 }
-.qm-6 {
-  --accent: #459ddd;
+.tg-quick-magic .qm-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #ece5fb;
+  color: #6944a0;
+  flex: none;
 }
-.qm-1 {
-  --accent: #e6a339;
+.tg-quick-magic .qm-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@container (max-width:400px) {
+  .tg-magic-actions .qm-shortcut {
+    font-size: 12px;
+    padding: 6px 1px;
+    gap: 3px;
+  }
 }
 .tg-quick-magic small {
   display: block;
@@ -96,6 +186,9 @@
   align-content: start;
 }
 .tg-quick-magic .qm-row {
+  display: flex;
+  gap: 7px;
+  align-items: center;
   text-align: left;
   font-size: 13px;
   overflow-wrap: anywhere;
@@ -140,6 +233,20 @@
   }
 }
 @media (max-width: 560px) {
+  .tg-quick-magic .qm-tab {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .tg-quick-magic .qm-tab small {
+    width: 100%;
+  }
+  .tg-quick-magic .qm-avatar {
+    width: 28px;
+    height: 28px;
+  }
+  .tg-quick-magic .qm-row {
+    gap: 4px;
+  }
   #tg-quick-magic-modal {
     padding: 12px;
   }
