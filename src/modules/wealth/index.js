@@ -9,6 +9,7 @@ import { escapeHtml } from "@src/utils/escape.js";
 
 const colors = ["cash", "lock", "stock", "temple"];
 const labels = ["可用余额", "冻结资金", "股票持仓", "圣殿资产"];
+const dividendLabels = ["持股股息", "圣殿股息"];
 const money = (value) =>
   value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const compact = (value) =>
@@ -24,7 +25,17 @@ function player(row, dividend) {
     avatar: row.Avatar,
     name: row.Nickname || row.Name || "未命名玩家",
     total: row.Assets,
+    title: "总资产",
+    labels,
+    colors,
     share: row.Share,
+    income: {
+      title: "每周股息",
+      total: row.Share,
+      parts: [row.StockDividend, row.TempleDividend],
+      labels: dividendLabels,
+      colors: ["stock", "temple"],
+    },
     parts: [row.Balance, row.Frozen, row.Stocks, row.Temples],
     rank: dividend ? row.DividendRank : row.AssetRank,
     assetRank: row.AssetRank,
@@ -32,15 +43,28 @@ function player(row, dividend) {
     change: row.LastIndex ? row.LastIndex - row.AssetRank : null,
   };
 }
-const key = (i) => `<span class="key" style="--c:var(--${colors[i]})">${labels[i]}</span>`;
-function bar(p, maxAssets = null) {
-  const ratio = maxAssets === null ? 1 : maxAssets > 0 ? Math.max(0, p.total) / maxAssets : 0;
-  const scale = maxAssets > 0 ? `总资产为本榜最高值的 ${(ratio * 100).toFixed(1)}% · ` : "";
-  const desc = scale + labels.map((name, i) => name + " " + percent(p, i)).join(" · ");
+const key = (i, source) =>
+  `<span class="key" style="--c:var(--${source.colors[i]})">${source.labels[i]}</span>`;
+function bar(p, max = null) {
+  if (!p.parts.every(Number.isFinite)) return "<span>暂无构成数据</span>";
+  const ratio = max === null ? 1 : max > 0 ? Math.max(0, p.total) / max : 0;
+  const scale = max > 0 ? `${p.title}为本榜最高值的 ${(ratio * 100).toFixed(1)}% · ` : "";
+  const desc = scale + p.labels.map((name, i) => name + " " + percent(p, i)).join(" · ");
   const segments = p.parts
-    .map((v, i) => (v > 0 ? `<b style="flex:${v};background:var(--${colors[i]})"></b>` : ""))
+    .map((v, i) => (v > 0 ? `<b style="flex:${v};background:var(--${p.colors[i]})"></b>` : ""))
     .join("");
   return `<div class="bar" role="img" title="${desc}" aria-label="${desc}"><span class="composition" style="width:${ratio * 100}%">${segments}</span></div>`;
+}
+function incomeCell(income, max) {
+  const percentages = income.parts.every(Number.isFinite)
+    ? income.parts
+        .map(
+          (_, i) =>
+            `<span class="key" style="--c:var(--${income.colors[i]})">${percent(income, i)}</span>`
+        )
+        .join("")
+    : "";
+  return `<div class="income-cell">${bar(income, max)}<div class="ratios" aria-hidden="true">${percentages}</div></div>`;
 }
 function delta(p) {
   const d = p.change;
@@ -84,6 +108,7 @@ export function createWealth(mineOnly = false, openProfile) {
     me,
     funds,
     people = [],
+    maxDividend,
     updated,
     page = 1,
     generation = 0;
@@ -96,13 +121,28 @@ export function createWealth(mineOnly = false, openProfile) {
       $("#mine").replaceChildren();
       return;
     }
+    const metric = dividend ? me.income : me;
+    const legend = metric.parts.every(Number.isFinite)
+      ? metric.parts
+          .map(
+            (v, i) =>
+              `<div>${key(i, metric)}${dividend ? percent(metric, i) : ""}<strong>${compact(v)}</strong></div>`
+          )
+          .join("")
+      : "";
     $("#mine").innerHTML = `<div class="trophy" aria-hidden="true">${cup}</div>
    <div><div class="tag">${dividend ? "我的每周股息" : "我的总资产"} · ${escapeHtml(me.name)}</div>
    <div class="total">₵ ${money(dividend ? me.share : me.total)}</div>
-   <div class="rank">${dividend ? "股息排名" : "资产排名"} <strong>第 ${me.rank} 名</strong> ${dividend || me.rank > 100 ? "" : delta(me)}</div></div>
-   <div><div class="line"><b>${dividend ? "总资产 ₵ " + compact(me.total) : "资产构成"}</b>
-   <button id="detail">计算明细　›</button></div>${bar(me)}
-   <div class="legend">${me.parts.map((v, i) => `<div>${key(i)}<strong>${compact(v)}</strong></div>`).join("")}</div></div>`;
+   <div class="rank">${dividend ? "股息排名" : "资产排名"} <strong>第 ${dividend ? me.dividendRank : me.assetRank} 名</strong> ${dividend || me.assetRank > 100 ? "" : delta(me)}</div></div>
+   <div><div class="line"><b>${dividend ? "股息构成" : "资产构成"}</b>
+   <div>${mineOnly ? `<button id="metric">查看${dividend ? "资产" : "股息"}</button> ` : ""}<button id="detail">计算明细　›</button></div></div>${bar(metric, dividend ? maxDividend : null)}
+   <div class="legend ${dividend ? "income" : ""}">${legend}</div></div>`;
+    if (mineOnly)
+      $("#metric").onclick = () => {
+        dividend = !dividend;
+        overview();
+        $("#metric").focus({ preventScroll: true });
+      };
     $("#detail").onclick = () => details(me);
   }
 
@@ -114,6 +154,7 @@ export function createWealth(mineOnly = false, openProfile) {
     const items = data.slice((page - 1) * 20, page * 20);
     $(".toolbar h2").innerHTML = (dividend ? "股息榜" : "财富榜") + " <span>TOP 100</span>";
     $(".head span:nth-child(3)").textContent = dividend ? "每周股息 (₵) ↓" : "总资产 (₵) ↓";
+    $(".head span:nth-child(4)").textContent = dividend ? "股息构成" : "资产构成";
     $(".head span:nth-child(5)").textContent = dividend ? "总资产 (₵)" : "每周股息 (₵)";
     $("#list").innerHTML =
       items
@@ -122,7 +163,7 @@ export function createWealth(mineOnly = false, openProfile) {
    <span class="place">${place(p.rank)}</span>
    <span class="person"><img alt="" loading="lazy"><span style="min-width:0"><span class="name">${escapeHtml(p.name)}${self(p) ? '<span class="me">我</span>' : ""}</span>
    ${dividend ? `<span class="delta">资产 #${p.assetRank}</span>` : delta(p)}</span></span>
-   <span class="amount">${money(dividend ? p.share : p.total)}</span>${bar(p, maxAssets)}
+   <span class="amount">${money(dividend ? p.share : p.total)}</span>${dividend ? incomeCell(p.income, maxDividend) : bar(p, maxAssets)}
    <span class="yield">${money(dividend ? p.total : p.share)}</span><span class="arrow">›</span></button>`
         )
         .join("") || '<div class="empty">前百名中没有匹配的玩家</div>';
@@ -152,6 +193,7 @@ export function createWealth(mineOnly = false, openProfile) {
       const result = await request("", { sort: dividend ? "dividend" : "assets", mineOnly });
       if (id !== generation) return;
       updated = result.Updated;
+      maxDividend = result.MaxDividend;
       me = result.Mine ? player(result.Mine, dividend) : null;
       funds = result.Funds;
       people = result.Items.map((row) => player(row, dividend));
@@ -168,7 +210,7 @@ export function createWealth(mineOnly = false, openProfile) {
           "更新于 " +
           stamp() +
           " · 每小时第 30 分钟刷新" +
-          (dividend ? "" : " · 箭头表示较昨日的资产排名变化");
+          (dividend ? " · 紫色为持股股息，粉色为圣殿股息" : " · 箭头表示较昨日的资产排名变化");
       }
     } catch (error) {
       if (id !== generation) return;
@@ -189,7 +231,7 @@ export function createWealth(mineOnly = false, openProfile) {
   }
   function rules(from) {
     show("排名规则", rulesText + '<div class="actions"><button id="back"></button></div>');
-    $("#back").textContent = from ? "返回资产明细" : me ? "查看我的计算明细" : "知道了";
+    $("#back").textContent = from ? "返回计算明细" : me ? "查看我的计算明细" : "知道了";
     $("#back").onclick = () => (from || me ? details(from || me) : dialog.close());
   }
 
@@ -245,21 +287,23 @@ export function createWealth(mineOnly = false, openProfile) {
           '<div class="lots" data-kind="temples"></div>',
         ]
       : null;
-    show(
-      "资产明细",
-      `<div class="box"><div class="line"><b>${escapeHtml(p.name)}</b>资产第 ${p.assetRank} 名</div><strong>₵ ${money(p.total)}</strong>${bar(p)}</div>
+    const income = `<h3>每周股息　₵ ${money(p.share)}</h3><p>股息第 ${p.dividendRank} 名 · 预计收入不计入总资产。</p>
+    ${p.income.parts.every(Number.isFinite) ? p.income.parts.map((v, i) => `<div class="item"><div class="line"><div class="tag">${key(i, p.income)}<em>${percent(p.income, i)}</em></div><b>₵ ${money(v)}</b></div></div>`).join("") : "暂无股息构成数据"}`;
+    const assets = `<div class="box"><div class="line"><b>${escapeHtml(p.name)}</b>资产第 ${p.assetRank} 名</div><strong>₵ ${money(p.total)}</strong>${bar(p)}</div>
    <p>总资产由以下四项相加得出。按未舍入的参考价汇总，分项显示可能有尾差。</p>
    ${p.parts
      .map(
        (
          v,
          i
-       ) => `<div class="item"><div class="line"><div class="tag">${key(i)}<em>${percent(p, i)}</em></div><b>₵ ${money(v)}</b></div>
+       ) => `<div class="item"><div class="line"><div class="tag">${key(i, p)}<em>${percent(p, i)}</em></div><b>₵ ${money(v)}</b></div>
    ${i && breakdown ? `<details ${i === 2 ? "open" : ""}><summary>${["", "查看冻结来源", "持股数量 × 参考价", "现存资产 × 参考价 × 50%"][i]}</summary>${breakdown[i]}</details>` : ""}</div>`
      )
      .join("")}
-   <h3>每周股息　₵ ${money(p.share)}</h3><p>股息第 ${p.dividendRank} 名 · 预计收入不计入总资产。</p>
-   <div class="actions"><span>${stamp()}</span><button id="how">排名规则与参考价</button></div>`
+   `;
+    show(
+      dividend ? "股息明细" : "资产明细",
+      `${dividend ? income + assets : assets + income}<div class="actions"><span>${stamp()}</span><button id="how">排名规则与参考价</button></div>`
     );
     if (openProfile) {
       const profile = document.createElement("button");
