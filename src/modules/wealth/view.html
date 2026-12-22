@@ -1,0 +1,53 @@
+<main>
+  <header>
+    <div class="switch" role="group" aria-label="排名方式">
+      <button data-sort="assets" aria-pressed="true">资产排名</button>
+      <button data-sort="dividend" aria-pressed="false">最高股息</button>
+    </div>
+    <button id="rules">
+      <svg viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9 9a3 3 0 1 1 4 2.83Q12 12.2 12 14M12 17v.1" /></svg
+      >排名规则
+    </button>
+  </header>
+  <div id="message" role="status"></div>
+  <section hidden id="mine" aria-label="我的资产"></section>
+  <section hidden class="board">
+    <div class="toolbar">
+      <h2>财富榜 <span>TOP 100</span></h2>
+      <div class="tools">
+        <label
+          ><svg viewBox="0 0 24 24">
+            <circle cx="10" cy="10" r="7" />
+            <path d="m15 15 6 6" /></svg
+          ><input type="search" aria-label="搜索玩家" placeholder="搜索玩家" maxlength="32"
+        /></label>
+        <button id="locate">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="8" />
+            <circle cx="12" cy="12" r="2" />
+            <path d="M12 1v3M12 20v3M1 12h3M20 12h3" /></svg
+          >我的排名
+        </button>
+      </div>
+    </div>
+    <div class="head grid">
+      <span>排名</span><span>玩家</span><span>总资产 (₵) ↓</span><span>资产构成</span
+      ><span>每周股息 (₵)</span>
+    </div>
+    <div id="list"></div>
+    <footer>
+      <span id="status" aria-live="polite"></span>
+      <nav aria-label="排行榜分页"></nav>
+    </footer>
+  </section>
+  <p class="note"></p>
+</main>
+<dialog aria-labelledby="title">
+  <div class="cap">
+    <h2 id="title"></h2>
+    <button id="close" aria-label="关闭">×</button>
+  </div>
+  <div id="body"></div>
+</dialog>

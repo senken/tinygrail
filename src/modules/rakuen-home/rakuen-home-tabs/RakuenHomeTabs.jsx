@@ -1,11 +1,12 @@
 import { Tabs } from "@src/components/Tabs.jsx";
 import { createDuelTab } from "@src/modules/duel/index.js";
-import { createMyAssetsTab } from "@src/modules/user-tinygrail/UserTinygrail.jsx";
+import { createMyAssetsTab, openUserTinygrailModal } from "@src/modules/user-tinygrail/UserTinygrail.jsx";
 import { getStoreState, subscribeStore } from "@src/utils/store.js";
 import { ReleaseNotesButton } from "../release-notes/ReleaseNotes.jsx";
 import { USER_CARD_STORE_KEY } from "../user-card/constants.js";
 import { HomeTab } from "./components/HomeTab.jsx";
-import { HotTab } from "./components/HotTab.jsx";
+import { RefineTab } from "./components/RefineTab.jsx";
+import { createWealth } from "../../wealth/index.js";
 import { TradeTab } from "./components/TradeTab.jsx";
 import { ValhallaTab } from "./components/ValhallaTab.jsx";
 import { ICOTab } from "./components/ICOTab.jsx";
@@ -58,14 +59,14 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
       },
     },
     {
-      key: "hot",
-      label: "热门排行",
-      component: () => {
-        if (!tabContents.hot) {
-          tabContents.hot = <HotTab />;
-        }
-        return tabContents.hot;
-      },
+      key: "wealth",
+      label: "番市首富",
+      component: () => (tabContents.wealth ??= createWealth(false, openUserTinygrailModal)),
+    },
+    {
+      key: "refine",
+      label: "精炼天梯",
+      component: () => (tabContents.refine ??= <RefineTab />),
     },
     {
       key: "trade",
@@ -113,6 +114,7 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
   const render = () => {
     // 登录状态异步返回，按 key 保留当前页，避免插入标签后切错页面。
     const items = tabItems.filter(item => item.key === "duel" ? duelEnabled : item.key !== "assets" || username);
+    if (activeKey !== "wealth") delete tabContents.wealth;
     if (activeKey !== "duel" && duelTab) {
       duelTab.destroy();
       duelTab = null;
@@ -139,6 +141,14 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
       />
     );
     container.appendChild(tabs);
+    // Rebuilding the tab strip resets horizontal scrolling on phones.
+    const active = tabs.querySelector("#tg-tabs-nav button.bgm-border-color");
+    if (active) {
+      const strip = active.parentElement;
+      const bounds = active.getBoundingClientRect();
+      const viewport = strip.getBoundingClientRect();
+      if (bounds.right > viewport.right) strip.scrollLeft = bounds.right - viewport.right;
+    }
   };
 
   // 检查容器宽度并设置尺寸
@@ -157,6 +167,7 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
       const nextEnabled = !!(nextUsername && duel?.enabled);
       if (username === nextUsername && duelEnabled === nextEnabled) return;
       if ((username !== nextUsername && activeKey === "assets") || activeKey === "duel") activeKey = "home";
+      if (username !== nextUsername) delete tabContents.wealth;
       username = nextUsername;
       duelEnabled = nextEnabled;
       render();
