@@ -79,6 +79,47 @@ main {
   flex-wrap: wrap;
   gap: 7px;
 }
+.movement,
+#mine .movement {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.person .movement {
+  margin-top: 3px;
+}
+.movement [role="img"] {
+  font:
+    bold 15px/1 Arial,
+    sans-serif;
+}
+.movement.up {
+  background: #008369;
+}
+.movement.down {
+  background: #c03860;
+}
+.movement.new {
+  background: #7350d8;
+}
+.movement.steady,
+#mine .movement.steady {
+  background: #edf0f6;
+  color: #59647d;
+  font-weight: 500;
+}
+:host-context(html[data-theme="dark"]) .movement.steady {
+  background: #414862;
+  color: #e0e4f4;
+}
 .legend strong {
   font-size: clamp(12px, 1.45cqw, 15px);
 }
