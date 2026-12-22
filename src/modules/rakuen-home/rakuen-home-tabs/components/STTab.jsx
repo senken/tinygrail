@@ -11,7 +11,7 @@ export function STTab() {
   const container = (
     <div
       id="tg-rakuen-home-st-tab"
-      className="tg-bg-content tg-border-card my-2 rounded-xl p-3 shadow-sm transition-shadow hover:shadow-md"
+      className="tg-bg-content tg-border-card my-2 rounded-xl p-3 shadow-sm"
     />
   );
 
@@ -20,9 +20,15 @@ export function STTab() {
 
     // 标题栏
     const headerDiv = (
-      <div id="tg-rakuen-home-st-header" className="mb-3 flex items-center justify-between gap-2">
+      <div
+        id="tg-rakuen-home-st-header"
+        className="mb-3 flex flex-wrap items-center justify-between gap-2"
+      >
         <div className="flex items-center gap-2">
-          <div className="text-sm font-semibold">/ ST角色</div>
+          <div className="text-sm font-semibold">ST 退市观察</div>
+          <span className="text-xs opacity-70">
+            连续 4 次结算为零级将退市，结算时恢复正等级可清零
+          </span>
         </div>
       </div>
     );
@@ -52,57 +58,21 @@ export function STTab() {
       const gridContainer = (
         <div id="tg-rakuen-home-st-content" className="flex w-full flex-col gap-4" />
       );
-      const gridDiv = <div id="tg-rakuen-home-st-list" className="grid w-full" />;
+      const gridDiv = <div id="tg-rakuen-home-st-list" className="tg-market-grid w-full" />;
       const paginationDiv = (
         <div id="tg-rakuen-home-st-pagination" className="flex w-full justify-center" />
       );
 
-      // 渲染函数
-      const renderItems = (cols) => {
-        gridDiv.innerHTML = "";
-        gridDiv.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-        gridDiv.style.gap = "0px";
-
-        stData.items.forEach((item, index) => {
-          const pageSize = 24;
-          const currentRank = (stPage - 1) * pageSize + index + 1;
-
-          const characterItem = (
-            <CharacterPoolItem
-              item={item}
-              rank={currentRank}
-              auction={null}
-              showAuction={false}
-              showButtons={false}
-              onClick={openCharacterBoxModal}
-            />
-          );
-
-          gridDiv.appendChild(characterItem);
-        });
-      };
-
-      // 计算列数
-      const calculateColumns = (width) => {
-        const minCellWidth = 200;
-        const gap = 0;
-
-        let cols = Math.floor((width + gap) / (minCellWidth + gap));
-
-        // 24的因数
-        const divisors = [24, 12, 8, 6, 4, 3, 2, 1];
-        for (const divisor of divisors) {
-          if (cols >= divisor) {
-            return divisor;
-          }
-        }
-        return 1;
-      };
-
-      // 初始渲染
-      const initialCols = calculateColumns(gridContainer.offsetWidth || 800);
-      renderItems(initialCols);
-
+      stData.items.forEach((item, index) =>
+        gridDiv.appendChild(
+          <CharacterPoolItem
+            type="st"
+            item={item}
+            rank={(stPage - 1) * 24 + index + 1}
+            onClick={openCharacterBoxModal}
+          />
+        )
+      );
       gridContainer.appendChild(gridDiv);
 
       // 添加分页
@@ -121,17 +91,6 @@ export function STTab() {
         paginationDiv.appendChild(pagination);
         gridContainer.appendChild(paginationDiv);
       }
-
-      // 使用ResizeObserver监听容器宽度变化
-      const observer = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          const width = entry.contentRect.width;
-          const newCols = calculateColumns(width);
-          renderItems(newCols);
-        }
-      });
-
-      observer.observe(gridContainer);
 
       return gridContainer;
     };

@@ -14,7 +14,7 @@ export function ValhallaTab() {
   const container = (
     <div
       id="tg-rakuen-home-valhalla-tab"
-      className="tg-bg-content tg-border-card my-2 rounded-xl p-3 shadow-sm transition-shadow hover:shadow-md"
+      className="tg-bg-content tg-border-card my-2 rounded-xl p-3 shadow-sm"
     />
   );
 
@@ -40,10 +40,12 @@ export function ValhallaTab() {
     const headerDiv = (
       <div
         id="tg-rakuen-home-valhalla-header"
-        className="mb-3 flex items-center justify-between gap-2"
+        className="mb-3 flex flex-wrap items-center justify-between gap-2"
       >
         <div className="flex items-center gap-2">
-          <div className="text-sm font-semibold">/ {getValhallaTitle(activeValhallaType)}</div>
+          <div className="text-sm font-semibold">
+            {activeValhallaType === "valhalla" ? "英灵殿竞拍" : "幻想乡持股"}
+          </div>
         </div>
         <SegmentedControl
           options={valhallaOptions}
@@ -138,62 +140,24 @@ export function ValhallaTab() {
       const gridContainer = (
         <div id="tg-rakuen-home-valhalla-content" className="flex w-full flex-col gap-4" />
       );
-      const gridDiv = <div id="tg-rakuen-home-valhalla-list" className="grid w-full" />;
+      const gridDiv = <div id="tg-rakuen-home-valhalla-list" className="tg-market-grid w-full" />;
       const paginationDiv = (
         <div id="tg-rakuen-home-valhalla-pagination" className="flex w-full justify-center" />
       );
 
-      // 渲染函数
-      const renderItems = (cols) => {
-        gridDiv.innerHTML = "";
-        gridDiv.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-        gridDiv.style.gap = "0px";
-
-        const auctions = type === "valhalla" ? valhallaAuctions : {};
-
-        data.items.forEach((item, index) => {
-          const pageSize = 24;
-          const currentRank = (currentPage - 1) * pageSize + index + 1;
-          const auction = auctions[item.Id];
-
-          const characterItem = (
-            <CharacterPoolItem
-              item={item}
-              rank={currentRank}
-              auction={auction}
-              showAuction={type === "valhalla"}
-              showButtons={type === "valhalla"}
-              onClick={openCharacterBoxModal}
-              onAuctionClick={handleAuctionClick}
-              onHistoryClick={handleHistoryClick}
-            />
-          );
-
-          gridDiv.appendChild(characterItem);
-        });
-      };
-
-      // 计算列数
-      const calculateColumns = (width) => {
-        const minCellWidth = 200;
-        const gap = 0;
-
-        let cols = Math.floor((width + gap) / (minCellWidth + gap));
-
-        // 24的因数
-        const divisors = [24, 12, 8, 6, 4, 3, 2, 1];
-        for (const divisor of divisors) {
-          if (cols >= divisor) {
-            return divisor;
-          }
-        }
-        return 1;
-      };
-
-      // 初始渲染
-      const initialCols = calculateColumns(gridContainer.offsetWidth || 800);
-      renderItems(initialCols);
-
+      data.items.forEach((item, index) =>
+        gridDiv.appendChild(
+          <CharacterPoolItem
+            type={type}
+            item={item}
+            rank={(currentPage - 1) * 24 + index + 1}
+            auction={valhallaAuctions[item.Id]}
+            onClick={openCharacterBoxModal}
+            onAuctionClick={handleAuctionClick}
+            onHistoryClick={handleHistoryClick}
+          />
+        )
+      );
       gridContainer.appendChild(gridDiv);
 
       // 添加分页
@@ -204,17 +168,6 @@ export function ValhallaTab() {
         paginationDiv.appendChild(pagination);
         gridContainer.appendChild(paginationDiv);
       }
-
-      // 使用ResizeObserver监听容器宽度变化
-      const observer = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          const width = entry.contentRect.width;
-          const newCols = calculateColumns(width);
-          renderItems(newCols);
-        }
-      });
-
-      observer.observe(gridContainer);
 
       return gridContainer;
     };
@@ -236,7 +189,7 @@ export function ValhallaTab() {
     }
     const result = await getUserCharas("tinygrail", page, 24);
     if (result.success) {
-      setState({ valhallaData: result.data, valhallaLoading: false });
+      setState({ valhallaData: result.data, valhallaLoading: false, valhallaAuctions: {} });
       // 加载拍卖信息
       loadAuctionData(result.data.items);
     } else {
@@ -265,29 +218,13 @@ export function ValhallaTab() {
     const characterIds = items.map((item) => item.Id);
     const result = await getAuctionList(characterIds);
 
-    if (result.success && result.data) {
-      const auctionMap = {};
+    if (result.success && Array.isArray(result.data)) {
+      const auctionMap = Object.fromEntries(characterIds.map((id) => [id, { State: 0, Type: 0 }]));
       result.data.forEach((auction) => {
         auctionMap[auction.CharacterId] = auction;
       });
 
       setState({ valhallaAuctions: auctionMap });
-    }
-  };
-
-  /**
-   * 获取英灵殿标题
-   * @param {string} type - 英灵殿类型
-   * @returns {string} 标题
-   */
-  const getValhallaTitle = (type) => {
-    switch (type) {
-      case "valhalla":
-        return "英灵殿";
-      case "gensokyo":
-        return "幻想乡";
-      default:
-        return "英灵殿";
     }
   };
 
