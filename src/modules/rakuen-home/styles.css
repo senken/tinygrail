@@ -113,8 +113,12 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
 #tg-rakuen-home-holiday-bonus-button {
   --action-colors: #f99a24, #e45712 42%, #b42b24;
 }
-#tg-rakuen-home-temple-duel {
-  --action-colors: #788ee4, #5366bc 44%, #374587;
+#tg-rakuen-home-user-actions #tg-rakuen-home-temple-duel,
+#tg-rakuen-home-recap {
+  border: 1px solid #ffedbf;
+  background: linear-gradient(115deg, #fff1c9, #efbe75);
+  color: #30213b;
+  text-shadow: none;
 }
 #tg-rakuen-home-share-bonus-button,
 #tg-rakuen-home-bonus-button {
@@ -146,9 +150,6 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   padding: 0 14px;
   height: 34px;
   border-radius: 20px;
-  border: 1px solid #ffedbf;
-  background: linear-gradient(115deg, #fff1c9, #efbe75);
-  color: #30213b;
   font:
     bold 14px/1 "Microsoft YaHei",
     sans-serif;
