@@ -180,7 +180,7 @@ export function UserInfoBox(userData) {
         </div>
       </div>
       <button type="button" id="tg-rakuen-home-recap" aria-haspopup="dialog" onClick={openRecap}>
-        年度回顾 <span aria-hidden="true">›</span>
+        2026年度回顾 <span aria-hidden="true">›</span>
       </button>
     </div>
   );
