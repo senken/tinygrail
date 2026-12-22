@@ -91,6 +91,12 @@ main {
 .box .composition {
   gap: 2px;
 }
+.overview-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
 .movement,
 #mine .movement {
   display: inline-flex;
@@ -110,17 +116,17 @@ main {
 }
 .movement [role="img"] {
   font:
-    bold 15px/1 Arial,
+    bold 11px/1 Arial,
     sans-serif;
 }
 .movement.up {
-  background: #008369;
+  background: linear-gradient(120deg, #00976f, #00768b);
 }
 .movement.down {
-  background: #c03860;
+  background: linear-gradient(120deg, #e34842, #bd2369);
 }
 .movement.new {
-  background: #7350d8;
+  background: linear-gradient(120deg, #5962e8, #a637cc);
 }
 .movement.steady,
 #mine .movement.steady {

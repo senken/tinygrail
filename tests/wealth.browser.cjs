@@ -108,7 +108,7 @@ const assert = require("node:assert/strict");
     const badges = p.locator(".row .movement");
     assert.deepEqual(
       (await badges.allTextContents()).slice(0, 4).map((s) => s.trim()),
-      ["↑12 名", "✦新上榜", "↓2 名", "持平"]
+      ["▲12 名", "✦新上榜", "▼2 名", "持平"]
     );
     for (const theme of ["dark", "light"]) {
       await p.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
@@ -122,9 +122,10 @@ const assert = require("node:assert/strict");
         "选中按钮与切换栏底色应不同"
       );
       const colors = await badges.evaluateAll((nodes) =>
-        nodes.slice(0, 4).map((n) => getComputedStyle(n).backgroundColor)
+        nodes.slice(0, 4).map((n) => getComputedStyle(n).backgroundImage)
       );
       assert.equal(new Set(colors).size, 4);
+      assert.ok(colors.slice(0, 3).every((value) => value.includes("linear-gradient")));
     }
     for (const width of [1120, 768, 712, 430, 375, 320]) {
       await p.setViewportSize({ width, height: 860 });
@@ -167,7 +168,7 @@ const assert = require("node:assert/strict");
       await p.setViewportSize({ width, height: 860 });
       await checkRatio('.row[data-rank="1"] .bar', 1);
       await checkRatio('.row[data-rank="20"] .bar', 85 / 104);
-      await checkRatio("#mine .bar", 4 / 104);
+      await checkRatio("#mine .bar", 1);
       await checkRatio('.row[data-rank="1"] .composition', 0.4);
       assert.ok(await p.locator(".board").evaluate((e) => e.scrollWidth <= e.clientWidth));
     }
@@ -196,12 +197,26 @@ const assert = require("node:assert/strict");
       )
     );
     assert.equal(await p.locator(".board:visible").count(), 0);
+    const checkActions = async () => {
+      const buttons = await p
+        .locator("#mine button")
+        .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().top));
+      assert.equal(buttons.length, 2);
+      assert.equal(buttons[0], buttons[1]);
+      assert.ok(await p.locator("#mine .line").evaluate((e) => e.scrollWidth <= e.clientWidth));
+    };
+    await checkActions();
     await tab("查看股息");
     assert.match(
       await p.locator("#mine:visible").textContent(),
       /股息排名.*101[\s\S]*持股股息40.0%[\s\S]*圣殿股息60.0%/
     );
-    await checkRatio("#mine:visible .bar", 4 / 104);
+    for (const width of [320, 375, 712, 1120]) {
+      await p.setViewportSize({ width, height: 860 });
+      await checkActions();
+      await checkRatio("#mine:visible .bar", 1);
+      await checkRatio("#mine:visible .composition", 0.4);
+    }
     await tab("查看资产");
     await p.click("#detail");
     await p.keyboard.press("Escape");
