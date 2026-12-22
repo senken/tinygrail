@@ -88,9 +88,6 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   flex-shrink: 0;
 }
 #tg-rakuen-home-user-actions { flex-direction: column; min-width: 0; }
-#tg-magic-5 { --action-colors: #995adf, #6237b2; }
-#tg-magic-6 { --action-colors: #3599dc, #2858ae; }
-#tg-magic-1 { --action-colors: #e49424, #b45713; }
 #tg-rakuen-home-user-actions .btn {
   background: linear-gradient(108deg, var(--action-colors));
   color: white;

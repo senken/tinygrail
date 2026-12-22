@@ -1,4 +1,4 @@
-import { spells, openMagic } from "@src/modules/quick-magic/index.js";
+import { spells, openMagic, magicIcon } from "@src/modules/quick-magic/index.js";
 import { openRecap } from "../recap.js";
 import { openDuel } from "@src/modules/duel/index.js";
 import { Avatar } from "@src/components/Avatar.jsx";
@@ -172,9 +172,9 @@ export function UserInfoBox(userData) {
         ))}</div>
         <div className="tg-action-row tg-magic-actions flex flex-wrap gap-2">
           {spells.map((spell) => (
-            <button type="button" className="btn btn-xs" id={`tg-magic-${spell.id}`}
+            <button type="button" className="qm-shortcut" id={`tg-magic-${spell.id}`}
               aria-haspopup="dialog" onClick={() => openMagic(spell)}>
-              <span aria-hidden="true">{spell.icon}</span>{spell.name}
+              {magicIcon(spell)}{spell.name}
             </button>
           ))}
         </div>
