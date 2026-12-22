@@ -37,6 +37,8 @@ const assert = require("node:assert/strict");
         Temples: 20000000 - i * 200000,
         LastIndex: [13, 0, 1, 4, 8][i] ?? i + 2,
         Share: 12345.55 * i,
+        StockDividend: 12345.55 * i * ((i % 5) / 10),
+        TempleDividend: 12345.55 * i * (1 - (i % 5) / 10),
       }));
       $.ajax = async (o) => {
         const u = new URL(o.url);
@@ -46,6 +48,7 @@ const assert = require("node:assert/strict");
         else if (path.endsWith("/wealth"))
           Value = {
             Mine: rows[4],
+            MaxDividend: rows[104].Share,
             Funds: { Bids: 450000, Ico: 0, Auctions: 0 },
             Updated: "2026-12-22T04:30:00Z",
             Items: o.data.mineOnly
@@ -89,15 +92,18 @@ const assert = require("node:assert/strict");
     const tab = (t) => p.getByRole("button", { name: t, exact: true }).first().click();
     await tab("番市首富");
     await p.locator('.row[data-rank="1"]').waitFor();
-    const checkScale = async (rank, index, maxIndex) => {
+    const checkRatio = async (selector, expected) => {
       const ratio = await p
-        .locator(`.row[data-rank="${rank}"] .bar`)
+        .locator(selector)
         .evaluate(
           (el) =>
             el.firstElementChild.getBoundingClientRect().width / el.getBoundingClientRect().width
         );
+      assert.ok(Math.abs(ratio - expected) < 0.001);
+    };
+    const checkScale = async (rank, index, maxIndex) => {
       const assets = (i) => 150000000.55 - i * 1200000;
-      assert.ok(Math.abs(ratio - assets(index) / assets(maxIndex)) < 0.001);
+      await checkRatio(`.row[data-rank="${rank}"] .bar`, assets(index) / assets(maxIndex));
     };
     const badges = p.locator(".row .movement");
     assert.deepEqual(
@@ -156,17 +162,40 @@ const assert = require("node:assert/strict");
     await p.waitForSelector('.row[data-rank="1"]');
     assert.match(await p.locator('.row[data-rank="1"]').innerText(), /104/);
     assert.equal(await badges.count(), 0);
-    await checkScale(1, 104, 5);
+    assert.equal(await p.locator(".head span:nth-child(4)").textContent(), "股息构成");
+    for (const width of [1120, 712, 375, 320]) {
+      await p.setViewportSize({ width, height: 860 });
+      await checkRatio('.row[data-rank="1"] .bar', 1);
+      await checkRatio('.row[data-rank="20"] .bar', 85 / 104);
+      await checkRatio("#mine .bar", 4 / 104);
+      await checkRatio('.row[data-rank="1"] .composition', 0.4);
+      assert.ok(await p.locator(".board").evaluate((e) => e.scrollWidth <= e.clientWidth));
+    }
+    assert.match(await p.locator(".ratios").first().textContent(), /40.0%60.0%/);
+    await p.getByPlaceholder("搜索玩家").fill("远山有雾99");
+    await checkRatio('.row[data-rank="6"] .bar', 99 / 104);
+    await p.getByPlaceholder("搜索玩家").fill("");
     await p.click("#locate");
     assert.match(await p.locator("dialog[open]").innerText(), /101/);
+    assert.match(
+      await p.locator("dialog[open]").textContent(),
+      /持股股息40\.0%[\s\S]*19,752\.88[\s\S]*圣殿股息60\.0%[\s\S]*29,629\.32/
+    );
     await p.keyboard.press("Escape");
     await tab("资产排名");
     await p.click("#locate");
-    await p.click('.row[data-rank="2"]');
+    await p.click('.row[data-rank="1"]');
+    assert.match(await p.locator("dialog[open]").textContent(), /持股股息—[\s\S]*圣殿股息—/);
     assert.equal(await p.locator(".lots").count(), 0);
     await p.keyboard.press("Escape");
     await tab("我的资产");
-    await p.waitForSelector("#detail");
+    await tab("查看股息");
+    assert.match(
+      await p.locator("#mine:visible").textContent(),
+      /股息排名.*101[\s\S]*持股股息40.0%[\s\S]*圣殿股息60.0%/
+    );
+    await checkRatio("#mine:visible .bar", 4 / 104);
+    await tab("查看资产");
     await p.click("#detail");
     await p.keyboard.press("Escape");
     await tab("精炼天梯");

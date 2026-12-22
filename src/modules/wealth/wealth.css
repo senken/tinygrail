@@ -328,3 +328,56 @@ dialog {
 .note:empty {
   display: none;
 }
+
+#mine .bar {
+  background: #ffffff24;
+}
+#mine .bar:has(+ .income) .composition {
+  gap: 0;
+}
+.legend.income {
+  grid-template-columns: 1fr 1fr;
+}
+.legend.income > div {
+  display: block;
+  font-size: 13px;
+}
+.legend.income .key {
+  display: inline-flex;
+  margin-right: 6px;
+}
+.ratios {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+.ratios .key {
+  color: var(--muted);
+  font-size: 11px;
+  gap: 3px;
+}
+.ratios .key:before {
+  width: 6px;
+  height: 6px;
+}
+@container wealth (max-width:700px) {
+  .row .income-cell {
+    grid-row: 2;
+    grid-column: 3;
+    align-self: start;
+    margin: 4px 0 0 8%;
+  }
+  .income-cell .bar {
+    margin: 0;
+  }
+  .ratios {
+    margin-top: 2px;
+  }
+  .ratios .key {
+    font-size: 10px;
+  }
+  #mine button {
+    padding: 5px 7px;
+    font-size: 12px;
+  }
+}
