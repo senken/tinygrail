@@ -89,10 +89,18 @@ const assert = require("node:assert/strict");
     const tab = (t) => p.getByRole("button", { name: t, exact: true }).first().click();
     await tab("番市首富");
     await p.locator('.row[data-rank="1"]').waitFor();
-    for (const width of [1120, 375, 320]) {
+    for (const width of [1120, 768, 712, 430, 375, 320]) {
       await p.setViewportSize({ width, height: 860 });
       await p.locator('.row[data-rank="1"]').waitFor();
 
+      const centers = await p.locator(".board-title h2, .board-title button").evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        })
+      );
+      assert.equal(centers.length, 4);
+      assert.ok(Math.max(...centers) - Math.min(...centers) < 1, "榜名、切换与规则按钮同行");
       assert.ok(
         await p
           .locator(".board")
@@ -100,6 +108,9 @@ const assert = require("node:assert/strict");
           .evaluate((e) => e.scrollWidth <= e.clientWidth)
       );
     }
+    await tab("排名规则");
+    await p.getByText("查看时间折价公式").waitFor();
+    await p.click("#close");
     await p.click("#detail");
     await p.getByText(/月白/).first().waitFor();
     await p.click("#how");

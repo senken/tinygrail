@@ -10,11 +10,14 @@ main {
   margin: 12px 0;
   color: var(--ink);
 }
-header {
-  align-items: center;
-  margin-bottom: 12px;
+.toolbar {
   flex-wrap: wrap;
-  gap: 6px;
+}
+.board-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
 }
 #rules {
   margin: 0;
@@ -108,6 +111,18 @@ dialog {
 #body .actions {
   flex-wrap: wrap;
 }
+@container wealth (min-width:701px) and (max-width:800px) {
+  .toolbar {
+    padding: 16px;
+  }
+  .tools label {
+    width: 132px;
+  }
+  .switch button,
+  #rules {
+    padding-inline: 9px;
+  }
+}
 @container wealth (max-width:700px) {
   .person img,
   .fallback {
@@ -136,6 +151,28 @@ dialog {
     width: min(35cqw, 145px);
   }
 }
+@container wealth (max-width:420px) {
+  .board-title {
+    gap: 6px;
+    justify-content: space-between;
+    width: 100%;
+  }
+  .board-title h2 {
+    font-size: 15px;
+  }
+  .board-title h2 span {
+    margin-left: 0;
+    padding: 3px 4px;
+    letter-spacing: 0;
+  }
+  #rules svg {
+    display: none;
+  }
+  .switch button,
+  #rules {
+    padding: 7px 5px;
+  }
+}
 @container wealth (max-width:365px) {
   .person img,
   .fallback {
@@ -144,7 +181,7 @@ dialog {
   }
   .switch button,
   #rules {
-    padding: 6px;
+    padding: 7px 4px;
   }
   .toolbar {
     padding: 12px 9px;
