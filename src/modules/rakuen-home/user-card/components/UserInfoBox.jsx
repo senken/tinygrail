@@ -101,11 +101,6 @@ export function UserInfoBox(userData) {
       onClick: () => {
         if (onHolidayBonus) onHolidayBonus();
       },
-      className: "text-white hover:opacity-90",
-      style: {
-        backgroundImage:
-          "linear-gradient(to right, rgb(236 72 153), rgb(168 85 247), rgb(99 102 241))",
-      },
     },
     {
       id: "tarot-button",
@@ -114,10 +109,6 @@ export function UserInfoBox(userData) {
       show: true,
       onClick: () => {
         if (onTarot) onTarot();
-      },
-      className: "text-white hover:opacity-90",
-      style: {
-        backgroundImage: "linear-gradient(to right, rgb(6 182 212), rgb(37 99 235))",
       },
     },
   ].filter((btn) => btn.show);
@@ -172,12 +163,11 @@ export function UserInfoBox(userData) {
         </div>
       </div>
       <div id="tg-rakuen-home-user-actions" className="flex flex-wrap gap-2 pt-1">
-        {actionButtons.map(({ id, label, onClick, className, icon: Icon, iconProps, style }) => (
+        {actionButtons.map(({ id, label, onClick, icon: Icon, iconProps }) => (
           <button
             id={`tg-rakuen-home-${id}`}
-            className={className ? `btn btn-xs ${className}` : "btn-bgm btn btn-xs"}
+            className="btn btn-xs"
             onClick={onClick}
-            style={style}
           >
             {Icon && <Icon className="h-3.5 w-3.5" {...iconProps} />}
             {label}
