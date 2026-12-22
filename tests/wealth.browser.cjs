@@ -177,7 +177,7 @@ const assert = require("node:assert/strict");
 
     assert.match(await p.locator("#tg-rakuen-home-trade-tab").innerText(), /角色股息1/);
     await p.locator("#tg-rakuen-home-trade-pagination").getByText("2", { exact: true }).click();
-    await p.getByText("角色股息2", { exact: true }).first().waitFor();
+    await p.getByText("#1 -「角色股息2」", { exact: true }).first().waitFor();
     await tab("最高市值");
     await tab("最大涨幅");
     await tab("最大跌幅");

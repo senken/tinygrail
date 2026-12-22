@@ -32,6 +32,7 @@ export function MarketCard({
   children,
 }) {
   const name = item.CharacterName || item.Name;
+  const title = `#${id} -「${name}」`;
   const favorites = getUserFavorites(getCachedUserAssets()?.id).filter((f) =>
     f.characters?.includes(id)
   );
@@ -65,16 +66,18 @@ export function MarketCard({
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1">
-              <span className="truncate text-sm font-bold" title={name}>
-                {name}
+              <span className="min-w-0 break-words text-sm font-bold" title={title}>
+                {title}
               </span>
               <LevelBadge level={level} zeroCount={item.ZeroCount} size="sm" />
             </div>
-            <div className="mt-1 break-words">{subtitle}</div>
-          </div>
-          <div className="shrink-0 text-right">
-            <div className="opacity-70">{label}</div>
-            <div className="mt-0.5 text-base font-bold">{value}</div>
+            <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-1">
+              <div>{subtitle}</div>
+              <div className="ml-auto flex items-baseline gap-1">
+                <span className="opacity-70">{label}</span>
+                <span className="text-sm font-bold">{value}</span>
+              </div>
+            </div>
           </div>
         </div>
         {favorites.length > 0 && (
