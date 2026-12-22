@@ -112,7 +112,8 @@ export function openMagic(initial) {
     quantity,
     preview,
     cast,
-    refreshRows;
+    refreshRows,
+    switchTempleMode;
   openModal("quick-magic", {
     title: "常用魔法",
     size: "xl",
@@ -182,19 +183,59 @@ export function openMagic(initial) {
       for (const update of refreshRows) update();
       updatePreview();
     }
-    async function read(page) {
+    const starTemples = isTemple && spell.id === 1;
+    // The API paginates all temples. Keep both views in the same order and
+    // fetch ahead only until the filtered page and its next row are known.
+    const pageSize = 24;
+    let cache;
+    async function templePage(page, keyword, seq) {
+      if (cache?.keyword !== keyword) {
+        cache = { keyword, all: [], unfilled: [], next: 1 };
+      }
+      const rows = down ? cache.all : cache.unfilled;
+      const end = page * pageSize;
+      while (cache.next && rows.length <= end) {
+        const result = await getUserTemples(0, cache.next, 48, keyword);
+        if (closed || current !== version || seq !== request || !result.success) return result;
+        const { items, totalPages } = result.data;
+        cache.all.push(...items);
+        cache.unfilled.push(...items.filter((row) => row.Assets < row.Sacrifices));
+        cache.next = items.length && cache.next < totalPages ? cache.next + 1 : 0;
+      }
+      return {
+        success: true,
+        data: {
+          items: rows.slice(end - pageSize, end),
+          totalPages: Math.ceil(rows.length / pageSize),
+          more: !!cache.next,
+        },
+      };
+    }
+    if (starTemples)
+      switchTempleMode = () => {
+        clearTimeout(timer);
+        const title = down ? "降塔圣殿" : "充能圣殿";
+        group.querySelector("b").textContent = title;
+        input.setAttribute("aria-label", "搜索" + title);
+        const rows = down ? cache?.all : cache?.unfilled;
+        const index = temple ? rows?.indexOf(temple) : -1;
+        read(index >= 0 ? Math.floor(index / pageSize) + 1 : 1, true);
+      };
+    async function read(page, keepSelection = false) {
       if (closed || current !== version) return;
-      if (isTemple ? temple : other) clearSelection();
+      if (!keepSelection && (isTemple ? temple : other)) clearSelection();
       const seq = ++request;
       const keyword = input.value.trim().replace(/^#/, "");
       list.textContent = "读取中…";
       pager.replaceChildren();
       const searching = !isTemple && keyword;
-      const result = await (isTemple
-        ? getUserTemples(0, page, 24, keyword)
-        : searching
-          ? searchCharacter(keyword)
-          : getUserCharas(0, page, 24));
+      const result = await (starTemples
+        ? templePage(page, keyword, seq)
+        : isTemple
+          ? getUserTemples(0, page, 24, keyword)
+          : searching
+            ? searchCharacter(keyword)
+            : getUserCharas(0, page, 24));
       if (closed || current !== version || seq !== request) return;
       if (!result.success) {
         list.replaceChildren(
@@ -204,7 +245,11 @@ export function openMagic(initial) {
         return;
       }
       const rows = searching ? result.data : result.data.items;
-      list.textContent = rows.length ? "" : "没有匹配的角色";
+      list.textContent = rows.length
+        ? ""
+        : starTemples && !down
+          ? "没有匹配的未充满圣殿"
+          : "没有匹配的角色";
       list.scrollTop = 0;
       const missing = new Map();
       for (const row of rows) {
@@ -255,7 +300,7 @@ export function openMagic(initial) {
           next = button("下一页", () => read(page + 1));
         prev.disabled = page <= 1;
         next.disabled = page >= pages;
-        pager.append(prev, `${page} / ${pages}`, next);
+        pager.append(prev, result.data.more ? `第 ${page} 页` : `${page} / ${pages}`, next);
       }
     }
     input.oninput = () => {
@@ -370,9 +415,9 @@ export function openMagic(initial) {
         description.textContent = down
           ? "消耗其他角色的可用持股，降低圣殿资产上限。超出新上限的资产也会扣除。"
           : spell.help;
-        groups.querySelector("b").textContent = down ? "降塔圣殿" : "充能圣殿";
         cast.textContent = down ? "降塔 · 星光碎片 × 1" : "使用星光碎片 × 1";
         if (temple && reason(temple, true)) temple = null;
+        switchTempleMode();
         for (const update of refreshRows) update();
         updatePreview();
       };
