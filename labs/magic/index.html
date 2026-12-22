@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>小圣杯 · 常用魔法试玩</title>
+  <link rel="stylesheet" href="style.css" />
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="cube" viewBox="0 0 24 24">
+      <path
+        d="M12 2 22 7.5V17L12 22 2 17V7.5Z M2 7.5 12 13 22 7.5 M12 13V22 M7 5 17 10.3V19.5 M2 12.3 12 17.5 22 12.3"
+      />
+    </symbol>
+    <symbol id="guide" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10" />
+      <path d="m17 6-3 8-7 4 3-8zM10 10l4 4" />
+    </symbol>
+    <symbol id="star" viewBox="0 0 24 24">
+      <path
+        d="M9 4Q10 13 17 14Q10 15 9 23Q8 15 1 14Q8 13 9 4ZM18 1Q18 6 23 7Q18 7 18 12Q17 7 13 7Q17 6 18 1Z"
+      />
+    </symbol>
+  </svg>
+  <main>
+    <header>
+      <strong>♜ 小圣杯</strong><small>本地试玩 · 模拟数据</small
+      ><button id="reset">重置数据</button>
+    </header>
+    <section id="tg-rakuen-home-user-info-box">
+      <div class="profile">
+        <span>杯</span>
+        <div><b>圣殿旅行者</b> <small> [股息预测]</small><br /><strong>₵ 1,280,645.50</strong></div>
+      </div>
+      <div class="actions">
+        <div class="old">
+          <span>⚄ 开始对战</span><span>签到奖励</span><span>收藏夹</span><span>塔罗占卜</span>
+        </div>
+        <nav id="shortcuts"></nav>
+      </div>
+    </section>
+    <h2>我的圣殿</h2>
+    <div id="gallery"></div>
+    <h2>魔法记录</h2>
+    <section id="history" aria-live="polite">
+      点击「开始对战」下方的魔法按钮试玩。仅三个魔法入口可用。
+    </section>
+  </main>
+  <dialog aria-labelledby="title">
+    <header>
+      <strong id="title"></strong><small>模拟施法</small
+      ><button id="close" aria-label="关闭">×</button>
+    </header>
+    <nav id="tabs"></nav>
+    <p id="description"></p>
+    <div id="options"></div>
+    <footer>
+      <div id="preview" aria-live="polite"></div>
+      <button id="cast"></button>
+    </footer>
+  </dialog>
+  <script src="magic.js"></script>
+</html>
