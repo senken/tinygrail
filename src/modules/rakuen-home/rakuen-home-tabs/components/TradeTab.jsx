@@ -12,7 +12,7 @@ export function TradeTab() {
   const container = (
     <div
       id="tg-rakuen-home-trade-tab"
-      className="tg-bg-content tg-border-card my-2 rounded-xl p-3 shadow-sm transition-shadow hover:shadow-md"
+      className="tg-bg-content tg-border-card my-2 rounded-xl p-3 shadow-sm"
     />
   );
 
@@ -40,9 +40,7 @@ export function TradeTab() {
           id="tg-rakuen-home-trade-header"
           className="mb-3 flex flex-wrap items-center justify-between gap-2"
         >
-          <div className="text-sm font-semibold">
-            / {option.value === "rate" ? "角色每股股息" : option.label}
-          </div>
+          <div className="text-sm font-semibold">交易榜单 · TOP 100</div>
           <SegmentedControl
             options={tradeOptions}
             value={option.value}
@@ -72,51 +70,21 @@ export function TradeTab() {
         const gridContainer = (
           <div id="tg-rakuen-home-trade-content" className="flex w-full flex-col gap-4" />
         );
-        const gridDiv = <div id="tg-rakuen-home-trade-list" className="grid w-full" />;
+        const gridDiv = <div id="tg-rakuen-home-trade-list" className="tg-market-grid w-full" />;
         const paginationDiv = (
           <div id="tg-rakuen-home-trade-pagination" className="flex w-full justify-center" />
         );
 
-        // 渲染函数
-        const renderItems = (cols) => {
-          gridDiv.innerHTML = "";
-          gridDiv.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-          gridDiv.style.gap = "0px";
-
-          data.forEach((item, index) => {
-            const pageSize = 20;
-            const currentRank = (currentPage - 1) * pageSize + index + 1;
-
-            const characterItem = (
-              <CharacterRankItem item={item} rank={currentRank} onClick={openCharacterBoxModal} />
-            );
-
-            gridDiv.appendChild(characterItem);
-          });
-        };
-
-        // 计算列数
-        const calculateColumns = (width) => {
-          const minCellWidth = 200;
-          const gap = 0;
-
-          // 计算可以容纳的最大列数
-          let cols = Math.floor((width + gap) / (minCellWidth + gap));
-
-          // 20的因数
-          const divisors = [20, 10, 5, 4, 2, 1];
-          for (const divisor of divisors) {
-            if (cols >= divisor) {
-              return divisor;
-            }
-          }
-          return 1;
-        };
-
-        // 初始渲染
-        const initialCols = calculateColumns(gridContainer.offsetWidth || 800);
-        renderItems(initialCols);
-
+        data.forEach((item, index) =>
+          gridDiv.appendChild(
+            <CharacterRankItem
+              item={item}
+              rank={(currentPage - 1) * 20 + index + 1}
+              sort={option.value}
+              onClick={openCharacterBoxModal}
+            />
+          )
+        );
         gridContainer.appendChild(gridDiv);
 
         // 添加分页
@@ -128,17 +96,6 @@ export function TradeTab() {
           paginationDiv.appendChild(pagination);
           gridContainer.appendChild(paginationDiv);
         }
-
-        // 使用ResizeObserver监听容器宽度变化
-        const observer = new ResizeObserver((entries) => {
-          for (const entry of entries) {
-            const width = entry.contentRect.width;
-            const newCols = calculateColumns(width);
-            renderItems(newCols);
-          }
-        });
-
-        observer.observe(gridContainer);
 
         return gridContainer;
       };
