@@ -153,12 +153,15 @@ export function UserInfoBox(userData) {
           </div>
           <button
             id="tg-rakuen-home-balance"
-            className="flex items-center gap-0.5 border-none bg-transparent p-0 text-xs font-medium opacity-60 transition-opacity hover:opacity-80"
+            className="flex max-w-full flex-wrap items-center border-none bg-transparent p-0 text-xs font-medium"
             onClick={onToggleAbbreviate}
             title={abbreviateBalance ? "显示完整金额" : "显示缩略金额"}
           >
-            <span>余额：{formatCurrency(balance, "₵", 2, abbreviateBalance)}</span>
-            <ArrowRightLeftIcon className="h-3 w-3" />
+            <span>余额：</span>
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <strong>{formatCurrency(balance, "₵", 2, abbreviateBalance)}</strong>
+              <ArrowRightLeftIcon className="h-3 w-3 shrink-0" />
+            </span>
           </button>
         </div>
       </div>
