@@ -32,6 +32,7 @@ export function UserTinygrailHeader({
   avatar,
   state,
   bgClassName = "",
+  onLogout,
   onRedPacketLogClick,
   onSendRedPacketClick,
   onTradeHistoryClick,
@@ -64,7 +65,7 @@ export function UserTinygrailHeader({
     <div id="tg-user-tinygrail-header" className={`pt-1 ${bgClassName}`}>
       <div className="mx-auto">
         {/* 头像 */}
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             <Avatar
               src={avatar}
@@ -94,7 +95,16 @@ export function UserTinygrailHeader({
             >
               红包记录
             </button>
-            {!isSelf && (
+            {onLogout && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs rounded-full text-error"
+                onClick={onLogout}
+              >
+                退出登录
+              </button>
+            )}
+            {!isSelf && !onLogout && (
               <button
                 className="btn-bgm btn btn-outline btn-xs rounded-full"
                 onClick={onSendRedPacketClick}

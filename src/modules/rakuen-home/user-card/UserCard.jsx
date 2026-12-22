@@ -106,10 +106,9 @@ export function UserCard() {
             onBonus={handleDailyBonus}
             onShareBonus={handleWeeklyBonus}
             onHolidayBonus={handleHolidayBonus}
-            onLogout={handleLogout}
             onShareBonusTest={handleShareBonusTest}
             onAvatarClick={() => {
-              openUserTinygrailModal(name);
+              openUserTinygrailModal(name, { onLogout: handleLogout });
             }}
             onToggleAbbreviate={() => {
               setState({ abbreviateBalance: !abbreviateBalance });
@@ -185,9 +184,9 @@ export function UserCard() {
 
   /**
    * 确认退出成功后显示手动授权入口
-   * @returns {Promise<void>} 退出确认弹窗已打开
+   * @param {Function} onSuccess 退出成功后关闭个人资产弹窗
    */
-  const handleLogout = async () => {
+  const handleLogout = (onSuccess) => {
     openConfirmModal({
       title: "退出登录",
       message: "确定要退出登录吗？",
@@ -195,6 +194,7 @@ export function UserCard() {
       onConfirm: async () => {
         const result = await logout();
         if (result.success) {
+          onSuccess();
           setState({ authorized: false, assetsError: { unauthorized: true } });
         }
       },

@@ -6,7 +6,7 @@ import { GMTradeHistory } from "@src/modules/gm-trade-history/GMTradeHistory.jsx
 import { openTempleModal } from "@src/modules/temple-detail/TempleDetail.jsx";
 import { getUserAssetsWithSync } from "@src/services/userAssetsSync.js";
 import { createMountedComponentWithStore } from "@src/utils/createMountedComponentWithStore.js";
-import { openConfirmModal, openModal } from "@src/utils/modalManager.js";
+import { closeModal, openConfirmModal, openModal } from "@src/utils/modalManager.js";
 import { createRequestManager } from "@src/utils/requestManager.js";
 import { scrollToTop } from "@src/utils/scroll.js";
 import { showError, showSuccess } from "@src/utils/toastManager.jsx";
@@ -36,6 +36,7 @@ function createUserTinygrailModal({
   modalId = null,
   bgClassName = "",
   homeAssets = null,
+  onLogout,
 }) {
   // 创建标题容器
   const titleContainer = <div />;
@@ -168,6 +169,7 @@ function createUserTinygrailModal({
               },
             })
           }
+          onLogout={onLogout}
           onTradeHistoryClick={() => handleTradeHistoryClick(id, nickname)}
           onBanClick={handleBanClick}
           onUnbanClick={handleUnbanClick}
@@ -432,7 +434,7 @@ export function UserTinygrail(props) {
  * 打开用户小圣杯弹窗
  * @param {string} username - 用户名
  */
-export function openUserTinygrailModal(username) {
+export function openUserTinygrailModal(username, { onLogout } = {}) {
   if (!username) {
     showError("用户名不能为空");
     return;
@@ -444,6 +446,7 @@ export function openUserTinygrailModal(username) {
     username,
     stickyTop: "0",
     modalId,
+    onLogout: onLogout ? () => onLogout(() => closeModal(modalId)) : undefined,
     bgClassName: "bg-base-100",
   });
 
