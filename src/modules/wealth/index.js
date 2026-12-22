@@ -83,7 +83,6 @@ export function createWealth(mineOnly = false, openProfile) {
     generation = 0;
   const self = (p) => me && me.assetRank === p.assetRank;
   const stamp = () => new Date(updated).toLocaleString("zh-CN", { hour12: false });
-  $("header").hidden = mineOnly;
   function overview() {
     $("#mine").hidden = !me;
     $("#locate").hidden = !me;

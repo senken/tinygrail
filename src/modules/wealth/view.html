@@ -1,21 +1,21 @@
 <main>
-  <header>
-    <div class="switch" role="group" aria-label="排名方式">
-      <button data-sort="assets" aria-pressed="true">资产排名</button>
-      <button data-sort="dividend" aria-pressed="false">最高股息</button>
-    </div>
-    <button id="rules">
-      <svg viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="9" />
-        <path d="M9 9a3 3 0 1 1 4 2.83Q12 12.2 12 14M12 17v.1" /></svg
-      >排名规则
-    </button>
-  </header>
   <div id="message" role="status"></div>
   <section hidden id="mine" aria-label="我的资产"></section>
   <section hidden class="board">
     <div class="toolbar">
-      <h2>财富榜 <span>TOP 100</span></h2>
+      <div class="board-title">
+        <h2>财富榜 <span>TOP 100</span></h2>
+        <div class="switch" role="group" aria-label="排名方式">
+          <button data-sort="assets" aria-pressed="true">资产排名</button>
+          <button data-sort="dividend" aria-pressed="false">最高股息</button>
+        </div>
+        <button id="rules">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9 9a3 3 0 1 1 4 2.83Q12 12.2 12 14M12 17v.1" /></svg
+          >排名规则
+        </button>
+      </div>
       <div class="tools">
         <label
           ><svg viewBox="0 0 24 24">
