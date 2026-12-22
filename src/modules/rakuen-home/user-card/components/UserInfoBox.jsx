@@ -1,3 +1,4 @@
+import { spells, openMagic } from "@src/modules/quick-magic/index.js";
 import { openRecap } from "../recap.js";
 import { openDuel } from "@src/modules/duel/index.js";
 import { Avatar } from "@src/components/Avatar.jsx";
@@ -159,7 +160,7 @@ export function UserInfoBox(userData) {
         </div>
       </div>
       <div id="tg-rakuen-home-user-actions" className="flex flex-wrap gap-2 pt-1">
-        {actionButtons.map(({ id, label, onClick, icon: Icon, iconProps }) => (
+        <div className="tg-action-row flex flex-wrap gap-2">{actionButtons.map(({ id, label, onClick, icon: Icon, iconProps }) => (
           <button
             id={`tg-rakuen-home-${id}`}
             className="btn btn-xs"
@@ -168,7 +169,15 @@ export function UserInfoBox(userData) {
             {Icon && <Icon className="h-3.5 w-3.5" {...iconProps} />}
             {label}
           </button>
-        ))}
+        ))}</div>
+        <div className="tg-action-row tg-magic-actions flex flex-wrap gap-2">
+          {spells.map((spell) => (
+            <button type="button" className="btn btn-xs" id={`tg-magic-${spell.id}`}
+              aria-haspopup="dialog" onClick={() => openMagic(spell)}>
+              <span aria-hidden="true">{spell.icon}</span>{spell.name}
+            </button>
+          ))}
+        </div>
       </div>
       <button type="button" id="tg-rakuen-home-recap" aria-haspopup="dialog" onClick={openRecap}>
         年度回顾 <span aria-hidden="true">›</span>
