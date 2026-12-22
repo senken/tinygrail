@@ -108,7 +108,7 @@ export function UserInfoBox(userData) {
       className="tg-bg-content tg-border-card my-2 flex flex-wrap items-center gap-2 rounded-xl p-3 shadow-sm transition-shadow hover:shadow-md"
       data-name={name}
     >
-      <div id="tg-rakuen-home-user-info" className="mr-auto flex min-w-0 items-center gap-3">
+      <div id="tg-rakuen-home-user-info" className="flex min-w-0 items-center gap-3">
         <Avatar
           src={avatar}
           alt={nickname}
@@ -116,18 +116,18 @@ export function UserInfoBox(userData) {
           rank={lastIndex > 0 ? lastIndex : null}
         />
         <div className="min-w-0">
-          <div className="mb-1 flex flex-wrap items-center gap-2">
+          <div className="mb-1 flex items-center gap-2">
             <a
               target="_blank"
               href={`/user/${name}`}
               className="tg-link inline-flex items-center gap-1 text-sm font-semibold transition-colors"
             >
-              <span>{nickname}</span>
+              <span className="truncate" title={nickname}>{nickname}</span>
               <SquareArrowOutUpRightIcon className="h-3.5 w-3.5 flex-shrink-0" />
             </a>
             <button
               id="tg-rakuen-home-test-button"
-              className="tg-link cursor-pointer border-none bg-none p-0 text-xs text-gray-500 transition-colors"
+              className="tg-link shrink-0 cursor-pointer whitespace-nowrap border-none bg-none p-0 text-xs text-gray-500 transition-colors"
               onClick={onShareBonusTest}
             >
               [股息预测]
