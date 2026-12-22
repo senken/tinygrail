@@ -47,21 +47,24 @@ const assert = require("node:assert/strict");
           };
         else if (path.endsWith("/chara/list")) Value = [{ Id: 11, Icon }];
         else if (path.endsWith("/temple/0/1/48") || path.endsWith("/temple/0/2/48")) {
-          const full = { ...temple, Name: "满塔", CharacterId: 55, Assets: 1000 };
-          Value =
-            new URL(o.url).searchParams.get("keyword") === "满塔"
-              ? { TotalPages: 1, Items: [full] }
-              : { TotalPages: 2, Items: path.endsWith("/1/48") ? [full] : [temple] };
-        } else if (path.includes("user/temple/"))
-          Value = {
-            TotalPages: 2,
-            Items: [
-              temple,
-              { ...temple, CharacterId: 33, Assets: 4 },
-              { ...temple, CharacterId: 55, Assets: 1000, Level: 0 },
-            ],
-          };
-        else if (path.includes("user/chara/")) Value = { TotalPages: 1, Items: [person] };
+          const full = { ...temple, Name: "满塔", CharacterId: 55, Assets: 1000, Level: 0 };
+          const keyword = new URL(o.url).searchParams.get("keyword");
+          const edges = [9, 10, 99, 100].map((Assets) => ({
+            ...temple,
+            CharacterId: 100 + Assets,
+            Assets,
+            Name: "边界" + Assets,
+          }));
+          edges.push({ ...temple, CharacterId: 88, CharacterLevel: 0, Name: "零级角色" });
+          const valid = Array.from({ length: 24 }, (_, i) => ({
+            ...temple,
+            CharacterId: 2000 + i,
+            Name: "圣殿" + i,
+          }));
+          Value = keyword
+            ? { TotalPages: 1, Items: keyword === "满塔" ? [full] : edges }
+            : { TotalPages: 2, Items: path.endsWith("/1/48") ? [full] : [...valid, temple] };
+        } else if (path.includes("user/chara/")) Value = { TotalPages: 1, Items: [person] };
         else if (path.includes("search/character")) Value = [{ ...person, Id: 44, Name: "月光" }];
         else if (path.includes("/magic/")) {
           if (path.endsWith("/guidepost/11/22"))
@@ -120,7 +123,9 @@ const assert = require("node:assert/strict");
         )
     );
     await first.click();
-    assert(await p.locator(".qm-group").first().locator(".qm-row").last().isDisabled());
+    const temples = p.locator(".qm-group").first().locator(".qm-row");
+    assert.equal(await temples.count(), 24);
+    assert.equal(await temples.filter({ hasText: "满塔" }).count(), 0);
     await second.click();
     await p.getByText("下一页", { exact: true }).click();
     assert(await cast.isDisabled());
@@ -136,10 +141,18 @@ const assert = require("node:assert/strict");
     await cast.click();
     await p.locator(".qm-result").filter({ hasText: "获得" }).waitFor();
     assert.match(await p.innerText(".qm-6"), /剩余 3/);
+    const filter = p.locator(".qm-group").first().locator("input");
+    await filter.fill("边界");
+    await temples.filter({ hasText: "边界100" }).waitFor();
+    assert.equal(await temples.count(), 1);
+    await filter.fill("满塔");
+    await p.getByText("没有符合条件的圣殿").waitFor();
+    await filter.blur();
     await p.keyboard.press("Escape");
     await p.setViewportSize({ width: 360, height: 740 });
     await checkButtons();
     await p.click("#tg-magic-1");
+    await p.getByText("下一页", { exact: true }).click();
     await first.click();
     await second.click();
     const mode = p.getByRole("checkbox", { name: "降塔" });
@@ -156,12 +169,14 @@ const assert = require("node:assert/strict");
     );
     await cast.click();
     await p.locator(".qm-result").waitFor();
+    await p.getByText("下一页", { exact: true }).click();
     await first.click();
     await second.click();
     await p.fill('[aria-label="消耗股数"]', "16");
     await mode.check();
     assert.match(await p.innerText(".qm-footer"), /资产上限 1000 → 996/);
     const full = p.locator(".qm-row").filter({ hasText: "满塔" });
+    await p.getByText("上一页", { exact: true }).click();
     await full.click();
     assert.match(await p.innerText(".qm-footer"), /资产上限 1000 → 996\s*当前资产 1000 → 996/);
     await mode.uncheck();
@@ -181,11 +196,22 @@ const assert = require("node:assert/strict");
     await mode.check();
     await full.waitFor();
     await p.click(".qm-5");
+    await filter.fill("边界");
+    await temples.filter({ hasText: "边界100" }).waitFor();
+    assert.equal(await temples.count(), 4);
+    assert.deepEqual(await temples.locator("strong").allTextContents(), [
+      "边界10",
+      "边界99",
+      "边界100",
+      "零级角色",
+    ]);
+    await filter.fill("");
+    await p.getByText("下一页", { exact: true }).click();
     await first.click();
     await cast.click();
     await p.locator(".qm-result").waitFor({ state: "attached" });
     assert.deepEqual(await p.evaluate(() => casts), [
-      "/api/magic/guidepost/11/44",
+      "/api/magic/guidepost/2000/44",
       "/api/magic/stardust/22/11/127/false",
       "/api/magic/stardust2/22/55/124/false",
       "/api/magic/chaos/11",

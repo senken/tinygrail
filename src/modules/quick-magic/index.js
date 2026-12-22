@@ -141,13 +141,8 @@ export function openMagic(initial) {
   }
   function reason(row, isTemple) {
     if (isTemple) {
-      if (spell.cost) {
-        if (row.Level <= 0 || row.Assets < spell.cost) return "资产或圣殿等级不足";
-        if (spell.id === 6 && row.CharacterLevel < 1) return "角色等级不足";
-      } else {
-        if (row.Sacrifices < 500) return "献祭不足 500";
-        if (!down && row.Assets >= row.Sacrifices) return "已充满";
-      }
+      if (!spell.cost && row.Sacrifices < 500) return "献祭不足 500";
+      if (!spell.cost && !down && row.Assets >= row.Sacrifices) return "已充满";
     } else if (spell.id === 1) {
       if (!row.UserAmount) return "无可用持股";
       if (temple?.CharacterId === row.Id) return "请选择其他角色的持股";
@@ -184,22 +179,28 @@ export function openMagic(initial) {
       updatePreview();
     }
     const starTemples = isTemple && spell.id === 1;
+    function matchesTemple(row) {
+      if (starTemples) return row.Assets < row.Sacrifices;
+      return (
+        row.Level > 0 && row.Assets >= spell.cost && (spell.id !== 6 || row.CharacterLevel >= 1)
+      );
+    }
     // The API paginates all temples. Keep both views in the same order and
     // fetch ahead only until the filtered page and its next row are known.
     const pageSize = 24;
     let cache;
     async function templePage(page, keyword, seq) {
       if (cache?.keyword !== keyword) {
-        cache = { keyword, all: [], unfilled: [], next: 1 };
+        cache = { keyword, all: [], filtered: [], next: 1 };
       }
-      const rows = down ? cache.all : cache.unfilled;
+      const rows = down ? cache.all : cache.filtered;
       const end = page * pageSize;
       while (cache.next && rows.length <= end) {
         const result = await getUserTemples(0, cache.next, 48, keyword);
         if (closed || current !== version || seq !== request || !result.success) return result;
         const { items, totalPages } = result.data;
-        cache.all.push(...items);
-        cache.unfilled.push(...items.filter((row) => row.Assets < row.Sacrifices));
+        if (starTemples) cache.all.push(...items);
+        cache.filtered.push(...items.filter(matchesTemple));
         cache.next = items.length && cache.next < totalPages ? cache.next + 1 : 0;
       }
       return {
@@ -217,7 +218,7 @@ export function openMagic(initial) {
         const title = down ? "降塔圣殿" : "充能圣殿";
         group.querySelector("b").textContent = title;
         input.setAttribute("aria-label", "搜索" + title);
-        const rows = down ? cache?.all : cache?.unfilled;
+        const rows = down ? cache?.all : cache?.filtered;
         const index = temple ? rows?.indexOf(temple) : -1;
         read(index >= 0 ? Math.floor(index / pageSize) + 1 : 1, true);
       };
@@ -229,13 +230,11 @@ export function openMagic(initial) {
       list.textContent = "读取中…";
       pager.replaceChildren();
       const searching = !isTemple && keyword;
-      const result = await (starTemples
+      const result = await (isTemple
         ? templePage(page, keyword, seq)
-        : isTemple
-          ? getUserTemples(0, page, 24, keyword)
-          : searching
-            ? searchCharacter(keyword)
-            : getUserCharas(0, page, 24));
+        : searching
+          ? searchCharacter(keyword)
+          : getUserCharas(0, page, 24));
       if (closed || current !== version || seq !== request) return;
       if (!result.success) {
         list.replaceChildren(
@@ -249,7 +248,9 @@ export function openMagic(initial) {
         ? ""
         : starTemples && !down
           ? "没有匹配的未充满圣殿"
-          : "没有匹配的角色";
+          : isTemple
+            ? "没有符合条件的圣殿"
+            : "没有匹配的角色";
       list.scrollTop = 0;
       const missing = new Map();
       for (const row of rows) {
