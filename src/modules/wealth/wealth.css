@@ -279,7 +279,6 @@ dialog {
     .row:hover,
     .row.self,
     .row:focus-visible,
-    .switch [aria-pressed="true"],
     #locate,
     .actions button,
     nav button:hover
@@ -287,7 +286,7 @@ dialog {
   background: #343950;
 }
 :host-context(html[data-theme="dark"])
-  :is(.yield, .place, .delta, .switch button, #body p, #body details) {
+  :is(.yield, .place, .delta, .switch [aria-pressed="false"], #body p, #body details) {
   color: #c7cbe0;
 }
 :host-context(html[data-theme="dark"]) .switch [aria-pressed="true"] {
