@@ -24,9 +24,9 @@ const assert = require("node:assert/strict");
     });
     await p.evaluate(() => {
       const Items = Array.from({ length: 25 }, (_, i) => ({
-        Id: i + 1,
-        CharacterId: i + 1,
-        Name: ["星野千夏", "非常非常长的角色名字测试", "月白"][i % 3],
+        Id: i + 3589,
+        CharacterId: i + 3589,
+        Name: ["梅德尔", "非常非常长的角色名字测试", "梅德尔"][i % 3],
         Icon: "",
         Level: 3,
         MarketValue: 98765432,
@@ -46,10 +46,12 @@ const assert = require("node:assert/strict");
         const path = new URL(url).pathname;
         let Value;
         if (path.includes("user/assets")) Value = { Id: 1, Name: "test", Nickname: "测试" };
-        else if (/chara\/(mvc|mrc|mvi)\//.test(path)) Value = Items;
+        else if (path.includes("chara/mvi/"))
+          Value = Items.map((row, i) => ({ ...row, Id: i + 1 }));
+        else if (/chara\/(mvc|mrc)\//.test(path)) Value = Items;
         else if (path.includes("chara/user/chara")) Value = { Items };
         else if (path.includes("auction/list"))
-          Value = [{ CharacterId: 1, Price: 95, Amount: 300, Type: 980, State: 5 }];
+          Value = [{ CharacterId: 3589, Price: 95, Amount: 300, Type: 980, State: 5 }];
         else if (path.includes("delist/chara"))
           Value = { Items: Items.map((row, i) => ({ ...row, Level: 0, ZeroCount: 3 - (i % 3) })) };
         else return { State: 1, Message: "test" };
@@ -69,6 +71,10 @@ const assert = require("node:assert/strict");
     ]) {
       await tab(name);
       await cards.first().getByText(expected).first().waitFor();
+      for (const index of [0, 2]) {
+        const title = "#" + (3589 + index) + " -「梅德尔」";
+        assert.equal(await cards.nth(index).getByTitle(title).textContent(), title);
+      }
       if (name === "ICO") {
         assert.match(await cards.first().innerText(), /差 2 人/);
         assert.match(await cards.nth(1).innerText(), /人数已达标/);
