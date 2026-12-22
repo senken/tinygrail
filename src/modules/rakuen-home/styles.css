@@ -86,7 +86,7 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
 #tg-rakuen-home-user-info #tg-user-avatar {
   flex-shrink: 0;
 }
-#tg-rakuen-home-user-actions .btn {
+#tg-rakuen-home-user-info-box .btn {
   background: linear-gradient(108deg, var(--action-colors));
   color: white;
   border: 0;
@@ -96,14 +96,14 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
   text-shadow: 0 1px 2px #07132e55;
   transition: filter 150ms, box-shadow 150ms;
 }
-#tg-rakuen-home-user-actions .btn:hover {
+#tg-rakuen-home-user-info-box .btn:hover {
   filter: brightness(1.12);
   box-shadow: inset 0 0 0 1px #ffffff70, 0 2px 6px #030d2659;
 }
-#tg-rakuen-home-user-actions .btn:active {
+#tg-rakuen-home-user-info-box .btn:active {
   filter: brightness(0.9);
 }
-#tg-rakuen-home-user-actions .btn:focus-visible {
+#tg-rakuen-home-user-info-box .btn:focus-visible {
   outline: 2px solid #fff4d8;
   outline-offset: 2px;
 }
@@ -120,6 +120,8 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
 }
 #tg-rakuen-home-balance-log-button {
   --action-colors: #0cc3ae, #008691 44%, #00537e;
+  padding-inline: 7px;
+  gap: 4px;
 }
 #tg-rakuen-home-favorite-button {
   --action-colors: #25acf3, #2866dc 44%, #4335b9;
@@ -178,10 +180,33 @@ html[data-theme="dark"]::-webkit-scrollbar-thumb:hover {
     height: 30px;
   }
 }
+@container (max-width: 460px) {
+  #tg-rakuen-home-user-info {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: center;
+    row-gap: 6px;
+  }
+  #tg-rakuen-home-user-info .tg-account-info {
+    display: contents;
+  }
+  #tg-rakuen-home-user-info .tg-balance-row {
+    grid-column: 1 / -1;
+  }
+}
 @container (max-width: 374px) {
+  #tg-rakuen-home-user-info .tg-balance-row {
+    column-gap: 4px;
+  }
+  #tg-rakuen-home-balance-log-button svg {
+    display: none;
+  }
   #tg-rakuen-home-user-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #tg-rakuen-home-user-actions:has(> :nth-child(3):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @container (max-width: 360px) {

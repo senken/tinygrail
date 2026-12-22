@@ -75,15 +75,6 @@ export function UserInfoBox(userData) {
       },
     },
     {
-      id: "balance-log-button",
-      label: "资金日志",
-      icon: ClipboardClockIcon,
-      show: true,
-      onClick: () => {
-        if (onBalanceLog) onBalanceLog();
-      },
-    },
-    {
       id: "favorite-button",
       label: "收藏夹",
       icon: StarIcon,
@@ -126,7 +117,7 @@ export function UserInfoBox(userData) {
           onClick={onAvatarClick}
           rank={lastIndex > 0 ? lastIndex : null}
         />
-        <div className="min-w-0">
+        <div className="tg-account-info min-w-0">
           <div className="mb-1 flex flex-wrap items-center gap-2">
             <a
               target="_blank"
@@ -151,18 +142,29 @@ export function UserInfoBox(userData) {
               [股息预测]
             </button>
           </div>
-          <button
-            id="tg-rakuen-home-balance"
-            className="flex max-w-full flex-wrap items-center border-none bg-transparent p-0 text-xs font-medium"
-            onClick={onToggleAbbreviate}
-            title={abbreviateBalance ? "显示完整金额" : "显示缩略金额"}
-          >
-            <span>余额：</span>
-            <span className="inline-flex min-w-0 items-center gap-1">
+          <div className="tg-balance-row flex flex-wrap items-center gap-x-2 gap-y-1">
+            <button
+              type="button"
+              id="tg-rakuen-home-balance-log-button"
+              className="btn btn-xs"
+              title="查看资金日志"
+              aria-haspopup="dialog"
+              onClick={onBalanceLog}
+            >
+              <ClipboardClockIcon className="h-3.5 w-3.5" />
+              资金余额
+            </button>
+            <button
+              type="button"
+              id="tg-rakuen-home-balance"
+              className="flex min-w-0 items-center gap-1 border-none bg-transparent p-0"
+              onClick={onToggleAbbreviate}
+              title={abbreviateBalance ? "显示完整金额" : "显示缩略金额"}
+            >
               <strong>{formatCurrency(balance, "₵", 2, abbreviateBalance)}</strong>
               <ArrowRightLeftIcon className="h-3 w-3 shrink-0" />
-            </span>
-          </button>
+            </button>
+          </div>
         </div>
       </div>
       <div id="tg-rakuen-home-user-actions" className="flex flex-wrap gap-2 pt-1">
