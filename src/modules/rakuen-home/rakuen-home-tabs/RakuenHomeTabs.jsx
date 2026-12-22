@@ -22,6 +22,7 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
   let activeKey = "home";
   let username;
   let assetsTab = null;
+  let wealth = null;
   let duelTab = null;
   let duelEnabled = false;
   let size = "large";
@@ -61,7 +62,7 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
     {
       key: "wealth",
       label: "番市首富",
-      component: () => (tabContents.wealth ??= createWealth(false, openUserTinygrailModal)),
+      component: () => null,
     },
     {
       key: "refine",
@@ -114,7 +115,8 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
   const render = () => {
     // 登录状态异步返回，按 key 保留当前页，避免插入标签后切错页面。
     const items = tabItems.filter(item => item.key === "duel" ? duelEnabled : item.key !== "assets" || username);
-    if (activeKey !== "wealth") delete tabContents.wealth;
+    const showWealth = activeKey === "wealth" || activeKey === "assets";
+    if (!showWealth) wealth = null;
     if (activeKey !== "duel" && duelTab) {
       duelTab.destroy();
       duelTab = null;
@@ -140,6 +142,10 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
         onIconClick={onSearchClick}
       />
     );
+    if (showWealth) {
+      wealth ??= createWealth(openUserTinygrailModal);
+      tabs.querySelector("#tg-tabs-content").prepend(wealth.showPage(activeKey));
+    }
     container.appendChild(tabs);
     // Rebuilding the tab strip resets horizontal scrolling on phones.
     const active = tabs.querySelector("#tg-tabs-nav button.bgm-border-color");
@@ -167,7 +173,7 @@ export function RakuenHomeTabs({ searchIcon, onSearchClick }) {
       const nextEnabled = !!(nextUsername && duel?.enabled);
       if (username === nextUsername && duelEnabled === nextEnabled) return;
       if ((username !== nextUsername && activeKey === "assets") || activeKey === "duel") activeKey = "home";
-      if (username !== nextUsername) delete tabContents.wealth;
+      if (username !== nextUsername) wealth = null;
       username = nextUsername;
       duelEnabled = nextEnabled;
       render();

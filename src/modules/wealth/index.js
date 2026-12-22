@@ -97,14 +97,16 @@ async function request(url, params) {
   return result.Value;
 }
 
-export function createWealth(mineOnly = false, openProfile) {
+export function createWealth(openProfile) {
   const host = document.createElement("div");
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${css}${styles}</style>${view}`;
   const $ = (selector) => root.querySelector(selector);
   const search = $("input"),
     dialog = $("dialog");
-  let dividend = false,
+  host.id = "tg-home-wealth";
+  let mineOnly,
+    dividend = false,
     me,
     funds,
     people = [],
@@ -373,6 +375,22 @@ export function createWealth(mineOnly = false, openProfile) {
     $(".self")?.focus({ preventScroll: true });
     $(".self")?.scrollIntoView({ block: "center" });
   };
-  load();
-  return host;
+  return {
+    showPage(pageKey) {
+      const nextMineOnly = pageKey === "assets";
+      if (mineOnly !== nextMineOnly) {
+        mineOnly = nextMineOnly;
+        dividend = false;
+        page = 1;
+        search.value = "";
+        root
+          .querySelectorAll("[data-sort]")
+          .forEach((button) =>
+            button.setAttribute("aria-pressed", String(button.dataset.sort === "assets"))
+          );
+        load();
+      }
+      return host;
+    },
+  };
 }
