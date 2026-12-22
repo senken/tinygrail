@@ -1,3 +1,4 @@
+import { createWealth } from "../wealth/index.js";
 import { getUserCharaLinks, getUserCharas, getUserICOs, getUserTemples } from "@src/api/chara.js";
 import { banUser, unbanUser } from "@src/api/user.js";
 import { UserAssetsFeedback } from "@src/components/UserAssetsFeedback.jsx";
@@ -6,7 +7,6 @@ import { GMTradeHistory } from "@src/modules/gm-trade-history/GMTradeHistory.jsx
 import { openTempleModal } from "@src/modules/temple-detail/TempleDetail.jsx";
 import { getUserAssetsWithSync } from "@src/services/userAssetsSync.js";
 import { createMountedComponentWithStore } from "@src/utils/createMountedComponentWithStore.js";
-import { formatCurrency } from "@src/utils/format.js";
 import { openConfirmModal, openModal } from "@src/utils/modalManager.js";
 import { createRequestManager } from "@src/utils/requestManager.js";
 import { scrollToTop } from "@src/utils/scroll.js";
@@ -128,11 +128,11 @@ function createUserTinygrailModal({
 
       if (state?.assetsError) return <div />;
 
-      // 首页顶部已有头像、昵称和余额，这里只补充总资产和红包入口。
+      // 首页财富卡已展示总资产，保留红包入口。
       if (homeAssets) {
         return (
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-sm font-semibold">总资产 {formatCurrency(assets)}</div>
+            <div className="text-sm font-semibold">资产明细</div>
             <button
               className="btn-bgm btn btn-outline btn-xs rounded-full"
               onClick={() => openRedPacketLogModal({ username, nickname })}
@@ -400,6 +400,7 @@ export function createMyAssetsTab({ name, nickname, assets }) {
       {content}
     </div>
   );
+  element.prepend(createWealth(true));
   return { element, destroy };
 }
 

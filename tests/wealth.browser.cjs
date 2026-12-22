@@ -1,0 +1,140 @@
+// Optional browser smoke test after Rollup. Requires Playwright and the local jQuery file.
+// Set BROWSER_PATH and JQUERY_PATH to override Chromium and the sibling server checkout.
+// Block external traffic before loading the production bundle.
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+(async () => {
+  const b = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  try {
+    const p = await b.newPage();
+    p.setDefaultTimeout(5000);
+    await p.route("**/*", (r) =>
+      r.request().isNavigationRequest()
+        ? r.fulfill({
+            contentType: "text/html",
+            body: '<!doctype html><html><body style="margin:0"></body></html>',
+          })
+        : r.abort()
+    );
+    await p.goto("https://tinygrail.com/rakuen/home");
+    await p.addScriptTag({
+      path:
+        process.env.JQUERY_PATH ||
+        "../tinygrail_core/SBWeb.Core/wwwroot/lib/jquery/dist/jquery.min.js",
+    });
+    await p.evaluate(() => {
+      const rows = Array.from({ length: 105 }, (_, i) => ({
+        Id: i + 1,
+        Name: "test" + i,
+        Nickname: ["海风", "月下的旅人", "夏日信箱", "青空", "远山有雾"][i % 5] + i,
+        Avatar: "",
+        AssetRank: i + 1,
+        DividendRank: 105 - i,
+        Assets: 150000000.55 - i * 1200000,
+        Balance: 15000000,
+        Frozen: 450000,
+        Stocks: 114550000.55 - i * 1000000,
+        Temples: 20000000 - i * 200000,
+        LastIndex: i + 2,
+        Share: 12345.55 * i,
+      }));
+      $.ajax = async (o) => {
+        const u = new URL(o.url);
+        const path = u.pathname;
+        let Value;
+        if (path.includes("user/assets")) Value = rows[4];
+        else if (path.endsWith("/wealth"))
+          Value = {
+            Mine: rows[4],
+            Funds: { Bids: 450000, Ico: 0, Auctions: 0 },
+            Updated: "2026-12-22T04:30:00Z",
+            Items: o.data.mineOnly
+              ? []
+              : (o.data.sort === "assets" ? rows : [...rows].reverse()).slice(0, 100),
+          };
+        else if (path.includes("wealth/mine"))
+          Value = {
+            Owner: "test4",
+            Updated: "2026-12-22T04:30:00Z",
+            Items: [{ Id: 1, Name: "月白", Quantity: 100, Price: 12.34, Value: 1234 }],
+            Total: 1,
+            PageSize: 30,
+          };
+        else if (path.includes("chara/msrc/"))
+          Value = [
+            {
+              Id: 1,
+              Name: "角色股息" + path.split("/").at(-2),
+              Rate: 4.2,
+              Current: 123,
+              Level: 1,
+              MarketValue: 123000,
+              Total: 1000,
+              Icon: "",
+              Fluctuation: 0,
+              LastDeal: "2026-12-20",
+            },
+          ];
+        else if (path.includes("refine/temple")) Value = { Items: [] };
+        else return { State: 1, Message: "test" };
+        return { State: 0, Value };
+      };
+    });
+    await p.addScriptTag({ path: "dist/userscript.user.js" });
+    await p.getByRole("button", { name: "我的资产", exact: true }).first().waitFor();
+    assert.match(
+      await p.locator("#tg-tabs-nav").first().innerText(),
+      /我的资产\s+番市首富\s+精炼天梯\s+交易榜单/
+    );
+    const tab = (t) => p.getByRole("button", { name: t, exact: true }).first().click();
+    await tab("番市首富");
+    await p.locator('.row[data-rank="1"]').waitFor();
+    for (const width of [1120, 375, 320]) {
+      await p.setViewportSize({ width, height: 860 });
+      await p.locator('.row[data-rank="1"]').waitFor();
+
+      assert.ok(
+        await p
+          .locator(".board")
+          .first()
+          .evaluate((e) => e.scrollWidth <= e.clientWidth)
+      );
+    }
+    await p.click("#detail");
+    await p.getByText(/月白/).first().waitFor();
+    await p.click("#how");
+    await p.click("#back");
+    await p.click("#close");
+    await tab("最高股息");
+    await p.waitForSelector('.row[data-rank="1"]');
+    assert.match(await p.locator('.row[data-rank="1"]').innerText(), /104/);
+    await p.click("#locate");
+    assert.match(await p.locator("dialog[open]").innerText(), /101/);
+    await p.keyboard.press("Escape");
+    await tab("资产排名");
+    await p.click("#locate");
+    await p.click('.row[data-rank="2"]');
+    assert.equal(await p.locator(".lots").count(), 0);
+    await p.keyboard.press("Escape");
+    await tab("我的资产");
+    await p.waitForSelector("#detail");
+    await p.click("#detail");
+    await p.keyboard.press("Escape");
+    await tab("精炼天梯");
+    await p.getByText("/ 精炼天梯").waitFor();
+    await tab("交易榜单");
+    await tab("最高股息");
+    await p.locator('#tg-rakuen-home-trade-tab [data-character-id="1"]').waitFor();
+
+    assert.match(await p.locator("#tg-rakuen-home-trade-tab").innerText(), /角色股息1/);
+    await p.locator("#tg-rakuen-home-trade-pagination").getByText("2", { exact: true }).click();
+    await p.getByText("角色股息2", { exact: true }).first().waitFor();
+    await tab("最高市值");
+    await tab("最大涨幅");
+    await tab("最大跌幅");
+    await tab("最高股息");
+    console.log("PASS");
+  } finally {
+    await b.close();
+  }
+})();

@@ -1,0 +1,241 @@
+:host {
+  display: block;
+  container: wealth / inline-size;
+}
+[hidden] {
+  display: none !important;
+}
+main {
+  width: 100%;
+  margin: 12px 0;
+  color: var(--ink);
+}
+header {
+  align-items: center;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#rules {
+  margin: 0;
+}
+.switch {
+  display: flex;
+  background: #ebedf7;
+  border-radius: 11px;
+  padding: 3px;
+}
+.switch button {
+  color: #616986;
+  padding: 7px 13px;
+}
+.switch [aria-pressed="true"] {
+  color: var(--blue);
+  background: white;
+  box-shadow: 0 2px 5px #22235314;
+}
+#message:not(:empty) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px;
+  color: var(--muted);
+}
+#message button,
+.lots button {
+  color: var(--blue);
+  background: var(--paper);
+}
+.person img,
+.fallback {
+  border-radius: 50%;
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  background: var(--paper);
+}
+#mine {
+  margin-bottom: 12px;
+}
+#mine .tag,
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+#mine > div {
+  min-width: 0;
+}
+.total {
+  font-size: clamp(20px, 2.8cqw, 30px);
+  overflow-wrap: anywhere;
+}
+.rank {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.legend strong {
+  font-size: clamp(12px, 1.45cqw, 15px);
+}
+#body p,
+#body details,
+.box,
+.amount,
+.yield {
+  overflow-wrap: anywhere;
+}
+dialog {
+  color: var(--ink);
+  font:
+    14px/1.5 "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  overscroll-behavior: contain;
+}
+.box .line b {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.lots .line {
+  margin-top: 8px;
+}
+.lots p {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+#body .actions {
+  flex-wrap: wrap;
+}
+@container wealth (max-width:700px) {
+  .person img,
+  .fallback {
+    width: 32px;
+    height: 32px;
+  }
+  #mine .tag {
+    max-width: 62%;
+  }
+  .total {
+    font-size: clamp(17px, 5cqw, 25px);
+    max-width: 68%;
+  }
+  .switch button,
+  #rules {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+  .grid {
+    grid-template-columns: 12% 39% 43% 6%;
+  }
+  .amount {
+    font-size: clamp(11px, 3.5cqw, 15px);
+  }
+  .trophy {
+    width: min(35cqw, 145px);
+  }
+}
+@container wealth (max-width:365px) {
+  .person img,
+  .fallback {
+    width: 24px;
+    height: 24px;
+  }
+  .switch button,
+  #rules {
+    padding: 6px;
+  }
+  .toolbar {
+    padding: 12px 9px;
+  }
+  .tools {
+    gap: 4px;
+  }
+  #locate {
+    padding: 8px 6px;
+  }
+  .person {
+    gap: 3px;
+  }
+  .name {
+    font-size: 11px;
+  }
+  .total {
+    max-width: 100%;
+  }
+  .trophy {
+    display: none;
+  }
+  #mine .tag {
+    max-width: 100%;
+  }
+}
+:host-context(html[data-theme="dark"]) {
+  --ink: #eef0ff;
+  --muted: #b3b8cc;
+  --line: #394054;
+  --paper: #23273a;
+  --blue: #afb4ff;
+}
+:host-context(html[data-theme="dark"]) :is(.board, dialog, .cap, label, #rules) {
+  background: #292d3c;
+  border-color: var(--line);
+}
+:host-context(html[data-theme="dark"])
+  :is(
+    .head,
+    .switch,
+    .row:hover,
+    .row.self,
+    .row:focus-visible,
+    .switch [aria-pressed="true"],
+    #locate,
+    .actions button,
+    nav button:hover
+  ) {
+  background: #343950;
+}
+:host-context(html[data-theme="dark"])
+  :is(.yield, .place, .delta, .switch button, #body p, #body details) {
+  color: #c7cbe0;
+}
+:host-context(html[data-theme="dark"]) .switch [aria-pressed="true"] {
+  background: #51598f;
+  color: white;
+}
+.fallback {
+  display: grid;
+  place-items: center;
+  color: #545ab2;
+  background: #e1e5ff;
+  font-weight: 600;
+  flex: none;
+}
+#mine .legend strong {
+  overflow-wrap: anywhere;
+}
+#mine .tag {
+  display: block;
+}
+#body .item details {
+  scroll-margin-top: 74px;
+}
+#body .item .line {
+  flex-wrap: wrap;
+}
+#body .item .tag {
+  color: var(--ink);
+}
+#body .item .tag .key {
+  color: var(--ink);
+}
+#body .item .tag em {
+  color: var(--muted);
+}
+:host {
+  background: transparent;
+}
+.note:empty {
+  display: none;
+}
