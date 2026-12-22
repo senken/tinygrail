@@ -5,7 +5,6 @@ import {
   ArrowRightLeftIcon,
   CalendarCheckIcon,
   CircleCentIcon,
-  ClipboardClockIcon,
   DicesIcon,
   GiftIcon,
   PentagramIcon,
@@ -29,7 +28,6 @@ export function UserInfoBox(userData) {
     onBonus,
     onShareBonus,
     onHolidayBonus,
-    onLogout,
     onShareBonusTest,
     duel,
     onScratch,
@@ -117,7 +115,7 @@ export function UserInfoBox(userData) {
           onClick={onAvatarClick}
           rank={lastIndex > 0 ? lastIndex : null}
         />
-        <div className="tg-account-info min-w-0">
+        <div className="min-w-0">
           <div className="mb-1 flex flex-wrap items-center gap-2">
             <a
               target="_blank"
@@ -128,13 +126,6 @@ export function UserInfoBox(userData) {
               <SquareArrowOutUpRightIcon className="h-3.5 w-3.5 flex-shrink-0" />
             </a>
             <button
-              id="tg-rakuen-home-logout-button"
-              className="tg-link cursor-pointer border-none bg-none p-0 text-xs text-gray-500 transition-colors"
-              onClick={onLogout}
-            >
-              [退出登录]
-            </button>
-            <button
               id="tg-rakuen-home-test-button"
               className="tg-link cursor-pointer border-none bg-none p-0 text-xs text-gray-500 transition-colors"
               onClick={onShareBonusTest}
@@ -142,27 +133,27 @@ export function UserInfoBox(userData) {
               [股息预测]
             </button>
           </div>
-          <div className="tg-balance-row flex flex-wrap items-center gap-x-2 gap-y-1">
-            <button
-              type="button"
-              id="tg-rakuen-home-balance-log-button"
-              className="btn btn-xs"
-              title="查看资金日志"
-              aria-haspopup="dialog"
-              onClick={onBalanceLog}
-            >
-              <ClipboardClockIcon className="h-3.5 w-3.5" />
-              资金余额
-            </button>
+          <div className="flex items-center gap-1">
             <button
               type="button"
               id="tg-rakuen-home-balance"
-              className="flex min-w-0 items-center gap-1 border-none bg-transparent p-0"
-              onClick={onToggleAbbreviate}
-              title={abbreviateBalance ? "显示完整金额" : "显示缩略金额"}
+              className="flex min-w-0 border-none bg-transparent p-0"
+              title="查看资金日志"
+              aria-label={`资金日志，余额 ${formatCurrency(balance)}`}
+              aria-haspopup="dialog"
+              onClick={onBalanceLog}
             >
               <strong>{formatCurrency(balance, "₵", 2, abbreviateBalance)}</strong>
-              <ArrowRightLeftIcon className="h-3 w-3 shrink-0" />
+            </button>
+            <button
+              type="button"
+              id="tg-rakuen-home-balance-toggle"
+              className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full"
+              onClick={onToggleAbbreviate}
+              aria-label={abbreviateBalance ? "显示完整金额" : "显示缩略金额"}
+              title={abbreviateBalance ? "显示完整金额" : "显示缩略金额"}
+            >
+              <ArrowRightLeftIcon className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
