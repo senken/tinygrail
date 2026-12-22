@@ -342,7 +342,8 @@ dialog {
   gap: 0;
 }
 .legend.income {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 .legend.income > div {
   display: block;
@@ -351,6 +352,9 @@ dialog {
 .legend.income .key {
   display: inline-flex;
   margin-right: 6px;
+}
+.row .income-cell {
+  margin-left: 12%;
 }
 .ratios {
   display: flex;
@@ -371,7 +375,7 @@ dialog {
     grid-row: 2;
     grid-column: 3;
     align-self: start;
-    margin: 4px 0 0 8%;
+    margin: 4px 0 0;
   }
   .income-cell .bar {
     margin: 0;
@@ -385,5 +389,28 @@ dialog {
   #mine button {
     padding: 5px 7px;
     font-size: 12px;
+  }
+}
+
+@container wealth (max-width: 500px) {
+  .legend.income .key {
+    display: flex;
+    margin-right: 0;
+    margin-bottom: 3px;
+  }
+}
+@container wealth (min-width: 701px) and (max-width: 840px) {
+  .row .income-cell {
+    margin-left: 6%;
+  }
+  .ratios .key {
+    font-size: 10px;
+    gap: 2px;
+  }
+}
+@container wealth (max-width: 365px) {
+  .ratios .key {
+    font-size: 9px;
+    gap: 1px;
   }
 }

@@ -38,7 +38,9 @@ const assert = require("node:assert/strict");
         LastIndex: [13, 0, 1, 4, 8][i] ?? i + 2,
         Share: 12345.55 * i,
         StockDividend: 12345.55 * i * ((i % 5) / 10),
-        TempleDividend: 12345.55 * i * (1 - (i % 5) / 10),
+        TempleDividend: 12345.55 * i * (0.9 - (i % 5) / 10),
+        TaxReturn: 12345.55 * i * 0.1,
+        Tax: i * 100,
       }));
       $.ajax = async (o) => {
         const u = new URL(o.url);
@@ -211,7 +213,7 @@ const assert = require("node:assert/strict");
       await checkRatio('.row[data-rank="1"] .composition', 0.4);
       assert.ok(await p.locator(".board").evaluate((e) => e.scrollWidth <= e.clientWidth));
     }
-    assert.match(await p.locator(".ratios").first().textContent(), /40.0%60.0%/);
+    assert.match(await p.locator(".ratios").first().textContent(), /40.0%50.0%10.0%/);
     await p.getByPlaceholder("搜索玩家").fill("远山有雾99");
     await checkRatio('.row[data-rank="6"] .bar', 99 / 104);
     await p.getByPlaceholder("搜索玩家").fill("");
@@ -219,7 +221,7 @@ const assert = require("node:assert/strict");
     assert.match(await p.locator("dialog[open]").innerText(), /101/);
     assert.match(
       await p.locator("dialog[open]").textContent(),
-      /持股股息40\.0%[\s\S]*19,752\.88[\s\S]*圣殿股息60\.0%[\s\S]*29,629\.32/
+      /持股股息40\.0%[\s\S]*19,752\.88[\s\S]*圣殿股息50\.0%[\s\S]*24,691\.10[\s\S]*新股返税10\.0%[\s\S]*4,938\.22[\s\S]*预计所得税[\s\S]*400\.00[\s\S]*预计税后收入[\s\S]*48,982\.20/
     );
     await p.keyboard.press("Escape");
     await tab("资产排名");
@@ -248,7 +250,7 @@ const assert = require("node:assert/strict");
     await tab("查看股息");
     assert.match(
       await p.locator("#mine:visible").textContent(),
-      /股息排名.*101[\s\S]*持股股息40.0%[\s\S]*圣殿股息60.0%/
+      /股息排名.*101[\s\S]*持股股息40.0%[\s\S]*圣殿股息50.0%[\s\S]*新股返税10.0%/
     );
     for (const width of [320, 375, 712, 1120]) {
       await p.setViewportSize({ width, height: 860 });

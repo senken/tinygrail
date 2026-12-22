@@ -9,7 +9,7 @@ import { escapeHtml } from "@src/utils/escape.js";
 
 const colors = ["cash", "lock", "stock", "temple"];
 const labels = ["可用余额", "冻结资金", "股票持仓", "圣殿资产"];
-const dividendLabels = ["持股股息", "圣殿股息"];
+const dividendLabels = ["持股股息", "圣殿股息", "新股返税"];
 const money = (value) =>
   value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const compact = (value) =>
@@ -29,12 +29,13 @@ function player(row, dividend) {
     labels,
     colors,
     share: row.Share,
+    tax: row.Tax,
     income: {
       title: "每周股息",
       total: row.Share,
-      parts: [row.StockDividend, row.TempleDividend],
+      parts: [row.StockDividend, row.TempleDividend, row.TaxReturn],
       labels: dividendLabels,
-      colors: ["stock", "temple"],
+      colors: ["stock", "temple", "lock"],
     },
     parts: [row.Balance, row.Frozen, row.Stocks, row.Temples],
     rank: dividend ? row.DividendRank : row.AssetRank,
@@ -132,7 +133,7 @@ export function createWealth(openProfile) {
           .join("")
       : "";
     $("#mine").innerHTML = `<div class="trophy" aria-hidden="true">${wealthArtwork}</div>
-   <div><div class="tag">${dividend ? "我的每周股息" : "我的总资产"} · ${escapeHtml(me.name)}</div>
+   <div><div class="tag">${dividend ? "我的税前周股息" : "我的总资产"} · ${escapeHtml(me.name)}</div>
    <div class="total">₵ ${money(dividend ? me.share : me.total)}</div>
    <div class="rank">${dividend ? "股息排名" : "资产排名"} <strong>第 ${dividend ? me.dividendRank : me.assetRank} 名</strong> ${dividend || me.assetRank > 100 ? "" : delta(me)}</div></div>
    <div><div class="line"><b>${dividend ? "股息构成" : "资产构成"}</b>
@@ -154,9 +155,9 @@ export function createWealth(openProfile) {
     );
     const items = data.slice((page - 1) * 20, page * 20);
     $(".toolbar h2").innerHTML = (dividend ? "股息榜" : "财富榜") + " <span>TOP 100</span>";
-    $(".head span:nth-child(3)").textContent = dividend ? "每周股息 (₵) ↓" : "总资产 (₵) ↓";
+    $(".head span:nth-child(3)").textContent = dividend ? "税前周股息 (₵) ↓" : "总资产 (₵) ↓";
     $(".head span:nth-child(4)").textContent = dividend ? "股息构成" : "资产构成";
-    $(".head span:nth-child(5)").textContent = dividend ? "总资产 (₵)" : "每周股息 (₵)";
+    $(".head span:nth-child(5)").textContent = dividend ? "总资产 (₵)" : "税前周股息 (₵)";
     $("#list").innerHTML =
       items
         .map(
@@ -212,7 +213,7 @@ export function createWealth(openProfile) {
           stamp() +
           " · 每小时第 30 分钟刷新" +
           (dividend
-            ? " · 紫色为持股股息，粉色为圣殿股息"
+            ? " · 紫色为持股股息，粉色为圣殿股息，金色为新股返税"
             : " · ▲ 表示较昨日上升，▼ 表示较昨日下降");
       }
     } catch (error) {
@@ -290,8 +291,9 @@ export function createWealth(openProfile) {
           '<div class="lots" data-kind="temples"></div>',
         ]
       : null;
-    const income = `<h3>每周股息　₵ ${money(p.share)}</h3><p>股息第 ${p.dividendRank} 名 · 预计收入不计入总资产。</p>
-    ${p.income.parts.every(Number.isFinite) ? p.income.parts.map((v, i) => `<div class="item"><div class="line"><div class="tag">${key(i, p.income)}<em>${percent(p.income, i)}</em></div><b>₵ ${money(v)}</b></div></div>`).join("") : "暂无股息构成数据"}`;
+    const income = `<h3>税前周股息　₵ ${money(p.share)}</h3><p>股息第 ${p.dividendRank} 名 · 预计收入不计入总资产。</p>
+    ${p.income.parts.every(Number.isFinite) ? p.income.parts.map((v, i) => `<div class="item"><div class="line"><div class="tag">${key(i, p.income)}<em>${percent(p.income, i)}</em></div><b>₵ ${money(v)}</b></div></div>`).join("") : "暂无股息构成数据"}
+    ${Number.isFinite(p.tax) ? `<div class="box"><div class="line">预计所得税<span>₵ ${money(p.tax)}</span></div><div class="line"><b>预计税后收入</b><b>₵ ${money(p.share - p.tax)}</b></div></div>` : ""}`;
     const assets = `<div class="box"><div class="line"><b>${escapeHtml(p.name)}</b>资产第 ${p.assetRank} 名</div><strong>₵ ${money(p.total)}</strong>${bar(p)}</div>
    <p>总资产由以下四项相加得出。按未舍入的参考价汇总，分项显示可能有尾差。</p>
    ${p.parts
