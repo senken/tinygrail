@@ -73,7 +73,7 @@ function delta(p) {
   if (d === 0) return '<span class="movement steady">持平</span>';
   const direction = d > 0 ? "上升" : "下降";
   return `<span class="movement ${d > 0 ? "up" : "down"}" title="较昨日${direction} ${Math.abs(d)} 名">
-    <span role="img" aria-label="${direction}">${d > 0 ? "↑" : "↓"}</span>${Math.abs(d)} 名</span>`;
+    <span role="img" aria-label="${direction}">${d > 0 ? "▲" : "▼"}</span>${Math.abs(d)} 名</span>`;
 }
 function place(n) {
   if (n > 3) return n;
@@ -137,7 +137,7 @@ export function createWealth(openProfile) {
    <div class="total">₵ ${money(dividend ? me.share : me.total)}</div>
    <div class="rank">${dividend ? "股息排名" : "资产排名"} <strong>第 ${dividend ? me.dividendRank : me.assetRank} 名</strong> ${dividend || me.assetRank > 100 ? "" : delta(me)}</div></div>
    <div><div class="line"><b>${dividend ? "股息构成" : "资产构成"}</b>
-   <div>${mineOnly ? `<button id="metric">查看${dividend ? "资产" : "股息"}</button> ` : ""}<button id="detail">计算明细　›</button></div></div>${bar(metric, dividend ? maxDividend : null)}
+   <div class="overview-actions">${mineOnly ? `<button id="metric">查看${dividend ? "资产" : "股息"}</button>` : ""}<button id="detail">计算明细　›</button></div></div>${bar(metric)}
    <div class="legend ${dividend ? "income" : ""}">${legend}</div></div>`;
     if (mineOnly)
       $("#metric").onclick = () => {
@@ -212,7 +212,9 @@ export function createWealth(openProfile) {
           "更新于 " +
           stamp() +
           " · 每小时第 30 分钟刷新" +
-          (dividend ? " · 紫色为持股股息，粉色为圣殿股息" : " · 箭头表示较昨日的资产排名变化");
+          (dividend
+            ? " · 紫色为持股股息，粉色为圣殿股息"
+            : " · ▲ 表示较昨日上升，▼ 表示较昨日下降");
       }
     } catch (error) {
       if (id !== generation) return;
