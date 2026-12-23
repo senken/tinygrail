@@ -39,6 +39,29 @@ async function verify(p) {
     await p.click("#clearFace");
     assert.ok((await image()) === base);
   }
+  const frames = new Set([base]);
+  for (const key of ["closed", "happy", "wide", "half"]) {
+    await p.selectOption("#expression", key);
+    await change("faceWeight", 0);
+    assert.equal((await image()) === base, true, key + " zero");
+    await change("faceWeight", 50);
+    const middle = await image();
+    await change("faceWeight", 100);
+    const end = await image();
+    assert.ok(middle !== end && middle !== base && !frames.has(end), key);
+    frames.add(end);
+  }
+  await p.click("#clearFace");
+  const phase = await p.inputValue("#phase");
+  await change("blinkSpeed", 50);
+  await p.click("#blinkTest");
+  for (let i = 0; i < 2; i++) {
+    await p.waitForFunction(() => parseInt(document.querySelector("#blinkState").value) >= 90);
+    await p.waitForFunction(() => document.querySelector("#blinkState").value === "0%");
+  }
+  await p.click("#blinkTest");
+  assert.equal(await p.inputValue("#phase"), phase);
+  assert.ok((await image()) === base);
   for (const clip of ["挥手", "深蹲", "转圈", "大笑", "思考", "道歉", "困倦", "难过"]) {
     await p.selectOption("#pose", clip);
     const a = await image();
@@ -54,6 +77,8 @@ async function verify(p) {
   );
   await p.selectOption("#pose", "思考");
   await change("mouthSmile", 63);
+  await p.selectOption("#expression", "half");
+  await change("faceWeight", 71);
   await change("phase", 32.5);
   await p.click('[data-angle="45"]');
   const before = await image();
@@ -69,6 +94,8 @@ async function verify(p) {
   assert.equal(await p.inputValue("#pose"), "思考");
   assert.equal(await p.inputValue("#phase"), "32.5");
   assert.equal(await p.inputValue("#mouthSmile"), "63");
+  assert.equal(await p.inputValue("#expression"), "half");
+  assert.equal(await p.inputValue("#faceWeight"), "71");
   assert.ok(before === (await image()), "Reloaded pose or expression changed");
   await p.goto(site + "/index.html");
   await p.waitForSelector("#poses button");

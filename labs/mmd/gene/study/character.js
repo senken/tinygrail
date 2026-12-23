@@ -100,7 +100,12 @@ const panels = {
     <p>阻尼越小，回摆持续越久。切换动作、跳帧或保存时，发束回到原始造型。</p>
   </details>
   <hr/>
-  ${select("expression", "叠加表情", { rest: "跟随动作", smile: "微笑", happy: "眯眼笑", wink: "眨眼" })}
+  <div class="motion-label">五官关键帧</div>
+  ${select("expression", "叠加表情", { rest: "跟随动作", closed: "自然闭眼", happy: "开心闭眼", wide: "惊讶", half: "半闭眼", smile: "微笑", wink: "单眼眨眼" })}
+  ${range("faceWeight", "叠加表情权重", 0, 100)}
+  <div class="row"><button id="blinkTest" aria-pressed="false">连续眨眼测试</button><output id="blinkState"></output><a href="gene/study/expression-keys.png" target="_blank">四格参考图</a></div>
+  ${range("blinkSpeed", "测试速度", 25, 150, 75)}
+  <small>测试独立于动作播放，临时覆盖双眼开合。保存时退出测试。</small>
   <div class="row"><label><input type="checkbox" id="blink"/>自然眨眼</label><label><input type="checkbox" id="look"/>视线跟随</label>
   <button id="clearFace">重置表情</button></div>
   ${Object.entries(facial)
@@ -204,12 +209,14 @@ workshop(step, async (ctx) => {
   }
   const gaze = new T.Vector2();
   let library, physics, cloth, options, capsules, settling, drag, anim;
+  let blinkStart = null,
+    repaint;
   if (step === 6) {
     $("phase").step = "0.1";
     library = await motionLibrary();
     const { fingers } = await import("./preset-body.js");
     const pose = animateBody(root, records[2]?.params, await fingers()),
-      paint = expressions(root.getObjectByName("Face"));
+      paint = await expressions(root.getObjectByName("Face"));
     const [{ hairPhysics }, { clothPhysics }] = await Promise.all([
       import("./hair-physics.js"),
       import("./cloth-physics.js"),
@@ -254,7 +261,7 @@ workshop(step, async (ctx) => {
         eyes.x += e.y * 3;
         eyes.y -= e.x * 3;
       }
-      paint(p, sample.face, eyes);
+      repaint = (testBlink) => paint({ ...p, testBlink }, sample.face, eyes);
       for (const b of panel.querySelectorAll("[data-clip]"))
         b.classList.toggle("active", b.dataset.clip === p.pose);
       $("motionTime").textContent = stills.includes(p.pose)
@@ -322,6 +329,14 @@ workshop(step, async (ctx) => {
     for (const b of panel.querySelectorAll("[data-shot]"))
       b.classList.toggle("active", b.dataset.shot === shot);
     const angle = +$("angle").value;
+    if (blinkStart !== null) {
+      const t = (((time - blinkStart) * Number($("blinkSpeed").value)) / 100) % 1450;
+      const progress = Math.max(0, Math.min(1, t < 165 ? t / 165 : 1 - (t - 225) / 260));
+      const amount = progress * progress * (3 - 2 * progress);
+      $("blinkState").value = Math.round(100 * amount) + "%";
+      repaint(amount);
+      requestDraw();
+    } else repaint?.();
     movePhysics(angle, time);
     if (guide) {
       guide.children.forEach((m, i) => {
@@ -438,11 +453,19 @@ workshop(step, async (ctx) => {
       draw();
     }
   };
+  function testBlink(on) {
+    blinkStart = on ? performance.now() : null;
+    $("blinkTest").textContent = on ? "停止眨眼测试" : "连续眨眼测试";
+    $("blinkTest").setAttribute("aria-pressed", String(on));
+    $("blinkState").value = "";
+    if (on) shot = "face";
+    draw();
+  }
   function stop() {
     cancelAnimationFrame(anim);
     anim = null;
     if ($("play")) $("play").textContent = "循环预览";
-    if (physics || cloth) requestDraw();
+    if (physics || cloth || blinkStart !== null) requestDraw();
   }
   function duration() {
     return library?.clips.get($("pose").value)?.duration ?? 4;
@@ -461,9 +484,13 @@ workshop(step, async (ctx) => {
       dirty();
       change(true);
     };
+    $("blinkTest").onclick = () => testBlink(blinkStart === null);
     $("clearFace").onclick = () => {
       for (const key of Object.values(facial)) $(key).value = 0;
       $("expression").value = "rest";
+      $("faceWeight").value = 100;
+      $("blink").checked = false;
+      if (blinkStart !== null) testBlink(false);
       dirty();
       change();
     };
@@ -522,6 +549,7 @@ workshop(step, async (ctx) => {
   $("reset").onclick = () => {
     stop();
     dirty();
+    if (blinkStart !== null) testBlink(false);
     setControls(panel, initial);
     gaze.set(0, 0);
     shot = "full";
@@ -532,6 +560,7 @@ workshop(step, async (ctx) => {
   change(true);
   return async () => {
     stop();
+    if (blinkStart !== null) testBlink(false);
     if (physics || cloth) {
       resetPhysics();
       // packModel copies the rest buffers synchronously before wind resumes.
