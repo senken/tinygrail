@@ -6,7 +6,7 @@ const site = new URL(process.argv[2] ?? "http://127.0.0.1:4178/").origin + "/gen
 
 // All body and garment parts share the same local pattern frame.
 // Broad phase: 6 cm spatial grid. Narrow phase: edges of both triangles.
-async function contacts() {
+async function contacts(layers = false) {
   const T = await import("three");
   const { coverage } = await import("/gene/study/coverage.js");
   const undo = coverage(window.demo)();
@@ -45,14 +45,16 @@ async function contacts() {
               apply(x * 100000 + y * 100 + z, tri, box);
       }
     }
-    for (const name of ["VRoidBody", "VRoidFeet", "VRoidHands"]) {
+    for (const name of layers ? ["Skirt"] : ["VRoidBody", "VRoidFeet", "VRoidHands"]) {
       triangles(parts(name), (k, t, b) => {
         if (!hash.has(k)) hash.set(k, []);
         hash.get(k).push({ t, b, name });
       });
     }
     const result = {};
-    for (const name of ["Bodice", "Skirt", "Sleeves", "ShoesAndSocks", "Apron", "Sash"]) {
+    for (const name of layers
+      ? ["Apron"]
+      : ["Bodice", "Skirt", "Lining", "Sleeves", "ShoesAndSocks", "Apron", "Sash"]) {
       triangles(parts(name), (k, t, b) => {
         for (const other of hash.get(k) ?? []) {
           if (b.intersectsBox(other.b) && (hits(t, other.t) || hits(other.t, t))) {
@@ -192,14 +194,16 @@ async function verify(p) {
   assert.deepEqual(errors, []);
   assert.equal(results.length, 0);
 }
-(async () => {
-  const browser = await chromium.launch({ channel: process.env.HAIR_BROWSER ?? "msedge" });
-  try {
-    await verify(await browser.newPage());
-  } finally {
-    await browser.close();
-  }
-})().catch((e) => {
-  console.error(e);
-  process.exitCode = 1;
-});
+module.exports = { contacts };
+if (require.main === module)
+  (async () => {
+    const browser = await chromium.launch({ channel: process.env.HAIR_BROWSER ?? "msedge" });
+    try {
+      await verify(await browser.newPage());
+    } finally {
+      await browser.close();
+    }
+  })().catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  });

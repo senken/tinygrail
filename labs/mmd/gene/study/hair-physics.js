@@ -1,4 +1,5 @@
 import * as T from "three";
+import { windField } from "./wind.js";
 
 const V = T.Vector3,
   Q = T.Quaternion;
@@ -148,19 +149,6 @@ function collide(n, capsules) {
   }
 }
 
-// Advect the gusts across the head and slightly delay their arrival at
-// the ends. Nearby sheets share a wave, even when their row counts differ.
-function applyWind(n, wind, gain, gust) {
-  const phase = wind.time - n.rest.dot(wind.axis) / 1450 - n.weight * 0.16;
-  const ripple = Math.sin(6.1 * phase + n.rest.y * 0.003);
-  const pressure = 1 + gust * (0.55 * Math.sin(2.6 * phase) + 0.32 * ripple);
-  const force = dt * wind.strength * gain * n.weight;
-  n.v
-    .addScaledVector(wind.axis, force * pressure)
-    .addScaledVector(wind.up, force * (0.14 + gust * 0.23 * ripple))
-    .addScaledVector(wind.across, force * gust * 0.21 * Math.sin(4.4 * phase));
-}
-
 function integrate(chain, relative, options, capsules, wind) {
   const { nodes, gain, limit, frequency, length } = chain;
   // Linearized pendulum around the already gravity-shaped rest curve.
@@ -170,7 +158,7 @@ function integrate(chain, relative, options, capsules, wind) {
     if (!n.weight) continue;
     diff.copy(n.p).applyMatrix4(relative).sub(n.p);
     n.v.multiplyScalar(damping).addScaledVector(tmp.subVectors(n.rest, n.p), spring * dt);
-    if (options.wind) applyWind(n, wind, gain, options.gust);
+    if (options.wind) wind.apply(n.v, n.rest, n.weight, dt * 15000 * gain);
     n.p.addScaledVector(n.v, dt).addScaledVector(diff, gain * options.inertia * n.weight);
     n.delta.subVectors(n.p, n.rest);
   }
@@ -236,7 +224,7 @@ export function hairPhysics(root) {
   const current = new T.Matrix4(),
     previous = new T.Matrix4(),
     relative = new T.Matrix4();
-  const wind = { axis: new V(), up: new V(), across: new V(), time: 0, strength: 0 };
+  const wind = windField();
   let lastTime,
     active = false;
   function sample(angle) {
@@ -273,15 +261,7 @@ export function hairPhysics(root) {
     if (steps < 1) return true;
     lastTime = now - 1000 * ((elapsed / dt) % 1) * dt;
     relative.copy(current).invert();
-    if (options.wind) {
-      // The UI describes screen-space directions. Transform them into
-      // pivot space for both camera orbits and animated head rotations.
-      const a = degToRad(options.direction);
-      wind.axis.set(Math.cos(a), 0, -Math.sin(a)).transformDirection(relative);
-      wind.up.set(0, 1, 0).transformDirection(relative);
-      wind.across.crossVectors(wind.axis, wind.up);
-      wind.strength = options.wind * 15000;
-    }
+    if (options.wind) wind.orient(relative, options);
     relative.multiply(previous);
     previous.copy(current);
     // The shortest rotation is continuous across -180°/+180°. Interpolating
@@ -293,7 +273,7 @@ export function hairPhysics(root) {
     active = true;
     for (let s = 0; s < steps; s++) {
       energy = 0;
-      if (options.wind) wind.time += dt;
+      if (options.wind) wind.sample(now / 1000 - (steps - 1 - s) * dt);
       for (const chain of chains)
         energy = Math.max(energy, integrate(chain, relative, options, capsules, wind));
     }

@@ -108,7 +108,10 @@ async function verify(page) {
   await page.waitForFunction(() => peaks["右后发外层 1"] > 3);
   await page.click("#resetHair");
   await page.uncheck("#hairMotion");
+  assert.ok(await page.isEnabled("#wind"));
+  await page.uncheck("#clothMotion");
   assert.ok(await page.isDisabled("#wind"));
+  await page.check("#clothMotion");
   assert.ok(await page.evaluate(() => atRest()));
   await page.click("#startFrame");
   await page.check("#hairMotion");
@@ -156,7 +159,7 @@ async function verify(page) {
   await page.goto(action);
   await ready();
   assert.ok(await page.isDisabled("#hairMotion"));
-  assert.ok(await page.isHidden("#windTest"));
+  assert.ok(await page.isEnabled("#wind"));
   assert.deepEqual(errors, []);
   console.log(
     "Verified hair roots, drag, turn, VMD, wind directions, settling, toggle, save/reload and hidden hair"

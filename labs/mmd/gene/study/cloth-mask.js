@@ -98,6 +98,40 @@ function envelope(g, side, sleeve) {
   };
 }
 
+// The old lining closed the opening with a disk through both knees.
+// Fold the three existing rings up inside the moving hem instead. This
+// also fixes older packed outfits without changing their indices or UVs.
+export function lineHem(root) {
+  const skirt = root.getObjectByName("Skirt")?.geometry.attributes.position;
+  const g = root.getObjectByName("Lining")?.geometry;
+  if (skirt?.count !== 181 * 41 || g?.attributes.position.count !== 181 * 3) return;
+  const pos = g.attributes.position;
+  for (let j = 0; j < 3; j++)
+    for (let i = 0; i <= 180; i++) {
+      const k = (40 - j) * 181 + i,
+        a = (i * Math.PI) / 90;
+      const inset = 0.002 * (1 + j * 0.5);
+      pos.setXYZ(
+        j * 181 + i,
+        skirt.getX(k) - inset * Math.sin(a),
+        skirt.getY(k) + 0.002,
+        skirt.getZ(k) - inset * Math.cos(a)
+      );
+    }
+  pos.needsUpdate = true;
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+}
+
+// Keep leg geometry above the shortest part of the hem. The front and
+// back can hang well below the side openings, which rise further in wind.
+export function skirtOpening(mesh) {
+  const p = mesh.geometry.attributes.position;
+  let top = -Infinity;
+  for (let i = p.count - 181; i < p.count; i++) top = Math.max(top, p.getY(i) * 500);
+  return top + 42;
+}
+
 // Registration tolerances and opening insets, in pattern units. None of
 // the boundaries depend on a body row or on a specific outfit's length.
 function region(mesh) {
@@ -112,9 +146,10 @@ function region(mesh) {
         : (x < 0 ? left : right)(x, y, z, 17, 5, 0);
   }
   const hit = envelope(g, 0, false);
+  const opening = mesh.name === "Skirt" ? skirtOpening(mesh) : 0;
   return mesh.name === "Bodice"
     ? (x, y, z, w) => w <= 0.5 && hit(x, y, z, 27, 3, 0)
-    : (x, y, z, w) => w <= 0.28 && hit(x, y, z, 14, 0, 14);
+    : (x, y, z, w) => w <= 0.28 && -y > opening && hit(x, y, z, 14, 0, 14);
 }
 
 export function fitCoverage(root) {
@@ -126,6 +161,7 @@ export function fitCoverage(root) {
       const mesh = root.getObjectByName(name);
       const version = key(name);
       if (cache.has(name) && cache.get(name) === version) continue;
+      if (flag === 4) lineHem(root);
       const inside = region(mesh);
       for (const g of flag === 8 ? [skin, feet] : [skin]) {
         const { position: p, armWeight } = g.attributes;

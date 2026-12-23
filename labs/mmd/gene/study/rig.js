@@ -1,4 +1,5 @@
 import * as T from "three";
+import { skirtOpening } from "./cloth-mask.js";
 import { proportions, skinNormals, height, scale } from "./neck.js";
 
 const { smoothstep, degToRad } = T.MathUtils;
@@ -157,12 +158,21 @@ export function elbowSweep({ elbow, arm, wrist }, humerus, forearm) {
   };
 }
 
-function limb(a, q, strength, legacy, amount, chest, head, vmd) {
+function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
   const { arm, elbow, wrist, hip, knee, ankle, s, name } = a;
   const rot = (key) => q[name + key] ?? new Q();
   const upper = rot("肩").clone().multiply(rot("腕"));
   const lower = upper.clone().multiply(rot("ひじ"));
   const axis = new V(s * Math.cos(degToRad(34)), -Math.sin(degToRad(34)), 0);
+  // On the way into the squat the bare upper arm sweeps through the
+  // bodice before clearing its front. Keep both bones on the same arc.
+  if (squat) {
+    const forward = axis.clone().applyQuaternion(upper).z;
+    const clearance = smoothstep(forward, 0.18, 0.4) * (1 - smoothstep(forward, 0.68, 0.92));
+    const outward = new Q().setFromAxisAngle(new V(0, 1, 0), s * degToRad(14) * clearance);
+    upper.premultiply(outward);
+    lower.premultiply(outward);
+  }
   const armDir = direction(arm, elbow),
     lowerDir = direction(elbow, wrist);
   const lift = legacy
@@ -327,6 +337,11 @@ export function animateBody(root, params, binding) {
   }
   const skin = root.getObjectByName("VRoidBody").geometry;
   const mask = skin.attributes.clothMask;
+  // Saved outfits may still have the older, longer coverage mask.
+  const opening = skirtOpening(root.getObjectByName("Skirt"));
+  for (let i = 0; i < mask.count; i++)
+    if (skin.attributes.position.getY(i) * 500 <= opening) mask.array[i] &= ~4;
+  mask.needsUpdate = true;
   const original = mask.array.slice();
   let bent = false;
   const v = new V(),
@@ -356,7 +371,8 @@ export function animateBody(root, params, binding) {
         (p.pose === "open" ? 1.1 : p.pose === "hello" && a.s > 0 ? 1.77 : 0) * t,
         chest,
         head,
-        vmd
+        vmd,
+        p.pose === "深蹲"
       )
     );
     // A lifted hem can reveal a previously masked knee. Keep the lower
@@ -426,6 +442,9 @@ export function animateBody(root, params, binding) {
       else g.computeVertexNormals();
       g.computeBoundingSphere();
     }
-    return p.hairMotion && p.hairCollision ? hairCapsules(joints, head, chest, limbs) : [];
+    return {
+      chestQ,
+      capsules: p.hairMotion && p.hairCollision ? hairCapsules(joints, head, chest, limbs) : [],
+    };
   };
 }

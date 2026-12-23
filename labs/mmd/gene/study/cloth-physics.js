@@ -1,0 +1,371 @@
+import * as T from "three";
+import { scale } from "./neck.js";
+import { lineHem } from "./cloth-mask.js";
+import { windField } from "./wind.js";
+
+const V = T.Vector3;
+const { clamp, smoothstep, degToRad } = T.MathUtils;
+const dt = 1 / 120;
+const tmp = new V(),
+  delta = new V(),
+  other = new V();
+
+// Sample the actual skinned legs in short sections. Membership follows
+// the rest pattern, so a raised knee doesn't get mixed with the other leg.
+function obstacles(root) {
+  const skin = root.getObjectByName("VRoidBody").geometry.attributes;
+  const hands = root.getObjectByName("VRoidHands").geometry.attributes.position;
+  const sections = new Map();
+  for (let i = 0; i < skin.position.count; i++) {
+    const y = skin.position.getY(i) * 500;
+    if (y < 130 || y > 555 || skin.armWeight.getX(i) > 0.1) continue;
+    const key = Math.sign(skin.position.getX(i)) * Math.floor(y / 24);
+    if (!sections.has(key)) sections.set(key, { ids: [], center: new V() });
+    sections.get(key).ids.push(i);
+  }
+  const legs = [...sections.values()];
+  const palms = [new T.Box3(), new T.Box3()];
+  const box = new T.Box3();
+  function update() {
+    for (const group of legs) {
+      box.makeEmpty();
+      for (const i of group.ids) box.expandByPoint(tmp.fromBufferAttribute(skin.position, i));
+      box.getCenter(group.center).multiplyScalar(500);
+      let r = 0;
+      for (const i of group.ids)
+        r = Math.max(
+          r,
+          tmp
+            .fromBufferAttribute(skin.position, i)
+            .multiplyScalar(500)
+            .distanceToSquared(group.center)
+        );
+      group.radius = Math.sqrt(r) + 6;
+    }
+    for (const palm of palms) palm.makeEmpty();
+    for (let i = 0; i < hands.count; i++)
+      palms[+(i >= hands.count / 2)].expandByPoint(
+        tmp.fromBufferAttribute(hands, i).multiplyScalar(500)
+      );
+  }
+  function restrict(base, point) {
+    // Preserve the tailored clearance around fingers near the side seams.
+    const space = Math.min(palms[0].distanceToPoint(base), palms[1].distanceToPoint(base));
+    if (space < 55) point.lerp(base, 1 - smoothstep(space, 4, 55));
+    for (const { center, radius } of legs) {
+      if (center.distanceToSquared(point) >= radius * radius) continue;
+      // Project onto the outward side of the leg. Do not expand cloth
+      // already fitted against a masked part of the thigh.
+      const d = delta.subVectors(base, center).length();
+      if (d < 1e-6) continue;
+      const push = Math.min(d, radius) - other.subVectors(point, center).dot(delta) / d;
+      if (push > 0) point.addScaledVector(delta, push / d);
+    }
+  }
+  return { update, restrict };
+}
+
+// One periodic grid for the skirt and an open grid for the apron. The first
+// row is fixed. Rest lengths follow the current tailored pose, including
+// the knee lift, so the constraints act only on secondary movement.
+function sheet(mesh, closed) {
+  const width = closed ? 36 : 15,
+    height = closed ? 9 : 8;
+  const index = (x, y) => y * width + ((x + width) % width);
+  const nodes = [],
+    links = [];
+  const link = (a, b, k) => links.push({ a: nodes[a], b: nodes[b], k });
+  for (let j = 0; j < height; j++)
+    for (let i = 0; i < width; i++) {
+      const t = j / (height - 1);
+      nodes.push({
+        id: closed ? j * 5 * 181 + i * 5 : j * 6 * 43 + i * 3,
+        weight: t * t,
+        base: new V(),
+        previous: new V(),
+        offset: new V(),
+        smooth: new V(),
+        v: new V(),
+        p: new V(),
+        predicted: new V(),
+        lag: new V(),
+      });
+    }
+  for (let j = 1; j < height; j++)
+    for (let i = 0; i < width; i++) {
+      const a = index(i, j);
+      link(a, index(i, j - 1), 0.76);
+      if (closed || i > 0) link(a, index(i - 1, j), 0.56);
+      if (closed || i > 0) link(a, index(i - 1, j - 1), 0.21);
+      if (closed || i < width - 1) link(a, index(i + 1, j - 1), 0.21);
+      if (j > 1) link(a, index(i, j - 2), 0.12);
+      if (closed || i > 1) link(a, index(i - 2, j), 0.08);
+    }
+  function capture() {
+    for (const n of nodes)
+      n.base.fromBufferAttribute(mesh.geometry.attributes.position, n.id).multiplyScalar(500);
+    for (const l of links) l.length = l.a.base.distanceTo(l.b.base);
+  }
+  function bind(u, v) {
+    const x = u * (closed ? width : width - 1),
+      y = clamp(v, 0, 1) * (height - 1);
+    const i = Math.floor(x),
+      j = Math.min(height - 2, Math.floor(y));
+    const tx = x - i,
+      ty = y - j;
+    return {
+      a: nodes[index(i, j)],
+      b: nodes[index(i + 1, j)],
+      c: nodes[index(i, j + 1)],
+      d: nodes[index(i + 1, j + 1)],
+      tx,
+      ty,
+    };
+  }
+  function solve(options, wind, contacts) {
+    const spring = (closed ? 110 : 165) * options.fabric;
+    const damping = Math.exp(-dt * Math.sqrt(spring) * options.fabricDrag);
+    for (const n of nodes) {
+      n.p.copy(n.base);
+      if (!n.weight) continue;
+      n.v.multiplyScalar(damping).addScaledVector(n.offset, -spring * dt);
+      if (options.wind) {
+        wind.apply(n.v, n.base, n.weight, dt * (closed ? 7100 : 4500), scale);
+        // Slipstream lifts the free edge. The fitted bell already includes
+        // the static balance between gravity and fabric stiffness.
+        n.v.y += dt * n.weight * options.wind * (closed ? 1600 : 850);
+      }
+      n.p.add(n.offset).addScaledVector(n.v, dt).add(n.lag);
+      n.predicted.copy(n.p);
+    }
+    for (let pass = 0; pass < 3; pass++) {
+      for (const { a, b, k, length } of links) {
+        delta.subVectors(b.p, a.p);
+        const correction = (k * (1 - length / (delta.length() || 1))) / (a.weight + b.weight);
+        a.p.addScaledVector(delta, correction * a.weight);
+        b.p.addScaledVector(delta, -correction * b.weight);
+      }
+      for (const n of nodes) {
+        if (!n.weight) continue;
+        const d = delta.subVectors(n.p, n.base);
+        d.clampLength(0, n.weight * (closed ? 65 : 32));
+        if (!closed) {
+          d.x = clamp(d.x, -15 * n.weight, 15 * n.weight);
+          d.z = Math.max(0, d.z);
+        }
+        n.p.copy(n.base).add(d);
+        if (closed) contacts.restrict(n.base, n.p);
+      }
+    }
+    let energy = 0;
+    for (const n of nodes) {
+      if (!n.weight) continue;
+      n.offset.subVectors(n.p, n.base);
+      n.v.addScaledVector(delta.subVectors(n.p, n.predicted), 0.24 / dt).clampLength(0, 700);
+      energy = Math.max(energy, n.offset.lengthSq(), n.v.lengthSq() / spring);
+    }
+    return energy;
+  }
+  // Filter the displacement only, leaving the fine embroidered pleats
+  // intact. Wrap across the skirt seam but keep apron edges independent.
+  function smooth() {
+    for (let j = 1; j < height; j++)
+      for (let i = 0; i < width; i++) {
+        const n = nodes[index(i, j)];
+        const left = nodes[index(closed ? i - 1 : Math.max(0, i - 1), j)];
+        const right = nodes[index(closed ? i + 1 : Math.min(width - 1, i + 1), j)];
+        n.smooth
+          .copy(n.offset)
+          .multiplyScalar(0.5)
+          .addScaledVector(left.offset, 0.25)
+          .addScaledVector(right.offset, 0.25);
+        if (j < height - 1)
+          n.smooth.lerp(
+            tmp
+              .copy(nodes[index(i, j - 1)].offset)
+              .add(nodes[index(i, j + 1)].offset)
+              .multiplyScalar(0.5),
+            0.25
+          );
+      }
+  }
+  return { nodes, bind, capture, solve, smooth };
+}
+
+function interpolate(out, { a, b, c, d, tx, ty }) {
+  return out.copy(a.smooth).lerp(b.smooth, tx).lerp(other.copy(c.smooth).lerp(d.smooth, tx), ty);
+}
+
+// Attach the ties to the moving skirt. The apron receives
+// the underlying displacement plus its own constrained flutter.
+function surface(mesh, skirt, apron, hem) {
+  const g = mesh.geometry,
+    pos = g.attributes.position;
+  const base = pos.array.slice();
+  const main = mesh.name === "Skirt",
+    bib = mesh.name === "Apron";
+  const refs = Array.from({ length: pos.count }, (_, i) => {
+    const x = pos.getX(i) * 500,
+      y = pos.getY(i) * 500,
+      z = pos.getZ(i) * 500;
+    let u = (i % 181) / 180,
+      v = Math.floor(i / 181) / 40;
+    if (!main) {
+      u = Math.atan2(x, z - 12) / (2 * Math.PI);
+      const side = Math.sin(2 * Math.PI * u);
+      v = (hem.waist - y) / (hem.front + (hem.side - hem.front) * side * side);
+    }
+    return {
+      ref: skirt.bind(u, v),
+      weight: bib && i < 43 ? 0 : 1,
+      free: bib ? apron.bind((i % 43) / 42, Math.floor(i / 43) / 42) : null,
+    };
+  });
+  function render(contacts) {
+    for (let i = 0; i < refs.length; i++) {
+      const { ref, weight, free } = refs[i];
+      const point = interpolate(tmp, ref).multiplyScalar(weight);
+      if (free) point.add(interpolate(delta, free));
+      const origin = originPoint.fromArray(base, 3 * i).multiplyScalar(500);
+      point.add(origin);
+      contacts.restrict(origin, point);
+      pos.setXYZ(i, point.x * 0.002, point.y * 0.002, point.z * 0.002);
+    }
+    pos.needsUpdate = true;
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+  }
+  const originPoint = new V();
+  return {
+    capture() {
+      base.set(pos.array);
+    },
+    render,
+    reset() {
+      pos.array.set(base);
+      pos.needsUpdate = true;
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+    },
+  };
+}
+
+export function clothPhysics(root) {
+  const part = (name) => root.getObjectByName(name);
+  const skirt = part("Skirt"),
+    bib = part("Apron");
+  const pos = skirt?.geometry.attributes.position;
+  if (!pos || pos.count !== 181 * 41) return;
+  const main = sheet(skirt, true);
+  const apron =
+    bib?.visible && bib.geometry.attributes.position.count === 43 * 43 ? sheet(bib, false) : null;
+  const grids = apron ? [main, apron] : [main];
+  const waist = pos.getY(0) * 500;
+  const hem = {
+    waist,
+    front: waist - pos.getY(181 * 40) * 500,
+    side: waist - pos.getY(181 * 40 + 45) * 500,
+  };
+  const surfaces = [skirt, part("Sash"), apron && bib]
+    .filter((m) => m?.visible)
+    .map((m) => surface(m, main, apron, hem));
+  const contacts = obstacles(root),
+    wind = windField();
+  const frame = new T.Matrix4(),
+    previous = new T.Matrix4(),
+    relative = new T.Matrix4();
+  let active = false,
+    lastTime;
+  const torso = new T.Quaternion(),
+    belt = new V(0, waist, 0);
+  function capture(chest) {
+    // Feed a fraction of torso movement into inertia around the belt,
+    // even in gestures with stationary feet. Keep the actual belt pinned.
+    torso.identity().slerp(chest, 0.34);
+    lineHem(root);
+    contacts.update();
+    for (const s of surfaces) s.capture();
+    for (const g of grids) g.capture();
+  }
+  function sample(angle) {
+    frame.makeRotationY(-degToRad(angle));
+    relative
+      .makeRotationFromQuaternion(root.quaternion)
+      .setPosition(tmp.copy(root.position).divideScalar(scale));
+    frame.multiply(relative);
+    relative
+      .makeRotationFromQuaternion(torso)
+      .setPosition(tmp.copy(belt).applyQuaternion(torso).negate().add(belt));
+    frame.multiply(relative);
+  }
+  function reset(angle) {
+    sample(angle);
+    previous.copy(frame);
+    lastTime = undefined;
+    for (const g of grids)
+      for (const n of g.nodes) {
+        n.previous.copy(n.base);
+        n.offset.setScalar(0);
+        n.v.setScalar(0);
+      }
+    if (active) {
+      for (const s of surfaces) s.reset();
+      lineHem(root);
+    }
+    active = false;
+  }
+  function advance(now, angle, options) {
+    sample(angle);
+    if (
+      !active &&
+      !options.wind &&
+      frame.equals(previous) &&
+      grids.every((g) => g.nodes.every((n) => n.previous.equals(n.base)))
+    )
+      return false;
+    const elapsed = lastTime == null ? 1 / 60 : (now - lastTime) / 1000;
+    if (elapsed > 0.35) {
+      reset(angle);
+      return Boolean(options.wind);
+    }
+    const steps = Math.min(12, Math.floor(elapsed / dt));
+    if (steps < 1) {
+      // Skinning has already refreshed the base arrays for this frame.
+      if (active) render();
+      return true;
+    }
+    lastTime = now - 1000 * ((elapsed / dt) % 1) * dt;
+    relative.copy(frame).invert();
+    if (options.wind) wind.orient(relative, options);
+    relative.multiply(previous);
+    previous.copy(frame);
+    for (const g of grids)
+      for (const n of g.nodes) {
+        n.lag
+          .copy(n.previous)
+          .applyMatrix4(relative)
+          .sub(n.base)
+          .multiplyScalar((n.weight * (g === main ? 0.62 : 0.27)) / steps);
+        n.previous.copy(n.base);
+      }
+    active = true;
+    let energy = 0;
+    for (let step = 0; step < steps; step++) {
+      if (options.wind) wind.sample(now / 1000 - (steps - 1 - step) * dt);
+      energy = 0;
+      for (const g of grids) energy = Math.max(energy, g.solve(options, wind, contacts));
+    }
+    if (!options.wind && energy < 0.003) {
+      reset(angle);
+      return false;
+    }
+    render();
+    return true;
+  }
+  function render() {
+    for (const g of grids) g.smooth();
+    for (const s of surfaces) s.render(contacts);
+    lineHem(root);
+  }
+  return { advance, reset, capture, apron: !!apron };
+}
