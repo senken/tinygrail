@@ -105,10 +105,9 @@ function clearWrist(a, humerus, forearm, chest, head, vmd, f) {
   forearm.setPosition(new V().setFromMatrixPosition(forearm).add(target).sub(mid));
 }
 
-// Sweep the rest cross sections around a circular fillet tangent to both
-// bones. Linear skinning collapses their radius by cos(bend/2) at the joint.
+// Separate hinge rotation from forearm twist after the IK correction.
 // Work in upper-arm space so chest motion and wrist IK stay independent.
-function elbowSweep({ elbow, arm, wrist }, humerus, forearm) {
+export function elbowSweep({ elbow, arm, wrist }, humerus, forearm) {
   const along = direction(arm, wrist);
   const relative = new Q()
     .setFromRotationMatrix(humerus)
@@ -125,28 +124,34 @@ function elbowSweep({ elbow, arm, wrist }, humerus, forearm) {
   const limit = 0.66 * Math.min(arm.distanceTo(elbow), wrist.distanceTo(elbow));
   const turn = new Q(),
     roll = new Q(),
-    normal = new V();
+    folded = new V();
   return (out, d) => {
     if (Math.abs(d) >= limit) return out.applyMatrix4(d > 0 ? forearm : humerus);
     out.sub(elbow).addScaledVector(along, -d);
-    // Keep a common bend radius across the skin. Only expand the bend
-    // for material beyond the inner elbow (about 13 pattern units).
-    const excess = Math.max(0, out.dot(inward) - 13);
-    const span = Math.min(limit, 15 + tangent * (11 + 0.9 * excess));
-    if (Math.abs(d) >= span) {
-      out.addScaledVector(along, d);
-      if (d > 0) out.applyQuaternion(relative);
-    } else {
-      const t = 0.5 + d / (2 * span);
-      const radius = span / tangent;
-      turn.setFromAxisAngle(axis, angle * t);
-      roll.identity().slerp(twist, smoothstep(t, 0, 1));
-      out.applyQuaternion(roll).applyQuaternion(turn);
-      normal.copy(inward).applyQuaternion(turn);
-      out
-        .addScaledVector(along, -span)
-        .addScaledVector(inward, radius)
-        .addScaledVector(normal, -radius);
+    // Rotate around the native elbow, including the outer tip. In particular
+    // d = 0 and h = 0 must stay on the hinge at every flexion angle.
+    const h = out.dot(inward);
+    const span = Math.min(limit, 26 + 0.25 * Math.max(0, -h));
+    const t = smoothstep(d, -span, span);
+    turn.setFromAxisAngle(axis, angle * t);
+    roll.identity().slerp(twist, t);
+    out.applyQuaternion(roll);
+    const inner = Math.min(limit, 8 + Math.max(0, h) * tangent);
+    const crease = h > 0 && Math.abs(d) < inner;
+    if (crease) folded.copy(out);
+    out.addScaledVector(along, d).applyQuaternion(turn);
+    // Inner layers would intersect under pure rotation. Round just those
+    // layers into the crook, with more clearance for the sleeve than skin.
+    if (crease) {
+      const u = 0.5 + d / (2 * inner);
+      const radius = inner / tangent;
+      turn.setFromAxisAngle(axis, angle * u);
+      folded
+        .addScaledVector(inward, -radius)
+        .applyQuaternion(turn)
+        .addScaledVector(along, -inner)
+        .addScaledVector(inward, radius);
+      out.lerp(folded, smoothstep(h, 0, 12));
     }
     return out.add(elbow).applyMatrix4(humerus);
   };
