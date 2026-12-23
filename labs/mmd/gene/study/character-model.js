@@ -267,13 +267,16 @@ export function viewer(canvas) {
             full: [3100, -1010],
             bust: [target.userData.action ? 2130 : 1600, -375],
             face: [660, 25],
+            hair: [1480, -245],
             neck: [620, -178],
             dress: [1600, -960],
           }[shot];
     camera.left = -(camera.right = (size * 0.5 * canvas.width) / canvas.height);
     camera.bottom = -(camera.top = size * 0.5);
     const focus = target.userData.focus;
-    const center = shot === "face" && focus ? focus : new T.Vector3(0, y, 0);
+    const center = new T.Vector3(0, y, 0);
+    if (shot === "face" && focus) center.copy(focus);
+    if (shot === "hair" && focus) center.add(focus);
     camera.position.set(4000 * s, 0, 4000 * c).add(center);
     key.position.set(4 * s - 3 * c, 5, 4 * c + 3 * s);
     camera.lookAt(center);

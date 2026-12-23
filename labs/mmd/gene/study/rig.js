@@ -228,6 +228,27 @@ function fingerRig(binding, joints) {
   };
 }
 
+// Hair particles live in the head pivot's local frame. Use the same
+// proportion-adjusted joints and corrected arm transforms as the sleeves.
+function hairCapsules(joints, head, chest, limbs) {
+  const body = frame.clone().multiply(head.clone().invert()).multiply(chest);
+  const capsule = (a, b, radius) => ({ a, axis: b.sub(a), radius });
+  const capsules = [
+    capsule(new V(0, -26, 0), new V(0, 82, 0), 153),
+    capsule(joints.at(0, 289, 0).applyMatrix4(body), joints.at(0, 424, 0).applyMatrix4(body), 132),
+  ];
+  joints.sides.forEach(({ arm, elbow, wrist }, i) => {
+    const upper = body.clone().multiply(limbs[i].humerus);
+    const lower = body.clone().multiply(limbs[i].forearm);
+    const mid = elbow.clone().applyMatrix4(upper);
+    capsules.push(
+      capsule(arm.clone().applyMatrix4(upper), mid.clone(), 76),
+      capsule(mid, wrist.clone().applyMatrix4(lower), 60)
+    );
+  });
+  return capsules;
+}
+
 export function animateBody(root, params, binding) {
   const joints = anchors(params);
   const fingers = fingerRig(binding, joints);
@@ -352,5 +373,6 @@ export function animateBody(root, params, binding) {
       else g.computeVertexNormals();
       g.computeBoundingSphere();
     }
+    return p.hairMotion && p.hairCollision ? hairCapsules(joints, head, chest, limbs) : [];
   };
 }

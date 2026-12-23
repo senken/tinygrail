@@ -69,6 +69,14 @@ const panels = {
   <div class="row"><button id="play">循环预览</button><button id="once">播放一次</button><span id="motionTime"></span><button id="startFrame">回到起点</button></div>
   ${range("phase", "动作进度", 0, 100, 50)}
   ${range("strength", "动作幅度", 0, 100)}
+  <details class="hair-settings" id="hairSettings">
+    <summary>发束物理参数</summary>
+    <label><input id="hairCollision" type="checkbox" checked/> 头部、躯干与手臂碰撞</label>
+    ${range("inertia", "摆动惯性", 0, 150, 100)}
+    ${range("stiffness", "造型恢复力", 30, 180, 100)}
+    ${range("drag", "阻尼", 25, 180, 85)}
+    <p>阻尼越小，回摆持续越久。切换动作、跳帧或保存时，发束回到原始造型。</p>
+  </details>
   <hr/>
   ${select("expression", "叠加表情", { rest: "跟随动作", smile: "微笑", happy: "眯眼笑", wink: "眨眼" })}
   <div class="row"><label><input type="checkbox" id="blink"/>自然眨眼</label><label><input type="checkbox" id="look"/>视线跟随</label>
@@ -103,10 +111,19 @@ workshop(step, async (ctx) => {
   panel.className = "workspace";
   panel.innerHTML = `<div class="stage">
     <div class="row" id="shots"><button data-shot="full">全身</button><button data-shot="bust">半身</button>${step === 2 ? '<button data-shot="neck">颈肩</button><button data-shot="dress">躯干</button><label><input type="checkbox" id="showHead" checked/>参考头模</label><label><input type="checkbox" id="tryOn"/>试穿服装</label>' : '<button data-shot="face">五官</button><button data-shot="dress">衣装</button>'}
+    ${step === 6 ? '<button data-shot="hair">发型</button>' : ""}
     <button data-shot="feet">鞋袜</button><span>拖动旋转</span></div>
     <canvas width="1024" height="1024" aria-label="角色预览" id="actor"></canvas>
     <div class="row"><button data-angle="0">正面</button><button data-angle="45">45°</button><button data-angle="90">侧面</button><button data-angle="180">背面</button>
     <label>角度 <input id="angle" aria-label="视角" type="range" min="-180" max="180" value="0"/></label></div>
+    ${
+      step === 6
+        ? `<div class="row physics-bar">
+      <label><input type="checkbox" id="hairMotion" checked/> 头发物理</label>
+      <small id="hairStatus"></small><button id="resetHair">发束归位</button>
+    </div>`
+        : ""
+    }
     </div><aside>${panels[step]}<hr/>
     ${step === 2 ? "" : '<div class="row"><button id="maskView" aria-pressed="false">查看遮挡</button><small id="maskCount"></small></div><div class="row" id="maskParts"></div><hr/>'}
     <div class="row"><button id="reset">恢复默认</button><span id="parts"></span></div>
@@ -163,13 +180,21 @@ workshop(step, async (ctx) => {
       );
   }
   const gaze = new T.Vector2();
-  let library;
+  let library, physics, options, capsules, settling, drag, anim;
   if (step === 6) {
     $("phase").step = "0.1";
     library = await motionLibrary();
     const { fingers } = await import("./preset-body.js");
     const pose = animateBody(root, records[2]?.params, await fingers()),
       paint = expressions(root.getObjectByName("Face"));
+    const { hairPhysics } = await import("./hair-physics.js");
+    physics = hairPhysics(root);
+    if (!physics) {
+      $("hairMotion").checked = false;
+      $("hairMotion").disabled = $("resetHair").disabled = true;
+      $("hairSettings").hidden = true;
+      $("hairStatus").textContent = "请在第 4 步选用径向发片并佩戴发型";
+    }
     if (library.missing.length) {
       $("motionError").textContent = "缺少本地 VMD · " + library.missing.join("、");
       for (const el of panel.querySelectorAll("[data-clip],#pose option"))
@@ -178,7 +203,13 @@ workshop(step, async (ctx) => {
     update = (p) => {
       const sample = library.sample(p);
       if (!p.look) gaze.set(0, 0);
-      pose(p, sample, gaze);
+      capsules = pose(p, sample, gaze);
+      options = {
+        inertia: p.inertia / 100,
+        stiffness: p.stiffness / 100,
+        drag: p.drag / 100,
+        collisions: p.hairCollision,
+      };
       const eyes = gaze.clone();
       if (sample.q.両目) {
         const e = new T.Euler().setFromQuaternion(sample.q.両目);
@@ -217,10 +248,34 @@ workshop(step, async (ctx) => {
       $("maskView").setAttribute("aria-pressed", String(inspect));
       draw();
     };
-  function draw() {
+  function resetHair() {
+    cancelAnimationFrame(settling);
+    settling = null;
+    physics?.reset(+$("angle").value);
+  }
+  // Merge pointer events and residual swing into at most one extra render.
+  // During playback the clip's frame loop already drives the solver.
+  function requestDraw() {
+    if (anim || settling) return;
+    settling = requestAnimationFrame((time) => {
+      settling = null;
+      if (!anim) draw(time);
+    });
+  }
+  function moveHair(angle, time) {
+    if (!physics) return;
+    const enabled = $("hairMotion").checked;
+    const moving = enabled && physics.advance(time, angle, options, capsules);
+    const status = enabled ? physics.count + " 束 · " + (moving ? "摆动中" : "静止") : "骨骼跟随";
+    if ($("hairStatus").textContent !== status) $("hairStatus").textContent = status;
+    $("resetHair").disabled = !enabled;
+    if (moving) requestDraw();
+  }
+  function draw(time = performance.now()) {
     for (const b of panel.querySelectorAll("[data-shot]"))
       b.classList.toggle("active", b.dataset.shot === shot);
     const angle = +$("angle").value;
+    moveHair(angle, time);
     if (guide) {
       guide.children.forEach((m, i) => {
         m.visible = +$("overlay").value > 0 && Math.abs(angle) === i * 90;
@@ -268,19 +323,22 @@ workshop(step, async (ctx) => {
       preview?.(true);
     }
   }
-  function change() {
+  function change(resetMotion = false, time) {
     for (const el of panel.querySelectorAll("[data-unit]"))
       $(el.id + "Value").value = el.value + el.dataset.unit;
     update(read());
-    draw();
+    if (resetMotion) resetHair();
+    draw(time);
   }
   panel.oninput = (e) => {
     if (e.target.id === "pose") {
       stop();
       const name = $("pose").value;
       $("phase").value = library.clips.get(name)?.start ?? (cycles.includes(name) ? 25 : 50);
-      if (stills.includes(name) || cycles.includes(name)) shot = "full";
-      if (library.clips.has(name) && shot !== "face") shot = "bust";
+      if (shot !== "hair") {
+        if (stills.includes(name) || cycles.includes(name)) shot = "full";
+        if (library.clips.has(name) && shot !== "face") shot = "bust";
+      }
     }
     if (e.target.id === "phase") stop();
     if (e.target.id === "shape") {
@@ -291,14 +349,15 @@ workshop(step, async (ctx) => {
       const [apron, tail, length, flare, fit, dye] = outfits[$("style").value];
       setControls(panel, { apron, tail, length, flare, fit, dye, longSleeves: true });
     }
-    if (e.target.id === "angle") draw();
-    else change();
+    if (e.target.id === "angle") {
+      if (physics) requestDraw();
+      else draw();
+    } else change(["phase", "pose", "hairMotion", "strength"].includes(e.target.id));
   };
-  let drag, anim;
   const canvas = $("actor");
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
-    drag = [e.clientX, +$("angle").value];
+    drag = { start: e.clientX, angle: +$("angle").value, moved: false };
   };
   canvas.onlostpointercapture = () => (drag = null);
   canvas.onpointermove = (e) => {
@@ -311,13 +370,21 @@ workshop(step, async (ctx) => {
       if (!anim) change();
     }
     if (!drag) return;
+    if (!drag.moved) {
+      dirty();
+      drag.moved = true;
+    }
     $("angle").value =
-      ((drag[1] + ((drag[0] - e.clientX) * 360) / canvas.clientWidth + 1980) % 360) - 180;
-    draw();
+      ((drag.angle + ((drag.start - e.clientX) * 360) / canvas.clientWidth + 1980) % 360) - 180;
+    if (physics) requestDraw();
+    else draw();
   };
   panel.onclick = (e) => {
     const { angle, shot: next } = e.target.dataset;
-    if (angle !== undefined) $("angle").value = angle;
+    if (angle !== undefined) {
+      $("angle").value = angle;
+      resetHair();
+    }
     if (next) shot = next;
     if (angle !== undefined || next) {
       dirty();
@@ -328,16 +395,21 @@ workshop(step, async (ctx) => {
     cancelAnimationFrame(anim);
     anim = null;
     if ($("play")) $("play").textContent = "循环预览";
+    if (physics) requestDraw();
   }
   function duration() {
     return library?.clips.get($("pose").value)?.duration ?? 4;
   }
   if (step === 6) {
+    $("resetHair").onclick = () => {
+      resetHair();
+      draw();
+    };
     $("startFrame").onclick = () => {
       stop();
       $("phase").value = 0;
       dirty();
-      change();
+      change(true);
     };
     $("clearFace").onclick = () => {
       for (const key of Object.values(facial)) $(key).value = 0;
@@ -357,22 +429,30 @@ workshop(step, async (ctx) => {
         $("motionTime").textContent = "固定造型 · 可开启自然眨眼";
         return;
       }
-      let time = performance.now();
       let phase = once ? 0 : +$("phase").value;
+      if (once) {
+        $("phase").value = 0;
+        change(true);
+      }
+      let time = performance.now();
       $("play").textContent = "暂停";
       dirty();
       function loop(now) {
         phase += Math.max(0, now - time) / (10 * duration());
         if (once && phase >= 100) {
           $("phase").value = 100;
-          change();
+          change(false, now);
           stop();
           return;
         }
+        const jump =
+          phase >= 100 &&
+          (!cycles.includes($("pose").value) ||
+            ($("pose").value === "转圈" && +$("strength").value !== 100));
         phase %= 100;
         time = now;
         $("phase").value = phase;
-        change();
+        change(jump, now);
         anim = requestAnimationFrame(loop);
       }
       anim = requestAnimationFrame(loop);
@@ -395,11 +475,16 @@ workshop(step, async (ctx) => {
     setControls(panel, initial);
     gaze.set(0, 0);
     shot = "full";
-    change();
+    change(true);
   };
-  change();
+  if (step === 6 && !physics) $("hairMotion").checked = false;
+  change(true);
   return async () => {
     stop();
+    if (physics) {
+      resetHair();
+      draw();
+    }
     const params = read();
     const model = await packModel(step === 2 ? root.children[0] : root);
     return { params, model, draftId: ctx.draftId };
