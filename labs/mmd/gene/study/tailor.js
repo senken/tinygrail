@@ -26,7 +26,6 @@ function torso(body) {
     let width = 0,
       front = -Infinity,
       back = Infinity;
-    const section = [];
     for (let j = 0; j < tri.length; j++) {
       const i = tri[j],
         k = tri[j % 3 === 2 ? j - 2 : j + 1];
@@ -37,12 +36,11 @@ function torso(body) {
       const t = (y - a[1]) / (b[1] - a[1]);
       const x = lerp(a[0], b[0], t),
         z = lerp(a[2], b[2], t);
-      section.push([x, z]);
       width = Math.max(width, abs(x));
       front = Math.max(front, z);
       back = Math.min(back, z);
     }
-    return [width, (front + back) / 2, section];
+    return [width, (front + back) / 2, (front - back) / 2];
   }
   // Original pattern stations: row, half width, depth centre, half depth.
   const pattern = [
@@ -63,35 +61,19 @@ function torso(body) {
   ];
   const stations = pattern.map(([row, w, center, d]) => {
     const y = row + lerp(9, 20, smoothstep(row, 264, 380));
-    const [half, mid, section] = slice(y);
+    const [half, mid, radius] = slice(y);
     const ease = smoothstep(row, 271, 298) * (1 - smoothstep(row, 435, 560));
-    const c = lerp(center, mid, ease);
-    const width = Math.max(w, half + 9);
-    // Contain the full section, not just the centre-front measurement.
-    // Add ease for interpolation between rings and the slanted seams.
-    let depth = d;
-    for (const [x, z] of section)
-      depth = Math.max(depth, (abs(z - c) + 6) / Math.sqrt(1 - (x / width) ** 2));
-    const dz = lerp(1, depth / d, ease);
-    return [row, y, width / w, c - center * dz, dz];
+    // Keep the silhouette of the pattern. Once the underlying torso
+    // is masked it need not stretch over every peak in the cross-section.
+    const c = lerp(center, mid, ease * 0.65);
+    const sx = 1 + ease * clamp((half + 4) / w - 1, 0, 0.08);
+    const dz = 1 + ease * clamp((radius + 4) / d - 1, 0, 0.08);
+    return [row, y, sx, c - center * dz, dz];
   });
   return (x, y, z) => {
     const [h, sx, offset, sz] = profile(stations, y);
-    // The front panel spans the whole chest. A rounded, wider front
-    // keeps the side seams clear without pushing the centre forward.
-    const t = smoothstep(y, 295, 345) * (1 - smoothstep(y, 377, 409));
-    const side = smoothstep(abs(x), 14, 61);
-    const extra =
-      t *
-      smoothstep(z, 7, 41) *
-      (16 * side - 3 - 6 * Math.exp(-(((y - 359) / 14) ** 2)) * (1 - side));
-    const armhole =
-      smoothstep(abs(x), 42, 76) * smoothstep(y, 275, 300) * (1 - smoothstep(y, 320, 351));
-    return [
-      x * sx * (1 + 0.065 * t + 0.04 * armhole),
-      y > 720 ? y + 20 : h,
-      z * sz * (1 + 0.1 * armhole) + offset + extra,
-    ];
+    const collar = 1 + 0.16 * (1 - smoothstep(y, 264, 285));
+    return [x * sx * collar, y > 720 ? y + 20 : h, z * sz * collar + offset];
   };
 }
 
@@ -135,7 +117,7 @@ function sleeveFit(joint, geo) {
     const margin =
       1 +
       0.09 * (1 - smoothstep(c.y, 310, 355)) +
-      0.26 * smoothstep(c.y, 352, 379) * (1 - smoothstep(c.y, 418, 475));
+      0.12 * smoothstep(c.y, 352, 379) * (1 - smoothstep(c.y, 418, 475));
     const lateral = sign(abs(x) - c.x) * Math.hypot(abs(x) - c.x, y - c.y) * margin;
     return [
       sign(x) * (cx + Math.cos(angle) * lateral),
@@ -147,15 +129,26 @@ function sleeveFit(joint, geo) {
 
 function footwearFit(joint) {
   const [x, y, z] = joint("Foot");
-  const [, toeY, toeZ] = joint("ToeBase");
-  return (u, row, v) => {
+  const [, toeY] = joint("ToeBase");
+  return (u, row, v, i) => {
     const t = smoothstep(row, 990, 1065);
     const h = lerp(y - 12, toeY + 19, (row - 1000) / 72);
+    const ankle = smoothstep(row, 956, 1005);
     const dx = lerp(50, 45, t);
+    // Centre the ruffle on the shin, taper the instep, and keep the
+    // original rounded toe instead of stretching it to the bare foot.
+    const center = x + 3 * (1 - ankle) + 3 * t + smoothstep(v, 12, 75) * 2;
+    const width = lerp(1.04, 0.94, ankle);
+    const depth = lerp(1.28, 1.1, ankle);
+    // Vertex ranges in the paired Astra pattern after removing the old calves.
+    const id = i % 5260,
+      bow = id >= 2212 && id < 2936,
+      heel = id >= 4480 && id < 4732,
+      toeTrim = id >= 4732;
     return [
-      sign(u) * (x + 5 * t + smoothstep(v, 10, 75) * 2 + (abs(u) - dx) * 1.13),
-      h,
-      z + lerp(1.3, (toeZ - z + 26) / 80, t) * (v - 2),
+      sign(u) * (center + (abs(u) - dx) * width * (heel ? 0.94 : 1)),
+      h + (heel ? 7 * (1 - smoothstep(row, 1074, 1094)) : 0),
+      z - 5 * (1 - ankle) + depth * (v - 2) - (bow ? 4 : toeTrim ? 0.75 : 0),
     ];
   };
 }

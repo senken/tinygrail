@@ -44,13 +44,14 @@ const panels = {
   ${range("height", "颈下身高", 90, 108)}${range("width", "肩胯宽度", 88, 114)}
   ${range("neck", "脖子粗细", 75, 125)}
   ${range("depth", "身体厚度", 90, 114)}${range("legs", "腿长", 90, 112)}
-  <p>标准身形保留 VRoid 原版比例和完整颈部。服装按素体围度和关节位置调整。试穿只影响显示。</p>`,
+  <p>标准身形保留 VRoid 原版比例和完整颈部。服装按素体围度和关节位置调整。关闭「试穿服装」后保存，可下载完整素体 GLB。</p>`,
   5: `<h2>服装与配件</h2>
   ${select("style", "更换套装", { whale: "鲸蓝 · 围裙装", evening: "暮色 · 长礼裙", sailor: "海风 · 短摆裙" })}
   <div class="row"><label><input type="checkbox" checked id="apron"/>围裙与腰带</label>
   <label><input type="checkbox" checked id="tail"/>鲸尾</label><label>染色 <input id="dye" type="color" value="#ffffff"/></label></div><hr/>
+  <div class="row"><label><input type="checkbox" checked id="longSleeves"/>长袖</label><label><input type="checkbox" checked id="shoes"/>鞋袜</label><label><input type="checkbox" checked id="wearHair"/>佩戴发型</label></div><hr/>
   ${range("length", "裙长", 90, 118)}${range("flare", "裙摆宽度", 90, 115)}${range("fit", "衣身松量", 98, 110)}
-  <p>三套搭配共用原稿面料与裁片。旋转检查袖口、下摆和后发。调整服装不会改写已保存的发型。</p>`,
+  <p>穿戴时自动隐藏衣料、鞋袜和发帽覆盖的部分。取消勾选即可查看对应的素体，发型存档不受影响。</p>`,
   6: `<h2>角色预演</h2>
   ${select("pose", "动作", { rest: "自然站立", open: "张开双臂", hello: "抬手致意", tilt: "侧头" })}
   ${select("expression", "表情", { rest: "原始五官", smile: "微笑", happy: "眯眼笑", wink: "眨眼" })}
@@ -207,7 +208,7 @@ workshop(step, async (ctx) => {
   panel.className = "workspace";
   panel.innerHTML = `<div class="stage">
     <div class="row" id="shots"><button data-shot="full">全身</button><button data-shot="bust">半身</button>${step === 2 ? '<button data-shot="neck">颈肩</button><button data-shot="dress">躯干</button><label><input type="checkbox" id="showHead" checked/>参考头模</label><label><input type="checkbox" id="tryOn"/>试穿服装</label>' : '<button data-shot="face">五官</button><button data-shot="dress">衣装</button>'}
-    <span>拖动旋转</span></div>
+    <button data-shot="feet">鞋袜</button><span>拖动旋转</span></div>
     <canvas width="1024" height="1024" aria-label="角色预览" id="actor"></canvas>
     <div class="row"><button data-angle="0">正面</button><button data-angle="45">45°</button><button data-angle="90">侧面</button><button data-angle="180">背面</button>
     <label>角度 <input id="angle" aria-label="视角" type="range" min="-180" max="180" value="0"/></label></div>
@@ -240,7 +241,7 @@ workshop(step, async (ctx) => {
       update = fitBody(body);
       preview = bodyPreview(root);
     } else {
-      update = fitOutfit(body);
+      update = fitOutfit(body, root);
       if (step === 6 && records[5]) update(records[5].params);
     }
   }
@@ -264,7 +265,7 @@ workshop(step, async (ctx) => {
   }
   if (step === 6) update = animate(root, records[2]?.params);
   view.mount(root, records[3]?.params, hairParams);
-  $("parts").textContent =
+  const hairInfo =
     step === 2
       ? "素体白模"
       : ctx.draftId
@@ -293,6 +294,12 @@ workshop(step, async (ctx) => {
       preview($("tryOn").checked, $("showHead").checked);
       $("parts").textContent = $("tryOn").checked ? "试穿预览" : "素体白模";
     }
+    if (step !== 2)
+      $("parts").textContent = (
+        step === 5 ? $("wearHair").checked : records[5]?.params.wearHair !== false
+      )
+        ? hairInfo
+        : "未佩戴发型";
     const undo =
       preview && $("showHead").checked ? joinHead(root.children[0], root.children[1]) : null;
     try {

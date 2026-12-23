@@ -1,4 +1,5 @@
 import * as T from "three";
+import { coverage } from "./coverage.js";
 
 // Keep native vertex buffers, material groups, canvas pixels and custom
 // shader attributes. A plain GLB round trip loses the eye and leaf data.
@@ -113,6 +114,8 @@ export async function unpackModel(model) {
 export async function downloadModel(model, name, download) {
   const { GLTFExporter } = await import("three/addons/exporters/GLTFExporter.js");
   const root = await unpackModel(model);
+  // Only mask the disposable export copy. Stored source buffers stay complete.
+  coverage(root)();
   root.traverse((m) => {
     if (!m.isMesh) return;
     for (const key of Object.keys(m.geometry.attributes)) {

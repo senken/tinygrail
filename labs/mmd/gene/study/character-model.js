@@ -2,6 +2,7 @@ import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { loadImage, unpackModel } from "./model-store.js";
 import { applySkin, referencePaint, yaw } from "./head-paint.js";
+import { coverage } from "./coverage.js";
 import { sleeveCenters } from "./tailor.js";
 import { hairPalette } from "./hair-palette.js";
 import { scale, height, joinHead, proportions, skinNormals } from "./neck.js";
@@ -33,7 +34,7 @@ export async function getHead({ records, urls }) {
   return defaultHead(urls.head);
 }
 export function nativeRecord(record) {
-  return record?.model.meshes.some((m) => m.name === "VRoidBody" && m.attributes.jaw);
+  return record?.model.meshes.some((m) => m.name === "VRoidBody" && m.attributes.coveredBy);
 }
 export async function getBody({ records, urls }, fresh = false) {
   if (!fresh && nativeRecord(records[2])) return unpackModel(records[2].model);
@@ -106,7 +107,11 @@ export function bodyPreview(root) {
     }
   };
 }
-export function fitOutfit(root) {
+export function fitOutfit(root, assembly) {
+  const hair = [];
+  assembly.traverse((m) => {
+    if (m.userData.section?.startsWith("hair-")) hair.push(m);
+  });
   const cloth = root.children.filter((m) => m.userData.section === "outfit");
   for (const m of cloth) m.material = m.material.clone();
   const sleeveAxis = sleeveCenters(root.getObjectByName("Sleeves"));
@@ -128,8 +133,16 @@ export function fitOutfit(root) {
   );
   return (p) => {
     change(p);
+    for (const m of hair) m.visible = p.wearHair !== false;
+    const show = {
+      Tail: p.tail,
+      Apron: p.apron,
+      Sash: p.apron,
+      Sleeves: p.longSleeves,
+      ShoesAndSocks: p.shoes,
+    };
     for (const m of cloth) {
-      m.visible = m.name === "Tail" ? p.tail : ["Apron", "Sash"].includes(m.name) ? p.apron : true;
+      m.visible = show[m.name] !== false;
       m.material.color.set(
         ["Bodice", "Skirt", "Lining", "Sleeves", "ShoesAndSocks"].includes(m.name)
           ? p.dye
@@ -151,10 +164,11 @@ export function viewer(canvas) {
   const fill = new T.HemisphereLight(0xffffff, 0xe1e2ff, 2.5);
   scene.add(key, fill);
   const frame = new T.FramebufferTexture(canvas.width, canvas.height);
-  let target, turn, updateHair;
+  let target, turn, updateHair, cover;
   function mount(root, head, params = {}) {
     target?.removeFromParent();
     target = root;
+    cover = coverage(root);
     scene.add(root);
     turn = paintHead(root, head);
     const groups = {},
@@ -177,17 +191,26 @@ export function viewer(canvas) {
         frame
       );
   }
+  function footwearShot() {
+    const mesh = target.getObjectByName("ShoesAndSocks") ?? target.getObjectByName("VRoidFeet");
+    const box = new T.Box3().setFromObject(mesh, true);
+    const span = box.max.y - box.min.y;
+    return [Math.max(540, span + 190), box.min.y + span * 0.5 + 24];
+  }
   function draw(angle = 0, shot = "full") {
     const a = T.MathUtils.degToRad(angle),
       s = Math.sin(a),
       c = Math.cos(a);
-    const [size, y] = {
-      full: [3100, -1010],
-      bust: [1600, -375],
-      face: [660, 25],
-      neck: [620, -178],
-      dress: [1600, -960],
-    }[shot];
+    const [size, y] =
+      shot === "feet"
+        ? footwearShot()
+        : {
+            full: [3100, -1010],
+            bust: [1600, -375],
+            face: [660, 25],
+            neck: [620, -178],
+            dress: [1600, -960],
+          }[shot];
     camera.left = -(camera.right = (size * 0.5 * canvas.width) / canvas.height);
     camera.bottom = -(camera.top = size * 0.5);
     camera.position.set(4000 * s, y, 4000 * c);
@@ -196,13 +219,18 @@ export function viewer(canvas) {
     camera.updateProjectionMatrix();
     turn({ s: -s, c });
     updateHair(c);
-    camera.layers.set(0);
-    renderer.render(scene, camera);
-    renderer.copyFramebufferToTexture(frame);
-    renderer.autoClear = false;
-    camera.layers.set(1);
-    renderer.render(scene, camera);
-    renderer.autoClear = true;
+    const restore = cover();
+    try {
+      camera.layers.set(0);
+      renderer.render(scene, camera);
+      renderer.copyFramebufferToTexture(frame);
+      renderer.autoClear = false;
+      camera.layers.set(1);
+      renderer.render(scene, camera);
+    } finally {
+      restore();
+      renderer.autoClear = true;
+    }
   }
   return { mount, draw };
 }

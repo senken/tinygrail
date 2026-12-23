@@ -1,6 +1,7 @@
 import * as T from "three";
 import { jawLookup } from "./neck.js";
 import { dress, keepTriangles } from "../../sheet-uv.js";
+import { bodyCover } from "./coverage.js";
 import { tailor } from "./tailor.js";
 
 const { smoothstep: ease } = T.MathUtils;
@@ -45,6 +46,7 @@ function nativeBody(base, root) {
       weights = [],
       collar = [],
       seam = [],
+      covered = [],
       color = [];
     const v = new T.Vector3();
     const arm = m.skeleton.bones.map((b) => /_(UpperArm|LowerArm|Hand)$/.test(b.name));
@@ -62,12 +64,14 @@ function nativeBody(base, root) {
         weights.push(w);
       }
       const [x, row, z] = project(m.applyBoneTransform(id, v));
+      if (name === "VRoidBody") covered.push(bodyCover(row, x, weights.at(-1)));
       positions.push(x * 0.002, (1094 - row) * 0.002, z * 0.002);
       color.push(1, 0.806, 0.759);
     }
     geo.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
     geo.setAttribute("color", new T.Float32BufferAttribute(color, 3));
     if (name === "VRoidBody") {
+      geo.setAttribute("coveredBy", new T.Uint8BufferAttribute(covered, 1));
       geo.setAttribute("armWeight", new T.Float32BufferAttribute(weights, 1));
       geo.setAttribute("neckBlend", new T.Float32BufferAttribute(collar, 1));
       geo.setAttribute("jaw", new T.Float32BufferAttribute(seam, 1));

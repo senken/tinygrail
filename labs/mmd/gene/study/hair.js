@@ -1,3 +1,4 @@
+import { coverage } from "./coverage.js";
 import { applySkin } from "./head-paint.js";
 import { joinHead } from "./neck.js";
 import { outfitDepth } from "./outfit-depth.js";
@@ -59,6 +60,7 @@ async function startHair(workspace) {
     dirty,
     saved?.params.widths
   );
+  let cover = coverage(scene, groups.crown);
   let body,
     field,
     outfitReady = false;
@@ -76,6 +78,7 @@ async function startHair(workspace) {
       $("bodyInfo").textContent = "已载入微调素体 · 身高 " + records[2].params.height + "%";
     body = model;
     root.add(model);
+    cover = coverage(scene, groups.crown);
     field = outfitDepth(model);
     {
       // Match the camera to the saved body, including non-uniform leg
@@ -377,6 +380,7 @@ async function startHair(workspace) {
     }
     const bg = scene.background,
       planes = renderer.clippingPlanes;
+    const restore = cover();
     try {
       scene.background = null;
       if (mode === 4) turnPaint({ s: -sin(a), c: cos(a) });
@@ -394,6 +398,7 @@ async function startHair(workspace) {
       ctx.drawImage(renderer.domElement, 0, 0);
       if (!capturing) strands.mark(ctx, cam);
     } finally {
+      restore();
       strands.restore();
       root.visible = false;
       renderer.autoClear = true;

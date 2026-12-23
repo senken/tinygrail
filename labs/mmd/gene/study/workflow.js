@@ -220,7 +220,11 @@ export async function workshop(step, start) {
       );
     $("modelStep").onclick = async () => {
       try {
-        await downloadModel(current().model, slug, download);
+        const { model, params } = current();
+        // Keep the garment pattern in the workshop for later fitting.
+        const bodyOnly = step === 2 && params.tryOn === false;
+        const meshes = bodyOnly ? model.meshes.filter((m) => m.group !== "outfit") : model.meshes;
+        await downloadModel({ ...model, meshes }, slug, download);
       } catch (e) {
         message("导出失败 · " + e.message, true);
       }

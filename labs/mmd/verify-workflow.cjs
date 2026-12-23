@@ -4,6 +4,19 @@ const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 
+function readGlb(glb) {
+  assert.equal(glb.readUInt32LE(0), 0x46546c67);
+  assert.equal(glb.readUInt32LE(8), glb.length);
+  const meta = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString());
+  assert.ok(meta.meshes.length);
+  const indices = (name) => {
+    const node = meta.nodes.find((n) => n.name === name);
+    if (!node) return 0;
+    return meta.accessors[meta.meshes[node.mesh].primitives[0].indices].count;
+  };
+  return { meshes: meta.meshes.length, images: meta.images?.length ?? 0, indices };
+}
+
 async function verify(browser, direct = false) {
   const ctx = await browser.newContext({ viewport: { width: 1450, height: 960 } });
   const p = await ctx.newPage();
@@ -118,6 +131,46 @@ async function verify(browser, direct = false) {
     await save();
     await jump(6);
     assert.match(await p.innerText("#parts"), /已装配保存的发型/);
+    await jump(5);
+    await p.click('[data-shot="feet"]');
+    const toggle = async (id) => {
+      const before = await render("#actor");
+      await p.uncheck(id);
+      assert.notEqual(before === (await render("#actor")), true, id);
+      await p.check(id);
+      assert.equal(before === (await render("#actor")), true, id);
+    };
+    await toggle("#shoes");
+    await p.click('[data-shot="bust"]');
+    await toggle("#longSleeves");
+    await toggle("#wearHair");
+    await save();
+    const dressed = readGlb(await download("#modelStep")).indices;
+    assert.equal(dressed("VRoidFeet"), 0);
+    assert.ok(dressed("ShoesAndSocks") && dressed("Sleeves"));
+    await p.uncheck("#longSleeves");
+    await p.uncheck("#shoes");
+    await p.uncheck("#wearHair");
+    assert.match(await save(), /本机已保存/);
+    for (const i of [5, 6]) {
+      if (i === 6) {
+        await jump(6);
+        await p.selectOption("#pose", "open");
+        assert.match(await save(), /本机已保存/);
+      }
+      assert.match(await p.innerText("#parts"), /未佩戴发型/);
+      const bare = readGlb(await download("#modelStep")).indices;
+      assert.equal(bare("ShoesAndSocks"), 0);
+      assert.equal(bare("Sleeves"), 0);
+      assert.equal(bare("VRoidFeet"), 2532);
+      assert.equal(bare("VRoidHands"), 6906);
+      assert.equal(bare("Scalp"), 2172);
+      assert.ok(bare("VRoidBody") > dressed("VRoidBody") && bare("VRoidBody") < 13080);
+    }
+    await jump(5);
+    for (const id of ["#longSleeves", "#shoes", "#wearHair"])
+      assert.equal(await p.isChecked(id), false);
+    console.log("Verified reversible garment and hair masks in previews and GLBs");
     assert.deepEqual(errors, []);
     await ctx.close();
     console.log("Verified default, saved and preview hairstyles on both downstream pages");
@@ -295,6 +348,7 @@ async function verify(browser, direct = false) {
     assert.equal(result.moved, 0);
     assert.equal(result.indices, 13080);
   }
+  assert.ok(dress.VRoidFeet && action.VRoidFeet);
   assert.equal(dress.VRoidHands, body.VRoidHands);
   assert.ok(action.Skirt && dress.Skirt !== body.Skirt);
   assert.equal(dress.Skirt, action.Skirt);
@@ -315,11 +369,28 @@ async function verify(browser, direct = false) {
     assert.equal(json.step, i);
     assert.equal(json.params[inputs[i]], expected[i]);
     const glb = await download("#modelStep");
-    assert.equal(glb.readUInt32LE(0), 0x46546c67);
-    assert.equal(glb.readUInt32LE(8), glb.length);
-    const meta = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString());
-    assert.ok(meta.meshes.length && meta.images.length);
-    console.log(i, json.params[inputs[i]], meta.meshes.length, "meshes", glb.length, "bytes");
+    const { meshes, images, indices } = readGlb(glb);
+    if (i === 2) {
+      assert.equal(meshes, 3);
+      assert.equal(indices("VRoidBody"), 13080);
+      assert.equal(indices("VRoidFeet"), 2532);
+      assert.equal(indices("VRoidHands"), 6906);
+      await p.check("#tryOn");
+      assert.match(await save(), /本机已保存/);
+      const preview = readGlb(await download("#modelStep"));
+      assert.ok(preview.images && preview.indices("ShoesAndSocks"));
+      assert.equal(preview.indices("VRoidFeet"), 0);
+      assert.ok(preview.indices("VRoidBody") > 0 && preview.indices("VRoidBody") < 13080);
+    } else assert.ok(images);
+    if (i === 3) assert.equal(indices("Scalp"), 2172);
+    if (i === 5 || i === 6) {
+      assert.ok(indices("VRoidBody") > 0 && indices("VRoidBody") < 13080);
+      assert.equal(indices("VRoidHands"), 6906);
+      assert.ok(indices("Scalp") > 0 && indices("Scalp") < 2172);
+      assert.equal(indices("VRoidFeet"), 0);
+      assert.ok(indices("ShoesAndSocks") && indices("Sleeves"));
+    }
+    console.log(i, json.params[inputs[i]], meshes, "meshes", glb.length, "bytes");
   }
   const second = await ctx.newPage();
   await second.goto(url(3));
