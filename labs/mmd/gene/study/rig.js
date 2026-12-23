@@ -106,14 +106,24 @@ function clearWrist(a, humerus, forearm, chest, head, vmd, f) {
   forearm.setPosition(new V().setFromMatrixPosition(forearm).add(target).sub(mid));
 }
 
-// Separate hinge rotation from forearm twist after the IK correction.
-// Work in upper-arm space so chest motion and wrist IK stay independent.
 export function elbowSweep({ elbow, arm, wrist }, humerus, forearm) {
-  const along = direction(arm, wrist);
+  return hingeSweep(arm, elbow, wrist, humerus, forearm, 1);
+}
+
+export function kneeSweep({ hip, knee, ankle }, thigh, shin) {
+  // The base mesh has ~29 pattern units of knee depth on either side
+  // of the pivot, compared with ~16 at the elbow.
+  const size = (hip.distanceTo(knee) + knee.distanceTo(ankle)) / 260;
+  return hingeSweep(hip, knee, ankle, thigh, shin, size, 0.42);
+}
+
+// Separate flexion and twist in the proximal bone's frame after IK.
+function hingeSweep(start, pivot, endPoint, upper, lower, size, compression = 0) {
+  const along = direction(start, endPoint);
   const relative = new Q()
-    .setFromRotationMatrix(humerus)
+    .setFromRotationMatrix(upper)
     .invert()
-    .multiply(new Q().setFromRotationMatrix(forearm))
+    .multiply(new Q().setFromRotationMatrix(lower))
     .normalize();
   const end = along.clone().applyQuaternion(relative);
   const angle = along.angleTo(end);
@@ -122,22 +132,25 @@ export function elbowSweep({ elbow, arm, wrist }, humerus, forearm) {
   const inward = new V().crossVectors(axis, along);
   const twist = new Q().setFromAxisAngle(axis, -angle).multiply(relative);
   const tangent = Math.tan(angle / 2);
-  const limit = 0.66 * Math.min(arm.distanceTo(elbow), wrist.distanceTo(elbow));
+  const squeeze = compression * Math.sin(angle / 2) ** 2;
+  // A rotating compression direction can reverse the fold at deep angles.
+  const bisector = inward.clone().applyAxisAngle(axis, angle / 2);
+  const limit = 0.66 * Math.min(start.distanceTo(pivot), endPoint.distanceTo(pivot));
   const turn = new Q(),
     roll = new Q(),
     folded = new V();
   return (out, d) => {
-    if (Math.abs(d) >= limit) return out.applyMatrix4(d > 0 ? forearm : humerus);
-    out.sub(elbow).addScaledVector(along, -d);
-    // Rotate around the native elbow, including the outer tip. In particular
+    if (Math.abs(d) >= limit) return out.applyMatrix4(d > 0 ? lower : upper);
+    out.sub(pivot).addScaledVector(along, -d);
+    // Rotate around the native joint, including the outer tip. In particular
     // d = 0 and h = 0 must stay on the hinge at every flexion angle.
     const h = out.dot(inward);
-    const span = Math.min(limit, 26 + 0.25 * Math.max(0, -h));
+    const span = Math.min(limit, 26 * size + 0.25 * Math.max(0, -h));
     const t = smoothstep(d, -span, span);
     turn.setFromAxisAngle(axis, angle * t);
     roll.identity().slerp(twist, t);
     out.applyQuaternion(roll);
-    const inner = Math.min(limit, 8 + Math.max(0, h) * tangent);
+    const inner = Math.min(limit, 8 * size + Math.max(0, h) * tangent);
     const crease = h > 0 && Math.abs(d) < inner;
     if (crease) folded.copy(out);
     out.addScaledVector(along, d).applyQuaternion(turn);
@@ -146,15 +159,19 @@ export function elbowSweep({ elbow, arm, wrist }, humerus, forearm) {
     if (crease) {
       const u = 0.5 + d / (2 * inner);
       const radius = inner / tangent;
+      // Compress the back of the knee during flexion, fading to zero
+      // with zero slope where the crease rejoins the thigh and calf.
+      const inset = squeeze * h * Math.sin(Math.PI * u) ** 2;
       turn.setFromAxisAngle(axis, angle * u);
       folded
         .addScaledVector(inward, -radius)
         .applyQuaternion(turn)
         .addScaledVector(along, -inner)
-        .addScaledVector(inward, radius);
-      out.lerp(folded, smoothstep(h, 0, 12));
+        .addScaledVector(inward, radius)
+        .addScaledVector(bisector, -inset);
+      out.lerp(folded, smoothstep(h, 0, 12 * size));
     }
-    return out.add(elbow).applyMatrix4(humerus);
+    return out.add(pivot).applyMatrix4(upper);
   };
 }
 
@@ -200,7 +217,8 @@ function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
   const foot = shin.clone().multiply(rotateAbout(ankle, blend(rot("足首"), strength)));
   const shift = knee.clone().applyMatrix4(thigh).sub(knee);
   const sweep = elbowSweep(a, humerus, forearm);
-  return { humerus, forearm, sweep, hand, thigh, shin, foot, shift };
+  const flex = kneeSweep(a, thigh, shin);
+  return { humerus, forearm, sweep, hand, thigh, shin, flex, foot, shift };
 }
 
 function weights(mesh, joints) {
@@ -245,7 +263,7 @@ function weights(mesh, joints) {
         side,
         leg: true,
         hip: foot ? 1 : smoothstep(a.hip.y - v.y, -20, 58),
-        knee: foot ? 1 : smoothstep(a.knee.y - v.y, -42, 42),
+        kneeDistance: foot ? Infinity : v.clone().sub(a.knee).dot(direction(a.hip, a.ankle)),
         ankle: smoothstep(a.ankle.y - v.y, -42, 12),
       };
     return {
@@ -421,8 +439,8 @@ export function animateBody(root, params, binding) {
             out.z += knee.z * w.drape * (0.25 + 0.56 * front);
           }
         } else if (w.leg) {
-          out.applyMatrix4(l.thigh);
-          if (w.knee) out.lerp(temp.copy(v).applyMatrix4(l.shin), w.knee);
+          if (l.flex) l.flex(out, w.kneeDistance);
+          else out.applyMatrix4(w.kneeDistance > 0 ? l.shin : l.thigh);
           if (w.ankle) out.lerp(temp.copy(v).applyMatrix4(l.foot), w.ankle);
           if (w.hip < 1) out.lerp(v, 1 - w.hip);
         } else if (w.arm) {
