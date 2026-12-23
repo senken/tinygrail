@@ -72,7 +72,7 @@ function torso(body) {
   });
   return (x, y, z) => {
     const [h, sx, offset, sz] = profile(stations, y);
-    const collar = 1 + 0.16 * (1 - smoothstep(y, 264, 285));
+    const collar = 1 + 0.36 * (1 - smoothstep(y, 266, 287));
     return [x * sx * collar, y > 720 ? y + 20 : h, z * sz * collar + offset];
   };
 }
@@ -138,17 +138,23 @@ function footwearFit(joint) {
     // Centre the ruffle on the shin, taper the instep, and keep the
     // original rounded toe instead of stretching it to the bare foot.
     const center = x + 3 * (1 - ankle) + 3 * t + smoothstep(v, 12, 75) * 2;
-    const width = lerp(1.04, 0.94, ankle);
-    const depth = lerp(1.28, 1.1, ankle);
+    const width = lerp(1.16, 0.94, ankle);
+    const depth = lerp(1.36, 1.1, ankle);
     // Vertex ranges in the paired Astra pattern after removing the old calves.
     const id = i % 5260,
       bow = id >= 2212 && id < 2936,
       heel = id >= 4480 && id < 4732,
       toeTrim = id >= 4732;
+    // Clear the calf on the upper row of gathered lace.
+    if (id >= 868 && id < 2212 && row < 955) {
+      const a = Math.atan2(u - sign(u) * 51, v - 2);
+      u += 4.5 * Math.sin(a);
+      v += 3.0 * Math.cos(a);
+    }
     return [
       sign(u) * (center + (abs(u) - dx) * width * (heel ? 0.94 : 1)),
       h + (heel ? 7 * (1 - smoothstep(row, 1074, 1094)) : 0),
-      z - 5 * (1 - ankle) + depth * (v - 2) - (bow ? 4 : toeTrim ? 0.75 : 0),
+      z - 7 * (1 - ankle) + depth * (v - 2) - (bow ? 4 : toeTrim ? 0.75 : 0),
     ];
   };
 }
@@ -157,10 +163,11 @@ function footwearFit(joint) {
 // move them away from the elbows. The extra decoration follows the cuff.
 export function sleeveCenters(mesh) {
   const p = mesh.geometry.attributes.position;
-  const centers = [];
+  const centers = [],
+    rings = mesh.geometry.userData.rings ?? 42;
   for (const side of [0, 1]) {
     const start = (side * p.count) / 2;
-    for (let ring = 0; ring < 42; ring++) {
+    for (let ring = 0; ring < rings; ring++) {
       const v = new T.Vector2();
       for (let i = start + ring * 24; i < start + (ring + 1) * 24; i++) {
         v.x += p.getX(i);
@@ -170,7 +177,37 @@ export function sleeveCenters(mesh) {
     }
   }
   return (i) =>
-    centers[(i >= p.count / 2 ? 42 : 0) + Math.min(41, Math.floor((i % (p.count / 2)) / 24))];
+    centers[
+      (i >= p.count / 2 ? rings : 0) + Math.min(rings - 1, Math.floor((i % (p.count / 2)) / 24))
+    ];
+}
+
+// A hand can cross the skirt from outside. Keep every finger visible and
+// soften the skirt's side near the palm, including the interior lining.
+export function handClearance(root) {
+  const p = root.getObjectByName("VRoidHands").geometry.attributes.position;
+  let inner = Infinity,
+    wrist = Infinity,
+    low = 0,
+    front = -Infinity,
+    back = Infinity;
+  for (let i = 0; i < p.count; i++) {
+    inner = Math.min(inner, Math.abs(p.getX(i)) * 500);
+    const y = 1094 - p.getY(i) * 500,
+      z = p.getZ(i) * 500;
+    wrist = Math.min(wrist, y);
+    low = Math.max(low, y);
+    front = Math.max(front, z);
+    back = Math.min(back, z);
+  }
+  return (x, y, z) => {
+    const dy = Math.max(wrist - y, y - (wrist * 0.28 + low * 0.72), 0);
+    const dz = Math.max(back - z, z - front, 0);
+    const limit = inner - 6 + 0.004 * (dy * dy + dz * dz);
+    const u = Math.abs(x);
+    const k = Math.max(0, 1 - Math.abs(u - limit) / 40);
+    return Math.sign(x) * (Math.min(u, limit) - 10 * k * k);
+  };
 }
 
 export function tailor(root, joint) {

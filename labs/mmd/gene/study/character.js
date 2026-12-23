@@ -1,4 +1,5 @@
 import * as T from "three";
+import { garments } from "./cloth-mask.js";
 import { joinHead, proportions, skinNormals } from "./neck.js";
 import { workshop, $, readControls, setControls } from "./workflow.js";
 import { packModel, unpackModel } from "./model-store.js";
@@ -37,6 +38,7 @@ const outfits = {
   whale: [true, true, 100, 100, 100, "#ffffff"],
   evening: [false, false, 105, 112, 102, "#ffb9e7"],
   sailor: [false, true, 93, 94, 101, "#93e5ff"],
+  summer: [false, false, 100, 100, 100, "#ffffff"],
 };
 const panels = {
   2: `<h2>VRoid · 身形预设</h2>
@@ -46,12 +48,12 @@ const panels = {
   ${range("depth", "身体厚度", 90, 114)}${range("legs", "腿长", 90, 112)}
   <p>标准身形保留 VRoid 原版比例和完整颈部。服装按素体围度和关节位置调整。关闭「试穿服装」后保存，可下载完整素体 GLB。</p>`,
   5: `<h2>服装与配件</h2>
-  ${select("style", "更换套装", { whale: "鲸蓝 · 围裙装", evening: "暮色 · 长礼裙", sailor: "海风 · 短摆裙" })}
+  ${select("style", "更换套装", { whale: "鲸蓝 · 围裙装", evening: "暮色 · 长礼裙", sailor: "海风 · 短摆裙", summer: "晴帆 · 短袖短裙" })}
   <div class="row"><label><input type="checkbox" checked id="apron"/>围裙与腰带</label>
   <label><input type="checkbox" checked id="tail"/>鲸尾</label><label>染色 <input id="dye" type="color" value="#ffffff"/></label></div><hr/>
-  <div class="row"><label><input type="checkbox" checked id="longSleeves"/>长袖</label><label><input type="checkbox" checked id="shoes"/>鞋袜</label><label><input type="checkbox" checked id="wearHair"/>佩戴发型</label></div><hr/>
+  <div class="row"><label><input type="checkbox" checked id="longSleeves"/><span id="sleeveLabel">长袖</span></label><label><input type="checkbox" checked id="shoes"/>鞋袜</label><label><input type="checkbox" checked id="wearHair"/>佩戴发型</label></div><hr/>
   ${range("length", "裙长", 90, 118)}${range("flare", "裙摆宽度", 90, 115)}${range("fit", "衣身松量", 98, 110)}
-  <p>穿戴时自动隐藏衣料、鞋袜和发帽覆盖的部分。取消勾选即可查看对应的素体，发型存档不受影响。</p>`,
+  <p>切换衣片或调整尺寸后，自动计算衣下遮挡。可用「查看遮挡」检查袖口与裙摆。</p>`,
   6: `<h2>角色预演</h2>
   ${select("pose", "动作", { rest: "自然站立", open: "张开双臂", hello: "抬手致意", tilt: "侧头" })}
   ${select("expression", "表情", { rest: "原始五官", smile: "微笑", happy: "眯眼笑", wink: "眨眼" })}
@@ -136,6 +138,7 @@ function expressions(face) {
   };
 }
 function animate(root, bodyParams = {}) {
+  root.userData.action = true;
   const paint = expressions(root.getObjectByName("Face"));
   const pivot = new T.Group();
   pivot.position.y = height(261);
@@ -213,6 +216,7 @@ workshop(step, async (ctx) => {
     <div class="row"><button data-angle="0">正面</button><button data-angle="45">45°</button><button data-angle="90">侧面</button><button data-angle="180">背面</button>
     <label>角度 <input id="angle" aria-label="视角" type="range" min="-180" max="180" value="0"/></label></div>
     </div><aside>${panels[step]}<hr/>
+    ${step === 2 ? "" : '<div class="row"><button id="maskView" aria-pressed="false">查看遮挡</button><small id="maskCount"></small></div><div class="row" id="maskParts"></div><hr/>'}
     <div class="row"><button id="reset">恢复默认</button><span id="parts"></span></div>
     <details ${step === 2 ? "open" : ""}><summary>查看输入参考</summary>
     <a href="${urls.portrait || urls.sheet}" target="_blank"><img class="reference" src="${urls.portrait || urls.sheet}" alt="输入参考"/></a></details>
@@ -242,7 +246,10 @@ workshop(step, async (ctx) => {
       preview = bodyPreview(root);
     } else {
       update = fitOutfit(body, root);
-      if (step === 6 && records[5]) update(records[5].params);
+      if (step === 6) {
+        const [apron, tail, length, flare, fit, dye] = outfits.whale;
+        update(records[5]?.params ?? { style: "whale", apron, tail, length, flare, fit, dye });
+      }
     }
   }
   if (step === 2 && records[1]) {
@@ -280,6 +287,14 @@ workshop(step, async (ctx) => {
   if (step === 2 && shot === "face") shot = "neck";
   setControls(panel, saved?.params);
   const read = () => ({ ...readControls(panel), shot });
+  let inspect = false;
+  if (step !== 2)
+    $("maskView").onclick = () => {
+      inspect = !inspect;
+      $("maskView").textContent = inspect ? "恢复穿戴" : "查看遮挡";
+      $("maskView").setAttribute("aria-pressed", String(inspect));
+      draw();
+    };
   function draw() {
     for (const b of panel.querySelectorAll("[data-shot]"))
       b.classList.toggle("active", b.dataset.shot === shot);
@@ -303,7 +318,29 @@ workshop(step, async (ctx) => {
     const undo =
       preview && $("showHead").checked ? joinHead(root.children[0], root.children[1]) : null;
     try {
-      view.draw(angle, shot);
+      const counts = view.draw(angle, shot, inspect);
+      if (step !== 2) {
+        const short = (step === 5 ? $("style").value : records[5]?.params.style) === "summer";
+        if (step === 5) $("sleeveLabel").textContent = short ? "短袖" : "长袖";
+        const text = "自动遮挡 " + counts.reduce((a, b) => a + b, 0) + " 个三角面";
+        if ($("maskCount").textContent !== text) $("maskCount").textContent = text;
+        const key = [short, ...counts].join("/");
+        if ($("maskParts").dataset.key !== key) {
+          $("maskParts").dataset.key = key;
+          $("maskParts").innerHTML = garments
+            .map(
+              ([, title, , color], i) =>
+                '<small><b style="color:#' +
+                color.toString(16).padStart(6, "0") +
+                '">■</b> ' +
+                (i === 1 ? (short ? "短袖" : "长袖") : title) +
+                " " +
+                counts[i] +
+                "</small>"
+            )
+            .join(" ");
+        }
+      }
     } finally {
       undo?.();
       preview?.(true);
@@ -322,7 +359,7 @@ workshop(step, async (ctx) => {
     }
     if (e.target.id === "style") {
       const [apron, tail, length, flare, fit, dye] = outfits[$("style").value];
-      setControls(panel, { apron, tail, length, flare, fit, dye });
+      setControls(panel, { apron, tail, length, flare, fit, dye, longSleeves: true });
     }
     if (e.target.id === "angle") draw();
     else change();
