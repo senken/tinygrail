@@ -3,9 +3,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { loadImage, unpackModel } from "./model-store.js";
 import { applySkin, referencePaint, yaw } from "./head-paint.js";
 import { hairPalette } from "./hair-palette.js";
-
-export const scale = 2.28;
-export const height = (row) => 226 - (row - 87) * scale;
+import { scale, height, neckFactor, fitNeck, seamNormals } from "./neck.js";
+export { height, scale };
 export function paintHead(root, params = {}) {
   referencePaint.value = params.frontSource === false ? 0 : 1;
   root.traverse((mesh) => {
@@ -19,9 +18,22 @@ export function paintHead(root, params = {}) {
   };
 }
 export async function getHead({ records, urls }) {
-  if (records[3]) return { root: await unpackModel(records[3].model), skull: records[3].skull };
-  const { defaultHead } = await import("../../contour.js");
-  return defaultHead(urls.head);
+  const loadHead = async () => {
+    const { defaultHead } = await import("../../contour.js");
+    return defaultHead(urls.head);
+  };
+  const head = records[3]
+    ? { root: await unpackModel(records[3].model), skull: records[3].skull }
+    : await loadHead();
+  const neck = head.root.getObjectByName("Neck");
+  const amount = records[2]?.params.neck;
+  // Legacy head records include extra shoulder triangles. Replace just
+  // that connector when fitting a new body to an existing face.
+  if (amount != null && !neck.geometry.attributes.restNeck) {
+    neck.geometry = (await loadHead()).root.getObjectByName("Neck").geometry;
+  }
+  fitNeck(neck, amount);
+  return head;
 }
 export async function getBody({ records, urls }, fresh = false) {
   if (!fresh && records[2]) return unpackModel(records[2].model);
@@ -66,20 +78,50 @@ export function deform(root, filter, transform) {
     }
   };
 }
-export function fitBody(root) {
-  return deform(
+export function fitBody(root, neck) {
+  const smooth = seamNormals(root.getObjectByName("VRoidBody"), neck);
+  const body = deform(
     root,
     () => true,
     (x, y, z, name, p) => {
-      const shoulder = T.MathUtils.smoothstep(y, 260, 318);
+      const shoulder = T.MathUtils.smoothstep(y, 271, 318);
+      const collar =
+        y >= 288
+          ? 1
+          : T.MathUtils.lerp(
+              neckFactor(y, p.neck),
+              1,
+              T.MathUtils.smoothstep(Math.hypot(x, z), 29, 52)
+            );
       const width = 1 + (p.width - 100) * 0.01 * shoulder;
       const h =
         y +
-        Math.max(0, y - 269) * (p.height - 100) * 0.01 +
+        Math.max(0, y - 271) * (p.height - 100) * 0.01 +
         Math.max(0, y - 578) * (p.legs - 100) * 0.01;
-      return [x * width, h, z * (1 + (p.depth - 100) * 0.01 * shoulder)];
+      return [x * width * collar, h, z * (1 + (p.depth - 100) * 0.01 * shoulder) * collar];
     }
   );
+  return (p) => {
+    body(p);
+    fitNeck(neck, p.neck);
+    smooth();
+  };
+}
+
+// Preview layers affect only the camera. The saved body always carries
+// the matching outfit and its original materials for later steps.
+export function bodyPreview(root) {
+  const clay = new T.MeshStandardMaterial({ color: 0x9db8cd, roughness: 1, side: T.DoubleSide });
+  const meshes = [];
+  root.traverse((m) => {
+    if (m.isMesh) meshes.push({ m, paint: m.material });
+  });
+  return (dressed) => {
+    for (const { m, paint } of meshes) {
+      if (m.userData.section === "outfit") m.layers.set(dressed ? 0 : 2);
+      else m.material = dressed ? paint : clay;
+    }
+  };
 }
 export function fitOutfit(root) {
   const cloth = root.children.filter((m) => m.userData.section === "outfit");
@@ -154,6 +196,7 @@ export function viewer(canvas) {
       full: [3100, -1010],
       bust: [1600, -375],
       face: [660, 25],
+      neck: [620, -178],
       dress: [1600, -960],
     }[shot];
     camera.left = -(camera.right = (size * 0.5 * canvas.width) / canvas.height);

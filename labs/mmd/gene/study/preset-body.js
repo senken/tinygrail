@@ -1,4 +1,5 @@
 import * as T from "three";
+import { aboveCollar, collar } from "./neck.js";
 import { dress, keepTriangles } from "../../sheet-uv.js";
 
 const { lerp, smoothstep: ease, clamp } = T.MathUtils;
@@ -45,38 +46,53 @@ function pose(base) {
   // Native arm station, centre in the puffed sleeve, cross section scale.
   const sleeve = [
     [105, 57, 298, 0.34],
-    [214, 90, 339, 0.45],
-    [elbow, 85, 389, 0.44],
+    [170, 74, 322, 0.41],
+    [214, 79, 340, 0.43],
+    [elbow, 89, 389, 0.44],
     [435, 114, 467, 0.48],
     [509, 149, 522, 0.49],
     [w, 158, 543, 0.45],
   ];
   const torso = [
+    [724, 651, 0.49],
     [830, 576, 0.49],
     [925, 490, 0.48],
     [1020, 419, 0.43],
     [1100, 365, 0.41],
     [1195, 318, 0.4],
     [1275, 291, 0.38],
-    [1320, 263, 0.43],
-    [1410, 242, 0.44],
+    [1320, 271, 0.41],
   ];
   return function fit(x, y, z) {
     const s = sign(x),
       u = abs(x);
-    if (y < 830) {
+    if (y >= 1320) return collar(x, y, z);
+    if (y < 860) {
       const [row, cx, cz, X, Z, k] = section(leg, y);
       const foot = ease(y, 99, 144);
-      return [s * (X + (u - cx) * k), row, Z + (z - cz) * k * lerp(0.67, 1, foot)];
+      const legPoint = [s * (X + (u - cx) * k), row, Z + (z - cz) * k * lerp(0.67, 1, foot)];
+      if (y <= 724) return legPoint;
+      const [h, b] = section(torso, y);
+      const hip = [x * b, h, (z - 24) * b + 4];
+      return legPoint.map((v, i) => lerp(v, hip[i], ease(y, 724, 860)));
     }
     const [row, k] = section(torso, y);
-    const chest = [u * k, row, (z - 24) * k + 4];
+    const chest = [u * k, row, lerp((z - 24) * k + 4, collar(x, y, z)[2], ease(y, 1230, 1320))];
+    // Ease the compressed clavicle into the chest below the collar.
+    if (row < 305 && chest[2] > 15) {
+      const limit = 15 + 13 * ease(row, 278, 305);
+      chest[2] = Math.min(limit, chest[2]);
+    }
     const arm = ease(u, 91, 155) * ease(y, 1180, 1220);
     if (!arm) return [chest[0] * s, chest[1], chest[2]];
     const [a, h, width] = section(sleeve, u);
     const dy = y - wy,
       dz = z - wz;
-    const angle = 0.24 + 0.22 * ease(u, elbow, 480);
+    // Rotate the T-pose cross section with the arm's tangent so a
+    // nearly vertical upper arm keeps its radius at the elbow.
+    const [x0, y0] = section(sleeve, u - 48),
+      [x1, y1] = section(sleeve, u + 48);
+    const angle = Math.atan2(y1 - y0, x1 - x0);
     const forearm = [a + sin(angle) * dy * width, h - cos(angle) * dy * width, 7 + dz * width];
     // Turn both palms toward the skirt and let the four fingertips
     // relax slightly. Keep the original thumb and nail topology.
@@ -190,7 +206,7 @@ export function presetBody(base, outfit, sheet) {
       indices = [];
     for (let i = 0; i < index.count; i += 3) {
       const face = index.array.subarray(i, i + 3);
-      if (face.every((id) => src.getY(id) > 1.32)) continue;
+      if (aboveCollar(src, face)) continue;
       for (const id of face) {
         if (!ids.has(id)) {
           ids.set(id, ids.size);

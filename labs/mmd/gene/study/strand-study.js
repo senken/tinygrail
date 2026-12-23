@@ -721,16 +721,8 @@ export function strandStudy(
       coeffs = state.coeffs;
       $("strandStatus").textContent = "已恢复保存的发束控制点 · " + state.pose.length + " 束";
     },
-    painted() {
-      if (!model?.rigs) return;
-      return [
-        { mesh: groups.crown.children[0], name: "发帽" },
-        ...model.locks.map(({ mesh, surface }, i) => ({
-          mesh,
-          geometry: surface?.render(),
-          name: model.rigs[i].title,
-        })),
-      ];
+    currentModel() {
+      return model;
     },
     prepare(next) {
       if (next !== key) {

@@ -1,8 +1,15 @@
 import * as T from "three";
 import { workshop, $, readControls, setControls } from "./workflow.js";
-import { packModel, unpackModel, loadImage } from "./model-store.js";
-import { getBody, getHead, fitBody, fitOutfit, viewer, height } from "./character-model.js";
-import { hairStudy } from "../../sheet-uv.js";
+import { packModel, unpackModel } from "./model-store.js";
+import {
+  getBody,
+  getHead,
+  fitBody,
+  bodyPreview,
+  fitOutfit,
+  viewer,
+  height,
+} from "./character-model.js";
 
 const step = location.pathname.endsWith("body.html")
   ? 2
@@ -33,8 +40,9 @@ const panels = {
   2: `<h2>VRoid · 身形预设</h2>
   ${select("shape", "素体选择", { standard: "标准身形", petite: "小巧身形", long: "修长身形", broad: "宽肩身形" })}
   ${range("height", "颈下身高", 90, 108)}${range("width", "肩胯宽度", 88, 114)}
+  ${range("neck", "脖子粗细", 75, 125)}
   ${range("depth", "身体厚度", 90, 114)}${range("legs", "腿长", 90, 112)}
-  <p>四种预设共用 VRoid Base Female 网格。颈部接缝固定，手脚和试穿服装同步缩放。头部仅供比例参考。</p>`,
+  <p>素体白模用于检查轮廓和比例。试穿只影响预览，保存时会同步调整衣领和服装。头部仅供比例参考。</p>`,
   5: `<h2>服装与配件</h2>
   ${select("style", "更换套装", { whale: "鲸蓝 · 围裙装", evening: "暮色 · 长礼裙", sailor: "海风 · 短摆裙" })}
   <div class="row"><label><input type="checkbox" checked id="apron"/>围裙与腰带</label>
@@ -54,18 +62,16 @@ async function assemble(ctx, body) {
   const { root: head, skull } = await getHead(ctx);
   const group = new T.Group();
   group.add(body, head);
+  let hairParams = ctx.records[4]?.params;
   if (step !== 2) {
     if (ctx.records[4]) group.add(await unpackModel(ctx.records[4].model));
     else {
-      const { root, groups, conform } = hairStudy(await loadImage(ctx.urls.sheet));
-      conform(skull);
-      groups.stand.visible = false;
-      for (const [name, node] of Object.entries(groups))
-        node.children.forEach((m) => (m.userData.section = "hair-" + name));
-      group.add(root);
+      const { defaultHair, hairDefaults } = await import("./hair-model.js");
+      group.add(await defaultHair(ctx.urls, head, skull));
+      hairParams = hairDefaults;
     }
   }
-  return group;
+  return { root: group, hairParams };
 }
 
 function expressions(face) {
@@ -130,9 +136,17 @@ function animate(root, bodyParams = {}) {
   const pivot = new T.Group();
   pivot.position.y = height(261);
   root.add(pivot);
+  // The neck stays on the shoulders while its upper edge follows the
+  // tilting jaw. The saved head is in the same space as the pivot.
+  const neck = root.getObjectByName("Neck").geometry;
+  const { position, neckPin } = neck.attributes;
+  const restNeck = position.array.slice();
+  const follow = Float32Array.from({ length: position.count }, (_, i) =>
+    neckPin?.getX(i) ? 1 : T.MathUtils.smoothstep(position.getY(i), height(265), height(238))
+  );
   const arms = [];
   const width = (bodyParams.width || 100) / 100;
-  const shoulder = height(269 + (46 * (bodyParams.height || 100)) / 100);
+  const shoulder = height(271 + (44 * (bodyParams.height || 100)) / 100);
   root.updateMatrixWorld(true);
   const meshes = [];
   root.traverseVisible((m) => {
@@ -178,6 +192,18 @@ function animate(root, bodyParams = {}) {
     paint(p.expression);
     const f = ((p.strength / 100) * (1 - Math.cos((p.phase / 50) * Math.PI))) / 2;
     pivot.rotation.z = (p.pose === "tilt" ? 0.15 : p.pose === "hello" ? -0.06 : 0) * f;
+    for (let i = 0; i < position.count; i++) {
+      const a = pivot.rotation.z * follow[i];
+      const x = restNeck[i * 3],
+        y = restNeck[i * 3 + 1] - pivot.position.y;
+      position.setXY(
+        i,
+        Math.cos(a) * x - Math.sin(a) * y,
+        pivot.position.y + Math.sin(a) * x + Math.cos(a) * y
+      );
+    }
+    position.needsUpdate = true;
+    neck.computeVertexNormals();
     const point = new T.Vector3();
     for (const { g, pos, rest, matrix, inverse } of arms) {
       for (let i = 0; i < pos.count; i++) {
@@ -204,7 +230,7 @@ workshop(step, async (ctx) => {
   const panel = document.createElement("section");
   panel.className = "workspace";
   panel.innerHTML = `<div class="stage">
-    <div class="row" id="shots"><button data-shot="full">全身</button><button data-shot="bust">半身</button><button data-shot="face">五官</button><button data-shot="dress">衣装</button>
+    <div class="row" id="shots"><button data-shot="full">全身</button><button data-shot="bust">半身</button>${step === 2 ? '<button data-shot="neck">颈肩</button><button data-shot="dress">躯干</button><label><input type="checkbox" id="tryOn"/>试穿服装</label>' : '<button data-shot="face">五官</button><button data-shot="dress">衣装</button>'}
     <span>拖动旋转</span></div>
     <canvas width="1024" height="1024" aria-label="角色预览" id="actor"></canvas>
     <div class="row"><button data-angle="0">正面</button><button data-angle="45">45°</button><button data-angle="90">侧面</button><button data-angle="180">背面</button>
@@ -216,15 +242,24 @@ workshop(step, async (ctx) => {
     </aside>`;
   document.querySelector("main").append(panel);
   const view = viewer($("actor"));
-  const fromOutfit = step === 6 && records[5] && !stale(5);
-  let root, update, guide;
+  // Older outfits may contain the retired example haircut. Also avoid
+  // carrying a temporary try-on into a different hairstyle or session.
+  const fromOutfit =
+    step === 6 && records[5] && !stale(5) && records[4] && records[5].draftId === ctx.draftId;
+  let root,
+    update,
+    guide,
+    preview,
+    hairParams = records[4]?.params;
   if (fromOutfit) {
     root = await unpackModel(records[5].model);
   } else {
     const body = await getBody(ctx, step === 2);
-    root = await assemble(ctx, body);
-    if (step === 2) update = fitBody(body);
-    else {
+    ({ root, hairParams } = await assemble(ctx, body));
+    if (step === 2) {
+      update = fitBody(body, root.getObjectByName("Neck"));
+      preview = bodyPreview(root);
+    } else {
       update = fitOutfit(body);
       if (step === 6 && records[5]) update(records[5].params);
     }
@@ -248,17 +283,20 @@ workshop(step, async (ctx) => {
       );
   }
   if (step === 6) update = animate(root, records[2]?.params);
-  view.mount(root, records[3]?.params, records[4]?.params);
+  view.mount(root, records[3]?.params, hairParams);
   $("parts").textContent =
     step === 2
-      ? "身形与服装联动"
-      : fromOutfit
-        ? "已载入整套模型"
-        : records[4]
-          ? "已装配保存的发型"
-          : "未保存发型 · 使用示例发束";
+      ? "素体白模"
+      : ctx.draftId
+        ? "第 4 步发型预览 · 未保存"
+        : fromOutfit
+          ? "已载入整套模型"
+          : records[4]
+            ? "已装配保存的发型"
+            : "第 4 步默认发型 · 径向拟合";
   const initial = readControls(panel);
   let shot = saved?.params.shot || "full";
+  if (step === 2 && shot === "face") shot = "neck";
   setControls(panel, saved?.params);
   const read = () => ({ ...readControls(panel), shot });
   function draw() {
@@ -271,7 +309,15 @@ workshop(step, async (ctx) => {
         m.material.opacity = +$("overlay").value / 100;
       });
     }
-    view.draw(angle, shot);
+    if (preview) {
+      preview($("tryOn").checked);
+      $("parts").textContent = $("tryOn").checked ? "试穿预览" : "素体白模";
+    }
+    try {
+      view.draw(angle, shot);
+    } finally {
+      preview?.(true);
+    }
   }
   function change() {
     for (const el of panel.querySelectorAll("[data-unit]"))
@@ -344,6 +390,6 @@ workshop(step, async (ctx) => {
     stop();
     const params = read();
     const model = await packModel(step === 2 ? root.children[0] : root);
-    return { params, model };
+    return { params, model, draftId: ctx.draftId };
   };
 });

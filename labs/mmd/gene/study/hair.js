@@ -1,12 +1,7 @@
 import { outfitDepth } from "./outfit-depth.js";
-import { flatAtlas } from "./flat-atlas.js";
 import { strandStudy } from "./strand-study.js";
-import { hairPalette } from "./hair-palette.js";
-import { forkEnds, ribbonHair } from "./ribbon-hair.js";
+import { hairDefaults, hairKit, hairGroup } from "./hair-model.js";
 import * as T from "three";
-import { splitHair } from "./split-hair.js";
-import { hairCards } from "./hair-cards.js";
-import { hairStudy } from "../../sheet-uv.js";
 import { workshop, $, readControls, setControls } from "./workflow.js";
 import { packModel } from "./model-store.js";
 import { getHead, getBody, paintHead } from "./character-model.js";
@@ -19,7 +14,6 @@ async function startHair(workspace) {
   const scene = new T.Scene();
   let mode = 4;
   const { root: skull, skull: currentSkull } = await getHead(workspace);
-  const head = { mesh: skull.getObjectByName("Face") };
   const turnPaint = paintHead(skull, records[3]?.params);
   const clay = new T.MeshStandardMaterial({ color: 0xeae4e1, roughness: 1, side: T.DoubleSide });
   const lights = [
@@ -28,8 +22,9 @@ async function startHair(workspace) {
   ];
   lights[0].position.set(-3, 5, 4);
   scene.add(skull, ...lights);
-  const panel = $("hairPanel"),
-    initial = readControls(panel);
+  const panel = $("hairPanel");
+  setControls(panel, hairDefaults);
+  const initial = readControls(panel);
   setControls(panel, saved?.params);
   $("headInfo").textContent = records[3]
     ? "已载入头模 · 形变 " + records[3].params.mix + "%"
@@ -46,22 +41,11 @@ async function startHair(workspace) {
   }
   Array.from($("modes").children).forEach((b, k) => (b.onclick = () => look(k ? 1 : 4)));
   const { sin, cos, PI } = Math;
-  const sheet = new Image();
-  sheet.src = urls.sheet;
-  const six = new Image();
-  six.src = urls.hair;
-  const atlas = new Image();
-  atlas.src = "gene/study/locks.png";
-  const straight = new Image();
-  straight.src = "gene/study/locks-flat.png";
-  await Promise.all([sheet.decode(), six.decode(), atlas.decode(), straight.decode()]);
-  const flat = flatAtlas(straight);
-  const { root, groups, resize, conform } = hairStudy(sheet);
-  const applyCards = hairCards(six, groups);
-  const split = splitHair(atlas, groups);
-  const ribbons = ribbonHair(groups);
-  const fork = forkEnds(ribbons.cards);
-  const palette = hairPalette(groups, flat.material);
+  const { root, groups, sheet, six, ribbons, palette, prepare } = await hairKit(
+    urls,
+    skull,
+    currentSkull
+  );
   const facePass = new T.FramebufferTexture(renderer.domElement.width, renderer.domElement.height);
   const strands = strandStudy(
     { six, sheet },
@@ -117,7 +101,6 @@ async function startHair(workspace) {
   const query = new URLSearchParams(location.search);
   const requested = query.get("shot") ?? saved?.params.shot;
   let shot = Object.hasOwn(shots, requested) ? requested : "hair";
-  const revision = 0;
   const cam = new T.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
   const hairClay = new T.MeshStandardMaterial({
     color: 0xaaaec2,
@@ -312,7 +295,6 @@ async function startHair(workspace) {
     $("twist").disabled = $("turns").disabled = !enabled;
     strands.prepare(
       [
-        revision,
         length,
         $("alignHair").checked,
         twist,
@@ -330,61 +312,18 @@ async function startHair(workspace) {
         $("jointRear").checked,
       ].join()
     );
-    flat.restore();
-    resize(length, $("alignHair").checked);
-    ribbons(
-      enabled,
-      radial ? 0 : twist,
-      radial ? 0 : turns,
-      length,
-      $("alignHair").checked,
-      radial
-    );
-    conform(currentSkull, radial);
-    // Retain clearance under the narrower sweep at both temples.
-    if (radial) groups.crown.scale.x *= 0.94;
+    const { next, config, finish } = prepare(readControls(panel));
     const method = radial ? "split" : $("hairMethod").value;
     $("hairBend").disabled = method === "flat" || method === "solid";
     $("bendValue").value = $("hairBend").disabled ? "—" : $("hairBend").value + "%";
-    const bend = +$("hairBend").value / 100;
-    applyCards(method, bend);
     $("hairGap").disabled = method !== "split";
     $("gapValue").value = method === "split" ? $("hairGap").value + " px" : "—";
     $("fringeLeaves").hidden = radial || method !== "split";
-    const next = split(
-      method === "split",
-      head.mesh,
-      bend,
-      +$("hairGap").value,
-      revision,
-      ["leftLock", "centerLock", "rightLock"].map((id) => radial || $(id).checked),
-      !radial && $("searchFringe").checked,
-      twist,
-      turns,
-      !radial && enabled,
-      radial,
-      $("straightUV").checked
-    );
     if (next !== session) resetGPU(next);
     strands.connect(
       enabled && method === "split" ? next : null,
       job || !outfitReady,
-      radial
-        ? {
-            length,
-            twist,
-            turns,
-            radius,
-            joint: $("jointRear").checked,
-            bend,
-            field,
-            inset: +$("templeInset").value,
-            thickness: +$("leafDepth").value / 100,
-            subdivide: $("subdivide").checked,
-            directions: +$("bendDirections").value,
-            gap: +$("hairGap").value,
-          }
-        : null
+      config ? { ...config, field } : null
     );
     const fringe = next?.baseline;
     $("fringeScore").textContent = fringe
@@ -398,10 +337,8 @@ async function startHair(workspace) {
       : "使用原贴额曲线";
     $("fork").disabled = !enabled;
     $("forkValue").value = $("fork").value + "%";
-    fork(enabled, radial ? 0 : +$("fork").value / 100);
+    finish();
     $("flatAtlas").disabled = !$("straightUV").checked;
-    if (radial && $("straightUV").checked && $("flatAtlas").checked)
-      flat.apply([...next.pieces, ...ribbons.radialCards]);
     const atlasOn = radial && $("straightUV").checked && $("flatAtlas").checked && mode !== 1;
     const showVeil = atlasOn && mode === 4;
     $("veilStrength").disabled = !showVeil;
@@ -630,26 +567,7 @@ async function startHair(workspace) {
     const fringe = session?.locks?.map(({ mesh }) =>
       mesh.geometry.attributes.position.array.slice()
     );
-    const exportRoot = new T.Group();
-    const add = ({ mesh, geometry, name }) => {
-      const mat = mesh.userData.paint;
-      const copy = new T.Mesh(geometry ?? mesh.geometry, mat);
-      mesh.updateWorldMatrix(true, false);
-      copy.applyMatrix4(mesh.matrixWorld);
-      copy.name = name;
-      copy.userData.section = "hair-" + mat.customProgramCacheKey().replace("whale-hair-", "");
-      exportRoot.add(copy);
-    };
-    // Export the whole selected pose independent of diagnostic filters.
-    const pieces = strands.painted();
-    if (pieces) pieces.forEach(add);
-    else
-      for (const [group, node] of Object.entries(groups)) {
-        if (group === "stand") continue;
-        node.children.forEach((mesh, i) => {
-          if (mesh.visible) add({ mesh, name: group + "-" + i });
-        });
-      }
+    const exportRoot = hairGroup(groups, strands.currentModel());
     return { params, model: await packModel(exportRoot), fringe, checkpoint };
   };
 }
