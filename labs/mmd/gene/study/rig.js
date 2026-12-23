@@ -105,6 +105,53 @@ function clearWrist(a, humerus, forearm, chest, head, vmd, f) {
   forearm.setPosition(new V().setFromMatrixPosition(forearm).add(target).sub(mid));
 }
 
+// Sweep the rest cross sections around a circular fillet tangent to both
+// bones. Linear skinning collapses their radius by cos(bend/2) at the joint.
+// Work in upper-arm space so chest motion and wrist IK stay independent.
+function elbowSweep({ elbow, arm, wrist }, humerus, forearm) {
+  const along = direction(arm, wrist);
+  const relative = new Q()
+    .setFromRotationMatrix(humerus)
+    .invert()
+    .multiply(new Q().setFromRotationMatrix(forearm))
+    .normalize();
+  const end = along.clone().applyQuaternion(relative);
+  const angle = along.angleTo(end);
+  if (angle < 1e-5) return null;
+  const axis = new V().crossVectors(along, end).normalize();
+  const inward = new V().crossVectors(axis, along);
+  const twist = new Q().setFromAxisAngle(axis, -angle).multiply(relative);
+  const tangent = Math.tan(angle / 2);
+  const limit = 0.66 * Math.min(arm.distanceTo(elbow), wrist.distanceTo(elbow));
+  const turn = new Q(),
+    roll = new Q(),
+    normal = new V();
+  return (out, d) => {
+    if (Math.abs(d) >= limit) return out.applyMatrix4(d > 0 ? forearm : humerus);
+    out.sub(elbow).addScaledVector(along, -d);
+    // Keep a common bend radius across the skin. Only expand the bend
+    // for material beyond the inner elbow (about 13 pattern units).
+    const excess = Math.max(0, out.dot(inward) - 13);
+    const span = Math.min(limit, 15 + tangent * (11 + 0.9 * excess));
+    if (Math.abs(d) >= span) {
+      out.addScaledVector(along, d);
+      if (d > 0) out.applyQuaternion(relative);
+    } else {
+      const t = 0.5 + d / (2 * span);
+      const radius = span / tangent;
+      turn.setFromAxisAngle(axis, angle * t);
+      roll.identity().slerp(twist, smoothstep(t, 0, 1));
+      out.applyQuaternion(roll).applyQuaternion(turn);
+      normal.copy(inward).applyQuaternion(turn);
+      out
+        .addScaledVector(along, -span)
+        .addScaledVector(inward, radius)
+        .addScaledVector(normal, -radius);
+    }
+    return out.add(elbow).applyMatrix4(humerus);
+  };
+}
+
 function limb(a, q, strength, legacy, amount, chest, head, vmd) {
   const { arm, elbow, wrist, hip, knee, ankle, s, name } = a;
   const rot = (key) => q[name + key] ?? new Q();
@@ -137,7 +184,8 @@ function limb(a, q, strength, legacy, amount, chest, head, vmd) {
   const shin = thigh.clone().multiply(rotateAbout(knee, blend(rot("ひざ"), strength)));
   const foot = shin.clone().multiply(rotateAbout(ankle, blend(rot("足首"), strength)));
   const shift = knee.clone().applyMatrix4(thigh).sub(knee);
-  return { humerus, forearm, hand, thigh, shin, foot, shift };
+  const sweep = elbowSweep(a, humerus, forearm);
+  return { humerus, forearm, sweep, hand, thigh, shin, foot, shift };
 }
 
 function weights(mesh, joints) {
@@ -171,7 +219,7 @@ function weights(mesh, joints) {
         side,
         arm,
         radial,
-        elbow: smoothstep(along(a.elbow, a.wrist), -29, 30),
+        elbowDistance: v.clone().sub(a.elbow).dot(direction(a.arm, a.wrist)),
         wrist: sleeve ? 0 : 1 - smoothstep(along(a.wrist, a.elbow), -24, 0),
         chest,
       };
@@ -357,8 +405,8 @@ export function animateBody(root, params, binding) {
           if (w.ankle) out.lerp(temp.copy(v).applyMatrix4(l.foot), w.ankle);
           if (w.hip < 1) out.lerp(v, 1 - w.hip);
         } else if (w.arm) {
-          out.applyMatrix4(l.humerus);
-          if (w.elbow) out.lerp(temp.copy(v).applyMatrix4(l.forearm), w.elbow);
+          if (l.sweep) l.sweep(out, w.elbowDistance);
+          else out.applyMatrix4(w.elbowDistance > 0 ? l.forearm : l.humerus);
           if (w.wrist) out.lerp(temp.copy(v).applyMatrix4(l.hand), w.wrist);
           if (w.arm < 1) out.lerp(v, 1 - w.arm);
           out.applyMatrix4(chest);
