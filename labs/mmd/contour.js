@@ -1,5 +1,4 @@
 import * as T from "three";
-import { aboveCollar, collar, height, scale, fitNeck } from "./gene/study/neck.js";
 import { workshop, readControls, setControls } from "./gene/study/workflow.js";
 import { packModel } from "./gene/study/model-store.js";
 import { yaw, referencePaint, applySkin } from "./gene/study/head-paint.js";
@@ -162,15 +161,15 @@ function refineCrown() {
     p.uv = geo.attributes.uv;
     p.originalCount = uv.count;
   }
-  for (const p of parts) if (p.skin) addEdges(p.index.array, p.offset, p.uv.count, p.neck);
+  for (const p of parts) if (p.skin) addEdges(p.index.array, p.offset, p.uv.count);
 }
-function addEdges(tri, offset, count, neck) {
+function addEdges(tri, offset, count) {
   const seen = new Set();
   for (let j = 0; j < tri.length; j++) {
     const a = tri[j],
       b = tri[j % 3 === 2 ? j - 2 : j + 1],
       key = Math.min(a, b) * count + Math.max(a, b);
-    if (!seen.has(key)) edges.push([offset + a, offset + b, neck]);
+    if (!seen.has(key)) edges.push([offset + a, offset + b]);
     seen.add(key);
   }
 }
@@ -238,28 +237,6 @@ function collectSeams() {
     }
   }
   for (const group of groups.values()) if (group.length > 1) seams.push(group);
-
-  // The same rim occurs on the face and the VRoid neck, with slightly
-  // different float rounding. Pin those points to the solved jaw, even
-  // if two coordinates round to different UV seam keys.
-  const neck = parts.find((p) => p.neck);
-  const pin = new T.Float32BufferAttribute(new Float32Array(neck.uv.count), 1);
-  neck.mesh.geometry.setAttribute("neckPin", pin);
-  neck.anchors = new Map();
-  for (const part of parts.filter((p) => p.face || p.scalp)) {
-    for (let j = 0; j < part.uv.count; j++) {
-      const id = part.offset + j;
-      const [x, y, z] = points[id];
-      if (y < 280) continue;
-      for (let i = 0; i < neck.uv.count; i++) {
-        const [u, v, w] = points[neck.offset + i];
-        if (Math.abs(x - u) < 0.005 && Math.abs(y - v) < 0.005 && Math.abs(z - w) < 0.005) {
-          pin.setX(i, 1);
-          neck.anchors.set(i, id);
-        }
-      }
-    }
-  }
 }
 function smoothSeams() {
   const v = new T.Vector3();
@@ -275,22 +252,19 @@ const scene = new T.Scene();
 const clay = new T.MeshStandardMaterial({ color: 0xeae4e1, roughness: 1, side: T.DoubleSide });
 function model(data) {
   if (data.parser.json.extensions.VRM.meta.licenseName !== "CC0") throw Error("模型许可不符");
+  let torso;
   // Pinned base-female.vrm stores the scalp as a separate body skin primitive.
   data.scene.traverse((m) => {
     if (!m.isMesh) return;
     const g = m.geometry,
       name = m.material.name;
     const scalp = name.includes("Body_00_SKIN") && g.index.count === 678;
-    const neck = name.includes("Body_00_SKIN") && g.index.count === 13080;
-    if (!scalp && !neck && !name.startsWith("F00_000_")) return;
+    if (name.includes("Body_00_SKIN") && g.index.count === 13080) torso = g;
+    if (!scalp && !name.startsWith("F00_000_")) return;
     if (name.includes("HAIR")) return;
-    const skin = scalp || neck || name.includes("Face_00_SKIN");
+    const skin = scalp || name.includes("Face_00_SKIN");
     const attr = g.attributes.position;
-    const triangles = [];
-    for (let i = 0; i < g.index.count; i += 3) {
-      const tri = g.index.array.subarray(i, i + 3);
-      if (!neck || aboveCollar(attr, tri)) triangles.push(...tri);
-    }
+    const triangles = g.index.array;
     const ids = [...new Set(triangles)];
     const index = new Map(ids.map((id, i) => [id, i]));
     const offset = points.length;
@@ -306,13 +280,13 @@ function model(data) {
       )
     );
     for (const id of ids) points.push([-attr.getX(id), -attr.getY(id), -attr.getZ(id)]);
-    if (skin) addEdges(geo.index.array, offset, ids.length, neck);
+    if (skin) addEdges(geo.index.array, offset, ids.length);
     const mat = m.material.clone();
     mat.side = T.DoubleSide;
     const mesh = new T.Mesh(geo, mat);
     mesh.frustumCulled = false;
     scene.add(mesh);
-    const face = skin && !neck && !scalp && ids.length === 588;
+    const face = skin && !scalp && ids.length === 588;
     if (face) ids.forEach((id, i) => faceIds.set(id, offset + i));
     parts.push({
       mesh,
@@ -321,16 +295,31 @@ function model(data) {
       skin,
       scalp,
       face,
-      neck,
-      native: neck
-        ? ids.map((id) => [-attr.getX(id) * 1000, attr.getY(id) * 1000, -attr.getZ(id) * 1000])
-        : null,
       index: geo.index,
       uv: geo.attributes.uv,
     });
   });
   if (!parts.some((p) => p.scalp)) throw Error("缺少后脑网格");
-  const ids = [...new Set(edges.filter((e) => !e[2]).flatMap(([a, b]) => [a, b]))];
+  const ids = [...new Set(edges.flat())];
+  // The fit uses projected edges. At the open jaw, the far boundary belongs
+  // to the body. Include only guide edges in the coarse silhouette solve,
+  // never a second neck mesh in the scene, inspection view or saved head.
+  const attr = torso.attributes.position,
+    guide = [],
+    vertices = new Map();
+  const offset = points.length;
+  for (let i = 0; i < torso.index.count; i += 3) {
+    const tri = torso.index.array.subarray(i, i + 3);
+    if (!tri.every((id) => attr.getY(id) > 1.32)) continue;
+    for (const id of tri) {
+      if (!vertices.has(id)) {
+        vertices.set(id, vertices.size);
+        points.push([-attr.getX(id), -attr.getY(id), -attr.getZ(id)]);
+      }
+      guide.push(vertices.get(id));
+    }
+  }
+  addEdges(guide, offset, vertices.size);
   const axis = (k) => ids.map((i) => points[i][k]);
   const center = (k) => (Math.min(...axis(k)) + Math.max(...axis(k))) / 2;
   const origin = [center(0), Math.min(...axis(1)), center(2)];
@@ -475,14 +464,12 @@ function preparePaint(map, skinMap) {
     for (let i = 0; i < p.uv.count; i++) {
       const y = study.xyz[p.offset + i][1];
       const light = T.MathUtils.clamp((y - 355) / 45, 0, 1);
-      const tone = new T.Color(
-        p.neck ? "#f6cdbf" : p.scalp ? "#ffede8" : p.face ? "#ffffff" : "#ffdbd0"
-      );
+      const tone = new T.Color(p.scalp ? "#ffede8" : p.face ? "#ffffff" : "#ffdbd0");
       tone.multiplyScalar(1 - 0.06 * light);
       colors.push(...tone.toArray());
     }
     geo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-    const ear = !p.face && !p.scalp && !p.neck;
+    const ear = !p.face && !p.scalp;
     p.paint = new T.MeshBasicMaterial({
       map: p.face ? map : ear ? p.mat.map : null,
       side: T.DoubleSide,
@@ -687,7 +674,6 @@ function reportCheeks(rows) {
     }
   $("cheekError").textContent = "正面耳前脸线平均偏差 " + (sum / n).toFixed(2) + " px";
 }
-let neckWidth = 100;
 function mapHead(settings, mode) {
   const activePolicy = settings.fair && !settings.holdout;
   const current = !settings.fair
@@ -742,23 +728,10 @@ function mapHead(settings, mode) {
       const attr = mesh.geometry.attributes.position;
       for (let i = 0; i < attr.count; i++) {
         const [x, y, z] = xyz[offset + i];
-        if (p.neck && p.anchors.has(i)) {
-          const [a, b, c] = xyz[p.anchors.get(i)];
-          attr.setXYZ(i, a, mid - top - b, c);
-        } else if (p.neck) {
-          const [u, row, v] = collar(...p.native[i]);
-          // The last shared vertex is at 1333 mm. Blend back into the
-          // fitted skull above it, leaving the jaw exactly as solved.
-          const t = T.MathUtils.smoothstep(p.native[i][1], 1345, 1383);
-          const mix = (a, b) => T.MathUtils.lerp(a, b, t);
-          attr.setXYZ(i, mix(u * scale, x), mix(height(row), mid - top - y), mix(v * scale, z));
-        } else attr.setXYZ(i, x, mid - top - y, z);
+        attr.setXYZ(i, x, mid - top - y, z);
       }
       attr.needsUpdate = true;
-      if (p.neck) {
-        mesh.geometry.deleteAttribute("restNeck");
-        fitNeck(mesh, neckWidth);
-      } else mesh.geometry.computeVertexNormals();
+      mesh.geometry.computeVertexNormals();
     }
     smoothSeams();
   }
@@ -967,7 +940,7 @@ function headResult(params) {
   const root = new T.Group();
   for (const p of parts.filter((p) => p.skin)) {
     const m = new T.Mesh(p.mesh.geometry, p.mesh.material);
-    m.name = p.face ? "Face" : p.neck ? "Neck" : p.scalp ? "Scalp" : "Ear";
+    m.name = p.face ? "Face" : p.scalp ? "Scalp" : "Ear";
     m.userData.section = "head";
     root.add(m);
   }
@@ -998,7 +971,6 @@ export async function defaultHead(url) {
   });
 }
 async function run({ saved, records, urls, dirty, stale }) {
-  neckWidth = records[2]?.params.neck ?? 100;
   $("headSource").href = urls.head;
   const main = document.querySelector("main");
   setControls(main, saved?.params);

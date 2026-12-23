@@ -140,10 +140,56 @@ async function verify(browser, direct = false) {
     } else if (i === 2) {
       assert.equal(await p.isChecked("#tryOn"), false);
       const clay = await render("#actor");
+      await p.uncheck("#showHead");
+      assert.notEqual(clay === (await render("#actor")), true);
+      await p.check("#showHead");
       await p.check("#tryOn");
       assert.notEqual(clay === (await render("#actor")), true);
       await p.uncheck("#tryOn");
       assert.equal(clay === (await render("#actor")), true);
+      // The standard body must retain the full VRoid mesh. Below the
+      // posed arms one similarity transform recovers the bind positions.
+      assert.match(await save(), /本机已保存/);
+      const source = await p.evaluate(async () => {
+        const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+        const { Vector3 } = await import("three");
+        const { scene } = await new GLTFLoader().loadAsync("bases/base-female.vrm");
+        const origin = scene.getObjectByName("J_Bip_C_Head").getWorldPosition(new Vector3());
+        let native;
+        scene.traverse((m) => {
+          if (m.isMesh && m.geometry.index?.count === 13080) native = m.geometry;
+        });
+        const db = await new Promise((resolve) => {
+          const r = indexedDB.open("astra-workshop");
+          r.onsuccess = () => resolve(r.result);
+        });
+        const rec = await new Promise((resolve) => {
+          const r = db.transaction("stages").objectStore("stages").get(2);
+          r.onsuccess = () => resolve(r.result);
+        });
+        db.close();
+        const mesh = rec.model.meshes.find((m) => m.name === "VRoidBody");
+        const pos = mesh.attributes.position.array,
+          src = native.attributes.position;
+        let count = 0,
+          error = 0;
+        for (let i = 0; i < native.index.count; i++) {
+          const id = native.index.getX(i),
+            j = 3 * mesh.index[i];
+          if (mesh.attributes.armWeight.array[mesh.index[i]] > 0) continue;
+          const v = new Vector3().fromBufferAttribute(src, id).sub(origin).multiplyScalar(1.2);
+          error = Math.max(
+            error,
+            Math.abs(pos[j] + v.x),
+            Math.abs(pos[j + 1] - 1.696 - v.y),
+            Math.abs(pos[j + 2] + v.z)
+          );
+          count++;
+        }
+        return { count, error, indices: mesh.index.length };
+      });
+      assert.equal(source.indices, 13080);
+      assert.ok(source.count > 3000 && source.error < 1e-5, JSON.stringify(source));
       await p.click('[data-shot="neck"]');
       const neutral = await render("#actor");
       await control("neck", 80);
@@ -203,27 +249,52 @@ async function verify(browser, direct = false) {
   const [, body, head, hair, dress, action] = await meshVersions();
   assert.equal(Object.keys(hair).length, 47);
   assert.equal(dress.Face, head.Face);
-  assert.ok(body.Skirt && head.Neck);
-  assert.equal(dress.Neck, head.Neck);
-  assert.notEqual(action.Neck, head.Neck, "The neck should follow the tilted head");
-  assert.ok(
-    await p.evaluate(async () => {
-      const db = await new Promise((resolve) => {
-        const r = indexedDB.open("astra-workshop");
-        r.onsuccess = () => resolve(r.result);
-      });
-      const stage = await new Promise((resolve) => {
-        const r = db.transaction("stages").objectStore("stages").get(3);
-        r.onsuccess = () => resolve(r.result);
-      });
-      db.close();
-      const { restNeck, position } = stage.model.meshes.find((m) => m.name === "Neck").attributes;
-      return position.array.some(
-        (x, i) => i % 3 === 0 && Math.abs(x) > 10 && Math.abs(x / restNeck.array[i] - 1.12) < 1e-5
-      );
-    }),
-    "The neck adjustment never reached the head"
-  );
+  assert.ok(body.Skirt && body.VRoidBody);
+  for (const meshes of [body, head, dress, action]) assert.ok(!meshes.Neck);
+  assert.deepEqual(Object.keys(head).sort(), ["Ear", "Face", "Scalp"]);
+  const checks = await p.evaluate(async () => {
+    const { Vector3, Matrix4 } = await import("three");
+    const db = await new Promise((resolve) => {
+      const r = indexedDB.open("astra-workshop");
+      r.onsuccess = () => resolve(r.result);
+    });
+    const rows = await new Promise((resolve) => {
+      const r = db.transaction("stages").objectStore("stages").getAll();
+      r.onsuccess = () => resolve(r.result);
+    });
+    db.close();
+    const body = rows[1].model.meshes.find((m) => m.name === "VRoidBody");
+    const point = (m, i) =>
+      new Vector3()
+        .fromArray(m.attributes.position.array, 3 * i)
+        .applyMatrix4(new Matrix4().fromArray(m.matrix));
+    return rows.slice(4).map(({ model }) => {
+      const mesh = (name) => model.meshes.find((m) => m.name === name);
+      const skin = mesh("VRoidBody");
+      let pins = 0,
+        gap = 0,
+        moved = 0;
+      const { jaw, neckBlend, position } = skin.attributes;
+      for (const [i, key] of jaw.array.entries()) {
+        if (key) {
+          pins++;
+          const anchor = point(mesh(key > 0 ? "Face" : "Scalp"), Math.abs(key) - 1);
+          gap = Math.max(gap, point(skin, i).distanceTo(anchor));
+        } else if (
+          !neckBlend.array[i] &&
+          !skin.attributes.armWeight.array[i] &&
+          position.array[i * 3] !== body.attributes.position.array[i * 3]
+        )
+          moved++;
+      }
+      return { pins, gap, moved, indices: skin.index.length };
+    });
+  });
+  for (const result of checks) {
+    assert.ok(result.pins >= 20 && result.gap < 0.001, JSON.stringify(result));
+    assert.equal(result.moved, 0);
+    assert.equal(result.indices, 13080);
+  }
   assert.equal(dress.VRoidHands, body.VRoidHands);
   assert.ok(action.Skirt && dress.Skirt !== body.Skirt);
   assert.equal(dress.Skirt, action.Skirt);

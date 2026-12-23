@@ -2,12 +2,14 @@ import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { loadImage, unpackModel } from "./model-store.js";
 import { applySkin, referencePaint, yaw } from "./head-paint.js";
+import { sleeveCenters } from "./tailor.js";
 import { hairPalette } from "./hair-palette.js";
-import { scale, height, neckFactor, fitNeck, seamNormals } from "./neck.js";
+import { scale, height, joinHead, proportions, skinNormals } from "./neck.js";
 export { height, scale };
 export function paintHead(root, params = {}) {
   referencePaint.value = params.frontSource === false ? 0 : 1;
   root.traverse((mesh) => {
+    if (mesh.isMesh && mesh.userData.section === "body") applySkin(mesh.material, false);
     if (!mesh.isMesh || mesh.userData.section !== "head") return;
     const cap = Array.isArray(mesh.material);
     for (const m of [mesh.material].flat()) applySkin(m, mesh.name === "Face", cap);
@@ -18,25 +20,23 @@ export function paintHead(root, params = {}) {
   };
 }
 export async function getHead({ records, urls }) {
-  const loadHead = async () => {
-    const { defaultHead } = await import("../../contour.js");
-    return defaultHead(urls.head);
-  };
-  const head = records[3]
-    ? { root: await unpackModel(records[3].model), skull: records[3].skull }
-    : await loadHead();
-  const neck = head.root.getObjectByName("Neck");
-  const amount = records[2]?.params.neck;
-  // Legacy head records include extra shoulder triangles. Replace just
-  // that connector when fitting a new body to an existing face.
-  if (amount != null && !neck.geometry.attributes.restNeck) {
-    neck.geometry = (await loadHead()).root.getObjectByName("Neck").geometry;
+  if (records[3]) {
+    const { model, skull } = records[3];
+    // Previously saved heads can still be used, minus the old double neck.
+    const root = await unpackModel({
+      ...model,
+      meshes: model.meshes.filter((m) => m.name !== "Neck"),
+    });
+    return { root, skull };
   }
-  fitNeck(neck, amount);
-  return head;
+  const { defaultHead } = await import("../../contour.js");
+  return defaultHead(urls.head);
+}
+export function nativeRecord(record) {
+  return record?.model.meshes.some((m) => m.name === "VRoidBody" && m.attributes.jaw);
 }
 export async function getBody({ records, urls }, fresh = false) {
-  if (!fresh && records[2]) return unpackModel(records[2].model);
+  if (!fresh && nativeRecord(records[2])) return unpackModel(records[2].model);
   const loader = new GLTFLoader();
   const [{ scene: base }, { scene: original }, sheet, { presetBody }] = await Promise.all([
     loader.loadAsync("bases/base-female.vrm"),
@@ -54,6 +54,7 @@ export async function getBody({ records, urls }, fresh = false) {
   root.children.forEach(
     (m) => (m.userData.section = m.name.startsWith("VRoid") ? "body" : "outfit")
   );
+  if (!fresh && records[2]) fitBody(root)(records[2].params);
   return root;
 }
 // Keep the garment in the same reference frame as the limbs and anchor
@@ -69,43 +70,22 @@ export function deform(root, filter, transform) {
         const x = rest[3 * i] / 0.002,
           row = 1094 - rest[3 * i + 1] / 0.002,
           z = rest[3 * i + 2] / 0.002;
-        const [u, v, w] = transform(x, row, z, m.name, params);
+        const [u, v, w] = transform(x, row, z, m.name, params, i);
         pos.setXYZ(i, u * 0.002, (1094 - v) * 0.002, w * 0.002);
       }
       pos.needsUpdate = true;
-      m.geometry.computeVertexNormals();
+      if (m.userData.section === "body") skinNormals(m.geometry);
+      else m.geometry.computeVertexNormals();
       m.geometry.computeBoundingSphere();
     }
   };
 }
-export function fitBody(root, neck) {
-  const smooth = seamNormals(root.getObjectByName("VRoidBody"), neck);
-  const body = deform(
+export function fitBody(root) {
+  return deform(
     root,
     () => true,
-    (x, y, z, name, p) => {
-      const shoulder = T.MathUtils.smoothstep(y, 271, 318);
-      const collar =
-        y >= 288
-          ? 1
-          : T.MathUtils.lerp(
-              neckFactor(y, p.neck),
-              1,
-              T.MathUtils.smoothstep(Math.hypot(x, z), 29, 52)
-            );
-      const width = 1 + (p.width - 100) * 0.01 * shoulder;
-      const h =
-        y +
-        Math.max(0, y - 271) * (p.height - 100) * 0.01 +
-        Math.max(0, y - 578) * (p.legs - 100) * 0.01;
-      return [x * width * collar, h, z * (1 + (p.depth - 100) * 0.01 * shoulder) * collar];
-    }
+    (x, y, z, name, p) => proportions(x, y, z, p)
   );
-  return (p) => {
-    body(p);
-    fitNeck(neck, p.neck);
-    smooth();
-  };
 }
 
 // Preview layers affect only the camera. The saved body always carries
@@ -116,20 +96,29 @@ export function bodyPreview(root) {
   root.traverse((m) => {
     if (m.isMesh) meshes.push({ m, paint: m.material });
   });
-  return (dressed) => {
+  return (dressed, showHead = true) => {
     for (const { m, paint } of meshes) {
       if (m.userData.section === "outfit") m.layers.set(dressed ? 0 : 2);
-      else m.material = dressed ? paint : clay;
+      else {
+        if (m.userData.section === "head") m.layers.set(showHead ? 0 : 2);
+        m.material = dressed ? paint : clay;
+      }
     }
   };
 }
 export function fitOutfit(root) {
   const cloth = root.children.filter((m) => m.userData.section === "outfit");
   for (const m of cloth) m.material = m.material.clone();
+  const sleeveAxis = sleeveCenters(root.getObjectByName("Sleeves"));
   const change = deform(
     root,
     (m) => cloth.includes(m),
-    (x, y, z, name, p) => {
+    (x, y, z, name, p, i) => {
+      if (name === "Sleeves") {
+        const center = sleeveAxis(i),
+          k = p.fit / 100;
+        return [center.x + (x - center.x) * k, y, center.y + (z - center.y) * k];
+      }
       if (name === "ShoesAndSocks" || name === "Tail") return [x, y, z];
       const skirt = ["Skirt", "Lining", "Apron", "Sash"].includes(name);
       const flare = skirt ? (p.flare - 100) * 0.01 * T.MathUtils.smoothstep(y, 440, 705) : 0;
@@ -220,7 +209,10 @@ export function viewer(canvas) {
 export async function showAssembly(ctx, canvas) {
   const body = await getBody(ctx);
   const v = viewer(canvas);
+  let undo;
   return (head) => {
+    undo?.();
+    undo = joinHead(body, head);
     const root = new T.Group();
     root.add(head, body);
     v.mount(root);

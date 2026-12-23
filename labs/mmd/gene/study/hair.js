@@ -1,3 +1,5 @@
+import { applySkin } from "./head-paint.js";
+import { joinHead } from "./neck.js";
 import { outfitDepth } from "./outfit-depth.js";
 import { strandStudy } from "./strand-study.js";
 import { hairDefaults, hairKit, hairGroup } from "./hair-model.js";
@@ -63,8 +65,10 @@ async function startHair(workspace) {
   let handX = 408;
   async function loadOutfit() {
     const model = await getBody(workspace);
+    joinHead(model, skull);
     model.traverse((m) => {
       m.layers.set(1);
+      if (m.isMesh && m.userData.section === "body") applySkin(m.material, false);
       if (m.isMesh) m.userData.paint = m.material;
     });
     $("bodyInfo").textContent = "VRoid 微调素体 · 鲸蓝原稿服装";
@@ -73,7 +77,7 @@ async function startHair(workspace) {
     body = model;
     root.add(model);
     field = outfitDepth(model);
-    if (records[2]) {
+    {
       // Match the camera to the saved body, including non-uniform leg
       // length edits. Keep the top of the full shot fixed over the tuft.
       const bounds = (name) => new T.Box3().setFromObject(model.getObjectByName(name), true);

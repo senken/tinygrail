@@ -1,68 +1,131 @@
 import * as T from "three";
 
-const { smoothstep, lerp } = T.MathUtils;
 export const scale = 2.28;
 export const height = (row) => 226 - (row - 87) * scale;
+const { smoothstep } = T.MathUtils;
 
-// Split the same VRoid primitive on both sides of the seam. Work in the
-// garment's sheet coordinates until the final conversion to head space.
-export const aboveCollar = (src, tri) => tri.every((id) => src.getY(id) > 1.32);
-export function collar(x, y, z) {
-  const t = smoothstep(y, 1328, 1350);
-  return [x * lerp(0.41, 0.51, t), 271 - (y - 1320) * 0.4, (z + 12) * 0.52 - 3];
-}
-export function neckFactor(row, amount = 100) {
-  return 1 + (amount - 100) * 0.01 * smoothstep(row, 237, 253) * (1 - smoothstep(row, 264, 288));
+// The VRM's full neck belongs to the body. The face and scalp have
+// duplicate copies of its top edge. Record the original correspondence
+// before fitting, using the same compact vertex order as contour.js.
+export function jawLookup(base) {
+  const points = [];
+  base.traverse((m) => {
+    if (!m.isMesh) return;
+    const name = m.material.name,
+      g = m.geometry;
+    const scalp = name.includes("Body_00_SKIN") && g.index.count === 678;
+    if (!scalp && !name.includes("Face_00_SKIN")) return;
+    const ids = [...new Set(g.index.array)];
+    if (!scalp && ids.length !== 588) return;
+    ids.forEach((id, i) => {
+      const v = new T.Vector3().fromBufferAttribute(g.attributes.position, id);
+      if (v.y < 1.43) points.push({ v, key: (scalp ? -1 : 1) * (i + 1) });
+    });
+  });
+  return (v) => points.find((p) => p.v.distanceToSquared(v) < 1e-11)?.key ?? 0;
 }
 
-// Preserve a neutral copy in the head record. Editing the body after the
-// head was saved must not multiply a previous neck adjustment a second time.
-export function fitNeck(mesh, amount) {
-  const g = mesh.geometry,
-    p = g.attributes.position;
-  if (!g.attributes.restNeck) g.setAttribute("restNeck", p.clone());
-  const src = g.attributes.restNeck;
+// Only the small region between the upper neck and the fitted jaw needs
+// registration. Spread rim displacements into the adjacent rings and
+// let them vanish before the middle of the native neck.
+export function joinHead(body, head) {
+  const m = body.getObjectByName("VRoidBody");
+  const g = m.geometry,
+    { position: p, jaw, neckBlend } = g.attributes;
+  const rim = [],
+    samples = [];
+  const toLocal = new T.Matrix4();
+  body.updateWorldMatrix(true, true);
+  head.updateWorldMatrix(true, true);
+  toLocal.copy(m.matrixWorld).invert();
   for (let i = 0; i < p.count; i++) {
-    const y = src.getY(i);
-    const k = g.attributes.neckPin?.getX(i) ? 1 : neckFactor(87 + (226 - y) / scale, amount);
-    p.setXYZ(i, src.getX(i) * k, y, src.getZ(i) * k);
+    const key = jaw.getX(i);
+    if (!key && !neckBlend.getX(i)) continue;
+    const v = new T.Vector3().fromBufferAttribute(p, i);
+    if (key) {
+      const src = head.getObjectByName(key > 0 ? "Face" : "Scalp");
+      const delta = new T.Vector3()
+        .fromBufferAttribute(src.geometry.attributes.position, Math.abs(key) - 1)
+        .applyMatrix4(src.matrixWorld)
+        .applyMatrix4(toLocal)
+        .sub(v);
+      rim.push({ v, delta });
+      samples.push({ i, v, delta });
+    } else samples.push({ i, v });
   }
-  p.needsUpdate = true;
-  g.computeVertexNormals();
-  g.computeBoundingSphere();
+  for (const { i, v, delta } of samples) {
+    const d = new T.Vector3();
+    if (delta) d.copy(delta);
+    else {
+      let sum = 0;
+      for (const r of rim) {
+        const w = 1 / (0.00012 + v.distanceToSquared(r.v)) ** 2;
+        d.addScaledVector(r.delta, w);
+        sum += w;
+      }
+      if (sum) d.multiplyScalar(neckBlend.getX(i) / sum);
+    }
+    p.setXYZ(i, v.x + d.x, v.y + d.y, v.z + d.z);
+  }
+  function refresh() {
+    p.needsUpdate = true;
+    skinNormals(g);
+    g.computeBoundingSphere();
+  }
+  refresh();
+  return () => {
+    for (const { i, v } of samples) p.setXYZ(i, v.x, v.y, v.z);
+    refresh();
+  };
 }
 
-// A common tangent across the two meshes prevents a dark ring in clay
-// mode. Match once in rest space, including the VRM's duplicate UV edges.
-export function seamNormals(body, neck) {
-  const joins = new Map();
-  for (const m of [body, neck]) {
-    const { normal, position, restNeck } = m.geometry.attributes;
-    const p = restNeck ?? position;
+// Preserve the original VRM vertices, but share normals at duplicate
+// texture boundaries (notably the two sides of the neck).
+const seams = new WeakMap();
+export function skinNormals(g) {
+  g.computeVertexNormals();
+  const { position: p, normal: n } = g.attributes;
+  if (!seams.has(g)) {
+    const groups = new Map();
     for (let i = 0; i < p.count; i++) {
       const v = new T.Vector3().fromBufferAttribute(p, i);
-      if (m === body) {
-        v.multiplyScalar(scale / 0.002);
-        v.y += height(1094);
-      }
-      if (v.y < height(275)) continue;
       const key = v
         .toArray()
-        .map((x) => Math.round(x * 100))
+        .map((x) => Math.round(x * 10000))
         .join();
-      if (!joins.has(key)) joins.set(key, []);
-      joins.get(key).push({ normal, i });
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(i);
     }
+    seams.set(
+      g,
+      [...groups.values()].filter((ids) => ids.length > 1)
+    );
   }
-  const seams = [...joins.values()].filter((group) => group.length > 1);
-  const sum = new T.Vector3(),
-    v = new T.Vector3();
-  return () => {
-    for (const group of seams) {
-      sum.set(0, 0, 0);
-      for (const { normal, i } of group) sum.add(v.fromBufferAttribute(normal, i));
-      sum.normalize();
-      for (const { normal, i } of group) normal.setXYZ(i, sum.x, sum.y, sum.z);
-    }
-  };
+  const v = new T.Vector3(),
+    avg = new T.Vector3();
+  for (const ids of seams.get(g)) {
+    avg.set(0, 0, 0);
+    for (const i of ids) avg.add(v.fromBufferAttribute(n, i));
+    avg.normalize();
+    for (const i of ids) n.setXYZ(i, avg.x, avg.y, avg.z);
+  }
+}
+
+// Only explicit body edits affect these proportions. The neck radius
+// fades into the shoulders and the native skull attachment independently.
+export function proportions(x, y, z, p) {
+  const shoulder = smoothstep(y, 269, 321);
+  const neck =
+    (1 - smoothstep(y, 285, 307)) *
+    smoothstep(y, 248, 272) *
+    (1 - smoothstep(Math.hypot(x, z), 26, 52)) *
+    ((p.neck ?? 100) - 100) *
+    0.01;
+  return [
+    x * (1 + neck + (p.width - 100) * 0.01 * shoulder),
+    y +
+      Math.max(0, y - 271) * (p.height - 100) * 0.01 +
+      Math.max(0, y - 557) * (p.legs - 100) * 0.01,
+    z * (1 + neck + (p.depth - 100) * 0.01 * shoulder),
+  ];
 }
