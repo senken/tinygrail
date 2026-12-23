@@ -32,6 +32,13 @@ export function setControls(root, values = {}) {
       el.value = values[key];
   }
 }
+// Revision IDs also need to work on an HTTP LAN origin where
+// crypto.randomUUID is unavailable.
+function revisionId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+    b.toString(16).padStart(2, "0")
+  ).join("");
+}
 function openStore() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open("astra-workshop", 1);
@@ -200,7 +207,7 @@ export async function workshop(step, start) {
       try {
         const record = await snapshot();
         if (!record.model?.meshes.length) throw Error("没有可保存的网格");
-        const version = { id: crypto.randomUUID(), time: Date.now(), inputs: dependencies(step) };
+        const version = { id: revisionId(), time: Date.now(), inputs: dependencies(step) };
         await transaction(db, step, { previous: meta, record, version });
         meta[step] = version;
         records[step] = record;

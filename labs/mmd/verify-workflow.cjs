@@ -12,7 +12,7 @@ async function verify(browser) {
   p.on("console", (e) => {
     if (e.type() === "error") errors.push(e.text());
   });
-  const site = "http://127.0.0.1:4178/";
+  const site = new URL(process.argv[2] || "http://127.0.0.1:4178/").origin + "/";
   const url = (i) =>
     site +
     (i === 3 ? "" : "gene/study/") +
@@ -35,7 +35,7 @@ async function verify(browser) {
     return fs.readFile(await file.path());
   };
   const render = (id) => p.locator(id).evaluate((e) => e.toDataURL());
-  const hashes = () =>
+  const meshVersions = () =>
     p.evaluate(async () => {
       const db = await new Promise((resolve) => {
         const r = indexedDB.open("astra-workshop");
@@ -46,16 +46,21 @@ async function verify(browser) {
         r.onsuccess = () => resolve(r.result);
       });
       db.close();
-      return Promise.all(
-        rows.map(async ({ model }) => {
-          const entries = await Promise.all(
-            model.meshes.map(async (m) => {
-              const hash = await crypto.subtle.digest("SHA-256", m.attributes.position.array);
-              return [m.name, Array.from(new Uint8Array(hash)).join("-")];
-            })
-          );
-          return Object.fromEntries(entries);
-        })
+      // Compare buffers directly. HTTP LAN pages have no SubtleCrypto.
+      const buffers = new Map();
+      return rows.map(({ model }) =>
+        Object.fromEntries(
+          model.meshes.map((mesh) => {
+            const positions = mesh.attributes.position.array;
+            const versions = buffers.get(mesh.name) ?? [];
+            const index = versions.findIndex(
+              (other) =>
+                other.length === positions.length && other.every((v, i) => v === positions[i])
+            );
+            buffers.set(mesh.name, versions);
+            return [mesh.name, index < 0 ? versions.push(positions) : index + 1];
+          })
+        )
       );
     });
   await p.goto(url(1));
@@ -122,7 +127,7 @@ async function verify(browser) {
       await Promise.all([p.waitForURL(url(i + 1)), p.click("#applyStep")]);
     } else assert.match(await save(), /本机已保存/);
   }
-  const [, body, head, hair, dress, action] = await hashes();
+  const [, body, head, hair, dress, action] = await meshVersions();
   assert.equal(Object.keys(hair).length, 47);
   assert.equal(dress.Face, head.Face);
   assert.equal(dress.VRoidHands, body.VRoidHands);

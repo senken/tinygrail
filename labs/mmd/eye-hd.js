@@ -1,11 +1,17 @@
 // Cache only the texture baked from this exact sheet.
 export async function readAtlas() {
   try {
-    const sheet = await fetch("sheet.jpg");
-    if (!sheet.ok) return null;
-    const digest = await crypto.subtle.digest("SHA-256", await sheet.arrayBuffer());
-    const key = Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
-    const response = await fetch("eyes-" + key + ".png");
+    let url = "eye-atlas.png";
+    if (crypto.subtle) {
+      const sheet = await fetch("sheet.jpg");
+      if (!sheet.ok) return null;
+      const digest = await crypto.subtle.digest("SHA-256", await sheet.arrayBuffer());
+      const key = Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join(
+        ""
+      );
+      url = "eyes-" + key + ".png";
+    }
+    const response = await fetch(url);
     if (!response.ok) return null;
     const bitmap = await createImageBitmap(await response.blob());
     if (bitmap.width === 768 && bitmap.height === 384) return bitmap;

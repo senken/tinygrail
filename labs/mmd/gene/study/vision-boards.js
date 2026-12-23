@@ -137,7 +137,13 @@ export function viewGroups(holdout) {
   return [holdout ? [0] : [0, 1, 3], [2, 4], [5, 6]];
 }
 export async function ask(board, vote, signal, remote = false, curl = false) {
-  const res = await fetch("http://127.0.0.1:" + (remote ? 4191 : 4189) + "/vision/review", {
+  const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+  const endpoint = local
+    ? "http://127.0.0.1:" + (remote ? 4191 : 4189) + "/vision/review"
+    : remote
+      ? "/vision/strata"
+      : "/vision/local";
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ board, vote, curl }),

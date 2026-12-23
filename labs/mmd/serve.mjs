@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { startLan } from "./lan.mjs";
 import { startVision } from "./vision.mjs";
 import { api } from "./jobs.mjs";
 import { reference } from "./reference.mjs";
@@ -49,5 +50,6 @@ createServer(async (req, res) => {
 }).listen(4178, "127.0.0.1", () => {
   startVision();
   startVision(true);
+  if (process.argv[2] === "--lan") startLan(process.argv[3]);
   console.log("http://127.0.0.1:4178/");
 });
