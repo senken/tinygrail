@@ -157,6 +157,20 @@ async function verify(p) {
         await check([style, pose, phase].join(" "));
       }
     }
+    // Same coverage and contact test on migrated poses, source VMDs and
+    // cycles. Sample after applying the actual outfit through step 5.
+    const choices = await p.locator("[data-clip]").all();
+    assert.equal(choices.length, 18);
+    assert.equal(await p.innerText("#motionError"), "");
+    for (const [i, b] of choices.entries()) {
+      await b.click();
+      const name = await p.inputValue("#pose");
+      for (const phase of i < 6 ? [50] : [0, 15, 30, 50, 70, 85, 100]) {
+        await change("phase", phase);
+        await check([style, name, phase].join(" "));
+      }
+    }
+    console.log(style, "90 Gene pose and motion samples");
     await outfit();
     assert.equal(await p.inputValue("#style"), style);
     assert.deepEqual(await counts(), expected);

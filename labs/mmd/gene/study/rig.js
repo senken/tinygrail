@@ -1,0 +1,356 @@
+import * as T from "three";
+import { proportions, skinNormals, height, scale } from "./neck.js";
+
+const { smoothstep, degToRad } = T.MathUtils;
+const V = T.Vector3,
+  Q = T.Quaternion,
+  M = T.Matrix4;
+
+const zRotation = (r) => new Q().setFromAxisAngle(new V(0, 0, 1), r);
+function rotateAbout(origin, q) {
+  const m = new M().makeRotationFromQuaternion(q);
+  return m.setPosition(origin.clone().sub(origin.clone().applyMatrix4(m)));
+}
+const blend = (q, weight) => new Q().slerp(q, weight);
+const direction = (a, b) => b.clone().sub(a).normalize();
+const frame = new M().makeScale(scale, scale, scale).setPosition(0, height(1094), 0);
+const inverse = frame.clone().invert();
+
+// Rest joint centres projected from the same posed Base Female VRM as
+// preset-body.js. The outfit, skin and accessories share this pattern frame.
+function anchors(params) {
+  const at = (x, y, z) => {
+    const [u, v, w] = proportions(x, y, z, {
+      width: 100,
+      height: 100,
+      legs: 100,
+      depth: 100,
+      ...params,
+    });
+    return new V(u, 1094 - v, w);
+  };
+  const side = (s) => ({
+    s,
+    name: s > 0 ? "左" : "右",
+    arm: at(65.21 * s, 314.66, 1.21),
+    elbow: at(103.36 * s, 440.55, 2.31),
+    wrist: at(149.93 * s, 560.07, 11.24),
+    hip: at(46.27 * s, 556.67, 6.14),
+    knee: at(34.11 * s, 767.98, 2.35),
+    ankle: at(27.9 * s, 1016.77, -10.36),
+  });
+  return { at, waist: at(0, 432.56, 22.64), neck: at(0, 261, 0), sides: [side(-1), side(1)] };
+}
+
+// Recover the direction of the source limb in its 34 degree A pose,
+// then move the target limb about its own joints, retaining its lengths.
+// A target with a longer hand or a flared skirt needs additional clearance.
+// Solve the two-link chain in the chest frame without stretching the forearm.
+function clearWrist(a, humerus, forearm, chest, head, vmd, f) {
+  const { arm, elbow, wrist, s } = a;
+  const mid = elbow.clone().applyMatrix4(humerus);
+  const end = wrist.clone().applyMatrix4(forearm);
+  const goal = end.clone().applyMatrix4(chest);
+  const row = 1094 - goal.y;
+  if (vmd) {
+    const face = new V(0, 1094 - 228, 0).applyMatrix4(head);
+    const near = smoothstep(352 - row, 0, 95);
+    const depth = 110 + 67 * smoothstep(row, 400, 545);
+    const limit = T.MathUtils.lerp(depth, face.z + 137, near);
+    const inner = 1 - smoothstep(Math.abs(goal.x), 90, 166);
+    goal.z += Math.max(0, limit - goal.z) * inner * f;
+    goal.x += s * near * 16 * f;
+  } else if (row > 458) {
+    const limit = 159 + Math.max(0, row - 553) * 0.58;
+    const margin = smoothstep(row, 458, 546) * (1 - smoothstep(goal.z, 90, 165));
+    goal.x += s * Math.max(0, limit - goal.x * s) * margin * f;
+  }
+  goal.applyMatrix4(chest.clone().invert());
+  if (goal.distanceToSquared(end) < 0.0001) return;
+  const u = arm.distanceTo(elbow),
+    v = elbow.distanceTo(wrist);
+  const axis = goal.sub(arm);
+  const reach = vmd ? u + v - (0.2 + 35 * f) : u + v - 0.2;
+  const len = T.MathUtils.clamp(axis.length(), Math.abs(u - v) + 1, reach);
+  axis.normalize();
+  const t = (u * u + len * len - v * v) / (2 * len);
+  const pole = mid.clone().sub(arm);
+  pole.addScaledVector(axis, -pole.dot(axis)).normalize();
+  const radius = Math.sqrt(Math.max(0, u * u - t * t));
+  // Rotate the elbow around the shoulder-to-wrist axis until the
+  // forearm clears the bodice. Preserve the original bend where possible.
+  if (vmd && radius > 0) {
+    const out = new V(s, 0, 0);
+    out.addScaledVector(axis, -out.dot(axis)).normalize();
+    const across = out.clone().cross(axis);
+    const xGoal = Math.abs(arm.x) * 1.92;
+    const need = T.MathUtils.clamp(
+      (xGoal - s * (arm.x + t * axis.x)) / (s * out.x * radius),
+      -1,
+      1
+    );
+    if (pole.dot(out) < need) {
+      const next = out
+        .multiplyScalar(need)
+        .addScaledVector(across, Math.sign(across.dot(pole)) * Math.sqrt(1 - need * need));
+      pole.lerp(next, f).normalize();
+    }
+  }
+  const target = arm.clone().addScaledVector(axis, t).addScaledVector(pole, radius);
+  const tip = arm.clone().addScaledVector(axis, len);
+  const first = new Q().setFromUnitVectors(direction(arm, mid), direction(arm, target));
+  const second = new Q().setFromUnitVectors(direction(mid, end), direction(target, tip));
+  humerus.premultiply(rotateAbout(arm, first));
+  forearm.premultiply(rotateAbout(mid, second));
+  forearm.setPosition(new V().setFromMatrixPosition(forearm).add(target).sub(mid));
+}
+
+function limb(a, q, strength, legacy, amount, chest, head, vmd) {
+  const { arm, elbow, wrist, hip, knee, ankle, s, name } = a;
+  const rot = (key) => q[name + key] ?? new Q();
+  const upper = rot("肩").clone().multiply(rot("腕"));
+  const lower = upper.clone().multiply(rot("ひじ"));
+  const axis = new V(s * Math.cos(degToRad(34)), -Math.sin(degToRad(34)), 0);
+  const armDir = direction(arm, elbow),
+    lowerDir = direction(elbow, wrist);
+  const lift = legacy
+    ? zRotation(amount * s)
+    : new Q().setFromUnitVectors(armDir, axis.clone().applyQuaternion(upper));
+  const bend = legacy
+    ? new Q()
+    : new Q()
+        .setFromUnitVectors(lowerDir.applyQuaternion(lift), axis.clone().applyQuaternion(lower))
+        .premultiply(lift.clone().invert())
+        .multiply(lift);
+  const humerus = rotateAbout(arm, legacy ? lift : blend(lift, strength));
+  const forearm = humerus.clone().multiply(rotateAbout(elbow, blend(bend, strength)));
+  if (!legacy) clearWrist(a, humerus, forearm, chest, head, vmd, strength);
+  const hand = forearm
+    .clone()
+    .multiply(
+      rotateAbout(
+        wrist,
+        blend(rot("手捩").clone().multiply(rot("手首")), strength * (vmd ? 0.5 : 1))
+      )
+    );
+  const thigh = rotateAbout(hip, blend(rot("足"), strength));
+  const shin = thigh.clone().multiply(rotateAbout(knee, blend(rot("ひざ"), strength)));
+  const foot = shin.clone().multiply(rotateAbout(ankle, blend(rot("足首"), strength)));
+  const shift = knee.clone().applyMatrix4(thigh).sub(knee);
+  return { humerus, forearm, hand, thigh, shin, foot, shift };
+}
+
+function weights(mesh, joints) {
+  const { position, armWeight, neckBlend } = mesh.geometry.attributes;
+  const skin = mesh.name === "VRoidBody",
+    hands = mesh.name === "VRoidHands";
+  const sleeve = mesh.name === "Sleeves",
+    foot = ["VRoidFeet", "ShoesAndSocks"].includes(mesh.name);
+  const top = mesh.name === "Bodice",
+    tail = mesh.name === "Tail";
+  const v = new V();
+  return Array.from({ length: position.count }, (_, i) => {
+    v.fromBufferAttribute(position, i).multiplyScalar(500);
+    const side = +(v.x > 0),
+      a = joints.sides[side];
+    const row = 1094 - v.y;
+    const chest = 1 - smoothstep(row, 1094 - joints.waist.y - 55, 1094 - joints.waist.y + 25);
+    const arm = sleeve || hands ? 1 : (armWeight?.getX(i) ?? 0);
+    const along = (origin, end) => v.clone().sub(origin).dot(direction(origin, end));
+    if (arm > 0) {
+      const cuff = sleeve ? smoothstep(along(a.wrist, a.elbow), -28, 40) : 1;
+      const radial =
+        cuff < 1
+          ? v
+              .clone()
+              .sub(a.wrist)
+              .addScaledVector(direction(a.wrist, a.elbow), -along(a.wrist, a.elbow))
+              .multiplyScalar((1 - cuff) * 0.4)
+          : null;
+      return {
+        side,
+        arm,
+        radial,
+        elbow: smoothstep(along(a.elbow, a.wrist), -29, 30),
+        wrist: sleeve ? 0 : 1 - smoothstep(along(a.wrist, a.elbow), -24, 0),
+        chest,
+      };
+    }
+    if (top || (skin && row < 1094 - a.hip.y - 20)) return { chest, neck: neckBlend?.getX(i) ?? 0 };
+    if (skin || foot)
+      return {
+        side,
+        leg: true,
+        hip: foot ? 1 : smoothstep(a.hip.y - v.y, -20, 58),
+        knee: foot ? 1 : smoothstep(a.knee.y - v.y, -42, 42),
+        ankle: smoothstep(a.ankle.y - v.y, -42, 12),
+      };
+    return {
+      skirt: true,
+      drape: tail ? 0 : smoothstep(row, 1094 - joints.waist.y, 1094 - a.knee.y - 46),
+      side: smoothstep(v.x, -110, 110),
+    };
+  });
+}
+
+function fingerRig(binding, joints) {
+  const transforms = new Map();
+  const digit = new Map();
+  for (const bone of binding.bones) {
+    const [x, y, z] = bone.origin;
+    const mat = new M();
+    transforms.set(bone, {
+      origin: joints.at(x * bone.sign, y, z),
+      mat,
+      parent: digit.get(bone.id.slice(0, -1)),
+    });
+    digit.set(bone.id.slice(0, -1), mat);
+  }
+  const weights = binding.influences.map((entries) =>
+    entries.map(({ bone, weight }) => [transforms.get(bone).mat, weight])
+  );
+  const moved = new V(),
+    base = new V();
+  return {
+    update(q, f) {
+      for (const [bone, { origin, mat, parent }] of transforms) {
+        const basis = zRotation(-bone.sign * degToRad(39));
+        const bend = blend(q[bone.id] ?? new Q(), f);
+        mat.copy(rotateAbout(origin, bend.premultiply(basis).multiply(basis.clone().invert())));
+        if (parent) mat.premultiply(parent);
+      }
+    },
+    skin(v, i) {
+      base.copy(v);
+      for (const [mat, k] of weights[i])
+        v.addScaledVector(moved.copy(base).applyMatrix4(mat).sub(base), k);
+    },
+  };
+}
+
+export function animateBody(root, params, binding) {
+  const joints = anchors(params);
+  const fingers = fingerRig(binding, joints);
+  const pivot = new T.Group();
+  root.userData.action = true;
+  root.add(pivot);
+  const meshes = [],
+    moving = [];
+  root.traverseVisible((m) => {
+    if (m.isMesh) meshes.push(m);
+  });
+  for (const m of meshes) {
+    const group = m.userData.section;
+    if (m.name === "Lining") m.material.color.set(0x22264a);
+    if (group === "head" || group?.startsWith("hair-")) pivot.attach(m);
+    else if (group === "outfit" || group === "body")
+      moving.push({
+        hands: m.name === "VRoidHands",
+        g: m.geometry,
+        rest: m.geometry.attributes.position.array.slice(),
+        weights: weights(m, joints),
+      });
+  }
+  const skin = root.getObjectByName("VRoidBody").geometry;
+  const mask = skin.attributes.clothMask;
+  const original = mask.array.slice();
+  let bent = false;
+  const v = new V(),
+    out = new V(),
+    temp = new V();
+  return (p, { q, legacy, vmd }, gaze) => {
+    const f = p.strength / 100,
+      t = f * (1 - Math.cos((p.phase * Math.PI) / 50)) * 0.5;
+    const chestQ = blend((q.上半身 ?? new Q()).clone().multiply(q.上半身2 ?? new Q()), f);
+    const headQ = legacy
+      ? zRotation((p.pose === "tilt" ? 0.15 : p.pose === "hello" ? -0.06 : 0) * t)
+      : blend((q.首 ?? new Q()).clone().multiply(q.頭 ?? new Q()), f);
+    headQ.multiply(new Q().setFromEuler(new T.Euler(-gaze.y * 0.13, gaze.x * 0.21, 0)));
+    const chest = rotateAbout(joints.waist, chestQ);
+    const head = chest.clone().multiply(rotateAbout(joints.neck, headQ));
+    frame
+      .clone()
+      .multiply(head)
+      .multiply(inverse)
+      .decompose(pivot.position, pivot.quaternion, pivot.scale);
+    const limbs = joints.sides.map((a) =>
+      limb(
+        a,
+        q,
+        f,
+        legacy,
+        (p.pose === "open" ? 1.1 : p.pose === "hello" && a.s > 0 ? 1.77 : 0) * t,
+        chest,
+        head,
+        vmd
+      )
+    );
+    // A lifted hem can reveal a previously masked knee. Keep the lower
+    // thigh in the render and export for the entire leg animation.
+    const showKnees = !legacy && !vmd && f > 0;
+    if (showKnees !== bent) {
+      mask.array.set(original);
+      if (showKnees) {
+        const rest = moving.find((m) => m.g === skin).rest;
+        for (let i = 0; i < mask.count; i++)
+          if (rest[i * 3 + 1] * 500 < joints.sides[0].knee.y + 110) mask.array[i] &= ~4;
+      }
+      mask.needsUpdate = true;
+      bent = showKnees;
+    }
+    const spin = p.pose === "转圈" ? ((p.phase * Math.PI) / 50) * f : 0;
+    root.rotation.y = spin;
+    const support = joints.sides[0].ankle;
+    const foot = support.clone().applyMatrix4(limbs[0].foot);
+    const delta = new V(0, support.y - foot.y, support.z - foot.z);
+    if (spin) delta.add(foot.clone().sub(foot.applyQuaternion(root.quaternion)));
+    root.position.copy(delta).multiplyScalar(scale);
+    root.userData.focus = joints.neck
+      .clone()
+      .add(new V(0, 103, 0))
+      .applyMatrix4(head)
+      .applyMatrix4(frame)
+      .applyQuaternion(root.quaternion)
+      .add(root.position);
+    if (vmd) fingers.update(q, f);
+    for (const { g, rest, weights, hands } of moving) {
+      const pos = g.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const w = weights[i],
+          l = limbs[w.side];
+        v.fromArray(rest, i * 3).multiplyScalar(500);
+        if (hands && vmd) fingers.skin(v, i);
+        if (w.radial && vmd) v.addScaledVector(w.radial, f * (p.pose === "思考" ? 1 : 0.45));
+        out.copy(v);
+        if (w.skirt) {
+          if (w.drape) {
+            const knee = temp.copy(limbs[0].shift).lerp(limbs[1].shift, w.side);
+            const front = smoothstep(v.z, -125, 60);
+            out.x += knee.x * w.drape * 0.75;
+            out.y += knee.y * w.drape * (0.22 + 0.08 * front);
+            out.z += knee.z * w.drape * (0.25 + 0.56 * front);
+          }
+        } else if (w.leg) {
+          out.applyMatrix4(l.thigh);
+          if (w.knee) out.lerp(temp.copy(v).applyMatrix4(l.shin), w.knee);
+          if (w.ankle) out.lerp(temp.copy(v).applyMatrix4(l.foot), w.ankle);
+          if (w.hip < 1) out.lerp(v, 1 - w.hip);
+        } else if (w.arm) {
+          out.applyMatrix4(l.humerus);
+          if (w.elbow) out.lerp(temp.copy(v).applyMatrix4(l.forearm), w.elbow);
+          if (w.wrist) out.lerp(temp.copy(v).applyMatrix4(l.hand), w.wrist);
+          if (w.arm < 1) out.lerp(v, 1 - w.arm);
+          out.applyMatrix4(chest);
+        } else {
+          if (w.chest) out.applyMatrix4(chest).lerp(v, 1 - w.chest);
+          if (w.neck) out.lerp(temp.copy(v).applyMatrix4(head), w.neck);
+        }
+        pos.setXYZ(i, out.x * 0.002, out.y * 0.002, out.z * 0.002);
+      }
+      pos.needsUpdate = true;
+      if (g.attributes.jaw) skinNormals(g);
+      else g.computeVertexNormals();
+      g.computeBoundingSphere();
+    }
+  };
+}

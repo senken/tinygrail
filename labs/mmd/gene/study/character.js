@@ -1,6 +1,10 @@
 import * as T from "three";
 import { garments } from "./cloth-mask.js";
-import { joinHead, proportions, skinNormals } from "./neck.js";
+import { expressions as facial } from "../../poses.js";
+import { motionLibrary, stills, cycles, motions } from "./motion.js";
+import { expressions } from "./emote.js";
+import { animateBody } from "./rig.js";
+import { joinHead } from "./neck.js";
 import { workshop, $, readControls, setControls } from "./workflow.js";
 import { packModel, unpackModel } from "./model-store.js";
 import {
@@ -11,7 +15,6 @@ import {
   bodyPreview,
   fitOutfit,
   viewer,
-  height,
 } from "./character-model.js";
 
 const step = location.pathname.endsWith("body.html")
@@ -54,13 +57,27 @@ const panels = {
   <div class="row"><label><input type="checkbox" checked id="longSleeves"/><span id="sleeveLabel">长袖</span></label><label><input type="checkbox" checked id="shoes"/>鞋袜</label><label><input type="checkbox" checked id="wearHair"/>佩戴发型</label></div><hr/>
   ${range("length", "裙长", 90, 118)}${range("flare", "裙摆宽度", 90, 115)}${range("fit", "衣身松量", 98, 110)}
   <p>切换衣片或调整尺寸后，自动计算衣下遮挡。可用「查看遮挡」检查袖口与裙摆。</p>`,
-  6: `<h2>角色预演</h2>
-  ${select("pose", "动作", { rest: "自然站立", open: "张开双臂", hello: "抬手致意", tilt: "侧头" })}
-  ${select("expression", "表情", { rest: "原始五官", smile: "微笑", happy: "眯眼笑", wink: "眨眼" })}
-  ${range("strength", "动作幅度", 0, 100)}
+  6: `<h2>动作与表情</h2>
+  ${select("pose", "当前动作", { rest: "自然站立", open: "张开双臂", hello: "抬手致意", tilt: "侧头", ...Object.fromEntries([...stills, ...cycles, ...Object.keys(motions)].map((n) => [n, n])) })}
+  <div class="motion-label">全身造型</div>
+  <div class="motion-grid">${[...stills, ...cycles].map((n) => '<button data-clip="' + n + '">' + (cycles.includes(n) ? "▶ " : "") + n + "</button>").join("")}</div>
+  <div class="motion-label">Gene 动作 · VMD</div>
+  <div class="motion-grid">${Object.keys(motions)
+    .map((n) => '<button data-clip="' + n + '">' + n + "</button>")
+    .join("")}</div>
+  <small id="motionError"></small>
+  <div class="row"><button id="play">循环预览</button><button id="once">播放一次</button><span id="motionTime"></span><button id="startFrame">回到起点</button></div>
   ${range("phase", "动作进度", 0, 100, 50)}
-  <div class="row"><button id="play">循环预览</button><a href="index.html">Gene 骨骼动作库 ↗</a></div>
-  <p>对组装模型进行肩臂、头部变形和五官贴图测试。保存当前帧和预设，重开后仍可播放。GLB 为静态姿态。</p>`,
+  ${range("strength", "动作幅度", 0, 100)}
+  <hr/>
+  ${select("expression", "叠加表情", { rest: "跟随动作", smile: "微笑", happy: "眯眼笑", wink: "眨眼" })}
+  <div class="row"><label><input type="checkbox" id="blink"/>自然眨眼</label><label><input type="checkbox" id="look"/>视线跟随</label>
+  <button id="clearFace">重置表情</button></div>
+  ${Object.entries(facial)
+    .map(([label, key]) => range(key, label, 0, 100, 0))
+    .join("")}
+  <p>选择动作可查看代表帧，拖动进度或循环播放。保存当前姿态和参数，GLB 为静态模型。</p>
+  <small>动作改编自 CG-CA Gene © 2023 Nagoya Institute of Technology / Moonshot R&amp;D Goal 1 Avatar Symbiotic Society · <a href="https://github.com/mmdagent-ex/gene" target="_blank">来源</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a> · <a href="index.html">原版对照</a></small>`,
 };
 
 async function assemble(ctx, body) {
@@ -80,131 +97,6 @@ async function assemble(ctx, body) {
   return { root: group, hairParams };
 }
 
-function expressions(face) {
-  const paints = new Map();
-  for (const mat of [face.material].flat()) {
-    const img = mat.map.image;
-    const canvas = document.createElement("canvas");
-    canvas.width = img.width;
-    canvas.height = img.height;
-    const texture = new T.CanvasTexture(canvas);
-    texture.flipY = false;
-    texture.colorSpace = T.SRGBColorSpace;
-    texture.anisotropy = 8;
-    paints.set(texture, img);
-    mat.map = texture;
-  }
-  let last;
-  return (expression) => {
-    if (last === expression) return;
-    last = expression;
-    for (const [texture, img] of paints) {
-      const c = texture.image.getContext("2d");
-      c.setTransform(img.width / 512, 0, 0, img.height / 512, 0, 0);
-      c.drawImage(img, 0, 0, 512, 512);
-      c.fillStyle = "#ffede8";
-      c.strokeStyle = "#4a2945";
-      c.lineCap = "round";
-      if (expression !== "rest") {
-        c.fillRect(230, 324, 52, 34);
-        c.beginPath();
-        c.lineWidth = 2.4;
-        c.strokeStyle = "#984852";
-        c.moveTo(242, 336);
-        c.quadraticCurveTo(256, expression === "happy" ? 355 : 347, 270, 336);
-        c.stroke();
-      }
-      if (["wink", "happy"].includes(expression)) {
-        for (const x of expression === "happy" ? [177, 335] : [177]) {
-          c.beginPath();
-          c.ellipse(x, 248, 68, 49, 0, 0, Math.PI * 2);
-          c.fill();
-          c.strokeStyle = "#271b37";
-          c.lineWidth = 7;
-          c.beginPath();
-          c.moveTo(x - 42, 256);
-          c.quadraticCurveTo(x, 224, x + 42, 256);
-          c.stroke();
-          const d = x < 256 ? -1 : 1;
-          c.beginPath();
-          c.lineWidth = 4;
-          c.moveTo(x + d * 34, 251);
-          c.lineTo(x + d * 49, 246);
-          c.stroke();
-        }
-      }
-      texture.needsUpdate = true;
-    }
-  };
-}
-function animate(root, bodyParams = {}) {
-  root.userData.action = true;
-  const paint = expressions(root.getObjectByName("Face"));
-  const pivot = new T.Group();
-  pivot.position.y = height(261);
-  root.add(pivot);
-  const moving = [];
-  const [shoulderX, shoulderRow] = proportions(65, 315, 0, {
-    width: 100,
-    height: 100,
-    depth: 100,
-    legs: 100,
-    ...bodyParams,
-  });
-  const shoulder = height(shoulderRow);
-  root.updateMatrixWorld(true);
-  const meshes = [];
-  root.traverseVisible((m) => {
-    if (m.isMesh) meshes.push(m);
-  });
-  for (const mesh of meshes) {
-    const section = mesh.userData.section;
-    if (section === "head" || section?.startsWith("hair-")) pivot.attach(mesh);
-    else if (["VRoidBody", "VRoidHands", "Sleeves"].includes(mesh.name)) {
-      const g = mesh.geometry,
-        pos = g.attributes.position;
-      const rest = pos.array.slice();
-      moving.push({
-        g,
-        pos,
-        rest,
-        matrix: mesh.matrixWorld.clone(),
-        inverse: mesh.matrixWorld.clone().invert(),
-      });
-    }
-  }
-  return (p) => {
-    paint(p.expression);
-    const f = ((p.strength / 100) * (1 - Math.cos((p.phase / 50) * Math.PI))) / 2;
-    pivot.rotation.z = (p.pose === "tilt" ? 0.15 : p.pose === "hello" ? -0.06 : 0) * f;
-    const point = new T.Vector3();
-    for (const { g, pos, rest, matrix, inverse } of moving) {
-      for (let i = 0; i < pos.count; i++) {
-        point.fromArray(rest, 3 * i).applyMatrix4(matrix);
-        const follow = g.attributes.neckBlend?.getX(i) || 0;
-        const weight = g.attributes.armWeight?.getX(i) ?? 1;
-        if (!follow && !weight) continue;
-        const sign = Math.sign(point.x);
-        const amount = p.pose === "open" ? 1.1 : p.pose === "hello" && sign > 0 ? 1.77 : 0;
-        const a = follow ? pivot.rotation.z * follow : sign * amount * f;
-        const cx = follow ? 0 : sign * shoulderX * 2.28,
-          cy = follow ? pivot.position.y : shoulder,
-          x = point.x - cx,
-          y = point.y - cy;
-        // Linear blend at the shoulder, using the original VRM influences.
-        const mix = follow ? 1 : weight;
-        point.x += (Math.cos(a) * x - Math.sin(a) * y - x) * mix;
-        point.y += (Math.sin(a) * x + Math.cos(a) * y - y) * mix;
-        point.applyMatrix4(inverse);
-        pos.setXYZ(i, point.x, point.y, point.z);
-      }
-      pos.needsUpdate = true;
-      if (g.attributes.jaw) skinNormals(g);
-      else g.computeVertexNormals();
-      g.computeBoundingSphere();
-    }
-  };
-}
 workshop(step, async (ctx) => {
   const { records, urls, saved, stale, dirty } = ctx;
   const panel = document.createElement("section");
@@ -270,7 +162,37 @@ workshop(step, async (ctx) => {
           "<small>正面、侧面和背面可叠图检查。斜视时自动隐藏。</small>"
       );
   }
-  if (step === 6) update = animate(root, records[2]?.params);
+  const gaze = new T.Vector2();
+  let library;
+  if (step === 6) {
+    $("phase").step = "0.1";
+    library = await motionLibrary();
+    const { fingers } = await import("./preset-body.js");
+    const pose = animateBody(root, records[2]?.params, await fingers()),
+      paint = expressions(root.getObjectByName("Face"));
+    if (library.missing.length) {
+      $("motionError").textContent = "缺少本地 VMD · " + library.missing.join("、");
+      for (const el of panel.querySelectorAll("[data-clip],#pose option"))
+        if (library.missing.includes(el.dataset.clip ?? el.value)) el.disabled = true;
+    }
+    update = (p) => {
+      const sample = library.sample(p);
+      if (!p.look) gaze.set(0, 0);
+      pose(p, sample, gaze);
+      const eyes = gaze.clone();
+      if (sample.q.両目) {
+        const e = new T.Euler().setFromQuaternion(sample.q.両目);
+        eyes.x += e.y * 3;
+        eyes.y -= e.x * 3;
+      }
+      paint(p, sample.face, eyes);
+      for (const b of panel.querySelectorAll("[data-clip]"))
+        b.classList.toggle("active", b.dataset.clip === p.pose);
+      $("motionTime").textContent = stills.includes(p.pose)
+        ? "固定造型"
+        : ((duration() * p.phase) / 100).toFixed(2) + " / " + duration().toFixed(1) + " s";
+    };
+  }
   view.mount(root, records[3]?.params, hairParams);
   const hairInfo =
     step === 2
@@ -353,6 +275,14 @@ workshop(step, async (ctx) => {
     draw();
   }
   panel.oninput = (e) => {
+    if (e.target.id === "pose") {
+      stop();
+      const name = $("pose").value;
+      $("phase").value = library.clips.get(name)?.start ?? (cycles.includes(name) ? 25 : 50);
+      if (stills.includes(name) || cycles.includes(name)) shot = "full";
+      if (library.clips.has(name) && shot !== "face") shot = "bust";
+    }
+    if (e.target.id === "phase") stop();
     if (e.target.id === "shape") {
       const [height, width, depth, legs] = bodyPresets[$("shape").value];
       setControls(panel, { height, width, depth, legs });
@@ -372,6 +302,14 @@ workshop(step, async (ctx) => {
   };
   canvas.onlostpointercapture = () => (drag = null);
   canvas.onpointermove = (e) => {
+    if (!drag && step === 6 && $("look").checked) {
+      const rect = canvas.getBoundingClientRect();
+      gaze.set(
+        ((e.clientX - rect.left) * 2) / rect.width - 1,
+        1 - ((e.clientY - rect.top) * 2) / rect.height
+      );
+      if (!anim) change();
+    }
     if (!drag) return;
     $("angle").value =
       ((drag[1] + ((drag[0] - e.clientX) * 360) / canvas.clientWidth + 1980) % 360) - 180;
@@ -391,24 +329,71 @@ workshop(step, async (ctx) => {
     anim = null;
     if ($("play")) $("play").textContent = "循环预览";
   }
-  if (step === 6)
-    $("play").onclick = () => {
+  function duration() {
+    return library?.clips.get($("pose").value)?.duration ?? 4;
+  }
+  if (step === 6) {
+    $("startFrame").onclick = () => {
+      stop();
+      $("phase").value = 0;
+      dirty();
+      change();
+    };
+    $("clearFace").onclick = () => {
+      for (const key of Object.values(facial)) $(key).value = 0;
+      $("expression").value = "rest";
+      dirty();
+      change();
+    };
+    for (const b of panel.querySelectorAll("[data-clip]"))
+      b.onclick = () => {
+        $("pose").value = b.dataset.clip;
+        $("pose").dispatchEvent(new Event("input", { bubbles: true }));
+      };
+    function play(once) {
       if (anim) return stop();
-      const origin = performance.now() - Number($("phase").value) * 36;
-      if ($("pose").value === "rest") $("pose").value = "hello";
+      if ($("pose").value === "rest" && !$("blink").checked) $("pose").value = "hello";
+      if (stills.includes($("pose").value) && !$("blink").checked) {
+        $("motionTime").textContent = "固定造型 · 可开启自然眨眼";
+        return;
+      }
+      let time = performance.now();
+      let phase = once ? 0 : +$("phase").value;
       $("play").textContent = "暂停";
       dirty();
-      function loop(t) {
-        $("phase").value = ((t - origin) / 36) % 100;
+      function loop(now) {
+        phase += Math.max(0, now - time) / (10 * duration());
+        if (once && phase >= 100) {
+          $("phase").value = 100;
+          change();
+          stop();
+          return;
+        }
+        phase %= 100;
+        time = now;
+        $("phase").value = phase;
         change();
         anim = requestAnimationFrame(loop);
       }
       anim = requestAnimationFrame(loop);
+    }
+    $("play").onclick = () => play(false);
+    $("once").onclick = () => {
+      stop();
+      play(true);
     };
+    canvas.onpointerleave = () => {
+      if ($("look").checked) {
+        gaze.set(0, 0);
+        change();
+      }
+    };
+  }
   $("reset").onclick = () => {
     stop();
     dirty();
     setControls(panel, initial);
+    gaze.set(0, 0);
     shot = "full";
     change();
   };

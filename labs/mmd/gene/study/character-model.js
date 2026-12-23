@@ -272,9 +272,11 @@ export function viewer(canvas) {
           }[shot];
     camera.left = -(camera.right = (size * 0.5 * canvas.width) / canvas.height);
     camera.bottom = -(camera.top = size * 0.5);
-    camera.position.set(4000 * s, y, 4000 * c);
+    const focus = target.userData.focus;
+    const center = shot === "face" && focus ? focus : new T.Vector3(0, y, 0);
+    camera.position.set(4000 * s, 0, 4000 * c).add(center);
     key.position.set(4 * s - 3 * c, 5, 4 * c + 3 * s);
-    camera.lookAt(0, y, 0);
+    camera.lookAt(center);
     camera.updateProjectionMatrix();
     turn({ s: -s, c });
     updateHair(c);

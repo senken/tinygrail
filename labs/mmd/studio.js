@@ -1,3 +1,4 @@
+import { motions, expressions } from "./poses.js";
 import { bodyClips } from "./poses.js";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -5,24 +6,6 @@ import { MMDLoader } from "three/addons/loaders/MMDLoader.js";
 
 const $ = (s) => document.querySelector(s);
 const canvas = $("canvas");
-const motions = {
-  待机: "stand",
-  开心: "01_happy",
-  大笑: "02_laugh",
-  惊讶: "08_surprise",
-  思考: "16_thinking",
-  道歉: "22_apology",
-  困倦: "28_sleepy",
-  生气: "33_angry",
-  难过: "34_sad",
-};
-const expressions = {
-  微笑: "mouthSmile",
-  眨眼: "まばたき",
-  眨单眼: "ウィンク",
-  张嘴: "jawOpen",
-  抬眉: "上",
-};
 async function start() {
   const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
   const scene = new T.Scene();

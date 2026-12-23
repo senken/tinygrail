@@ -84,6 +84,12 @@ const loops = {
   },
 };
 
+export const stills = Object.keys(poses);
+export const cycles = Object.keys(loops);
+export function samplePose(name, phase) {
+  return body(loops[name] ? loops[name](phase * 2 * Math.PI) : poses[name]);
+}
+
 // Sample the same rig for held poses and cycles, using the standing leg
 // to keep the sole at its bind height as the knee flexes.
 export function bodyClips(model) {
@@ -100,7 +106,7 @@ export function bodyClips(model) {
       tracks = {};
     for (let i = 0; i <= count; i++) {
       const phase = i / count;
-      const q = body(loop ? pose(phase * 2 * Math.PI) : pose);
+      const q = samplePose(name, phase);
       times.push(phase * 4);
       for (const [key, value] of Object.entries(q)) (tracks[key] ??= []).push(...value.toArray());
       const foot = calf.clone().applyQuaternion(q.右ひざ).add(thigh).applyQuaternion(q.右足);
@@ -120,3 +126,22 @@ export function bodyClips(model) {
     return new T.AnimationClip(name, 4, keys);
   });
 }
+
+export const motions = {
+  待机: "stand",
+  开心: "01_happy",
+  大笑: "02_laugh",
+  惊讶: "08_surprise",
+  思考: "16_thinking",
+  道歉: "22_apology",
+  困倦: "28_sleepy",
+  生气: "33_angry",
+  难过: "34_sad",
+};
+export const expressions = {
+  微笑: "mouthSmile",
+  眨眼: "まばたき",
+  眨单眼: "ウィンク",
+  张嘴: "jawOpen",
+  抬眉: "上",
+};

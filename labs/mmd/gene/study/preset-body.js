@@ -24,6 +24,51 @@ function frame(base) {
   return { project, joint };
 }
 
+// Saved workshop meshes contain the same compact vertex order. Recover
+// the source weights on demand when the outfit was loaded from IndexedDB.
+let handBinding;
+function readHandBinding(mesh, joint) {
+  const { skinIndex, skinWeight } = mesh.geometry.attributes;
+  const labels = { Thumb: "親", Index: "人", Middle: "中", Ring: "薬", Little: "小" };
+  const bones = mesh.skeleton.bones.map((b) => {
+    const match = /^J_Bip_([LR])_((Thumb|Index|Middle|Ring|Little)([123]))$/.exec(b.name);
+    if (!match) return null;
+    const [, side, name, digit, n] = match;
+    const id =
+      (side === "L" ? "左" : "右") +
+      labels[digit] +
+      "指" +
+      "０１２３"[n - (digit === "Thumb" ? 1 : 0)];
+    return { id, origin: joint(name), sign: side === "L" ? 1 : -1, level: +n };
+  });
+  const influences = [...new Set(mesh.geometry.index.array)].map((i) => {
+    const entries = [];
+    for (let k = 0; k < 4; k++) {
+      const bone = bones[skinIndex.getComponent(i, k)],
+        weight = skinWeight.getComponent(i, k);
+      if (bone && weight) entries.push({ bone, weight });
+    }
+    return entries;
+  });
+  return { bones: bones.filter(Boolean).sort((a, b) => a.level - b.level), influences };
+}
+export async function fingers() {
+  if (!handBinding) {
+    const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+    const { scene } = await new GLTFLoader().loadAsync("bases/base-female.vrm");
+    const { joint } = frame(scene);
+    scene.traverse((m) => {
+      if (
+        m.isSkinnedMesh &&
+        m.geometry.index?.count === 6906 &&
+        m.material.name.includes("Body_00_SKIN")
+      )
+        handBinding = readHandBinding(m, joint);
+    });
+  }
+  return handBinding;
+}
+
 function nativeBody(base, root) {
   const { project, joint } = frame(base);
   const jaw = jawLookup(base);
@@ -37,6 +82,7 @@ function nativeBody(base, root) {
     const { attributes, index } = m.geometry;
     const name = parts.get(index.count);
     if (!name) return;
+    if (name === "VRoidHands") handBinding = readHandBinding(m, joint);
     const ids = [...new Set(index.array)];
     const idMap = new Map(ids.map((id, i) => [id, i]));
     const geo = new T.BufferGeometry();

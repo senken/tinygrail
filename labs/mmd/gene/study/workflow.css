@@ -826,3 +826,29 @@ button:disabled {
     padding: 0 10px;
   }
 }
+
+@media (min-width: 1081px) and (min-height: 650px) {
+  .workspace:has(.motion-grid) .stage {
+    position: sticky;
+    top: 12px;
+  }
+}
+.workspace .motion-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 6px 0 12px;
+}
+.workspace .motion-grid button {
+  padding: 6px 4px;
+}
+.motion-label,
+#motionTime {
+  font-size: 13px;
+  color: #b9cce1;
+}
+#motionError:not(:empty) {
+  display: block;
+  color: #ffba94;
+  margin-bottom: 10px;
+}
