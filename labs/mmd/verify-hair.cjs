@@ -1,4 +1,4 @@
-// Local optical regression checks for the running contour lab.
+// Local optical regression checks for the running hair lab.
 // Requires Playwright and a WebGL 2 browser. No data leaves localhost.
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
@@ -161,7 +161,7 @@ async function verify(p) {
     );
     return metrics;
   };
-  await p.goto("http://127.0.0.1:4178/contour.html");
+  await p.goto("http://127.0.0.1:4178/gene/study/hair.html");
   const [smooth, sharp, dense] = await p.evaluate(async () => {
     const { auditTip, crease } = await import("./gene/study/curl-quality.js");
     const { Vector3 } = await import("three");
@@ -1080,20 +1080,20 @@ async function verify(p) {
   console.log(await p.innerText("#gpuRounds"));
   await p.click("#reset");
   assert.ok(initial === (await render()));
-  await p.goto("http://127.0.0.1:4178/contour.html?shot=hair&yaw=180&zones=1");
+  await p.goto("http://127.0.0.1:4178/gene/study/hair.html?shot=hair&yaw=180&zones=1");
   await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("180°"));
   assert.ok(await p.isChecked("#zones"));
   assert.equal(await p.inputValue("#hairAngle"), "180");
-  await p.goto("http://127.0.0.1:4178/contour.html?shot=hair&layer=arches&yaw=180&zones=1");
+  await p.goto("http://127.0.0.1:4178/gene/study/hair.html?shot=hair&layer=arches&yaw=180&zones=1");
   await p.waitForFunction(() => document.getElementById("layerSelect").value === "arches");
   assert.equal(
     await p.evaluate(() => window.testHair.locks.filter((l) => l.mesh.material.visible).length),
     10
   );
-  await p.goto("http://127.0.0.1:4178/contour.html?lock=9&shot=detail&yaw=45");
+  await p.goto("http://127.0.0.1:4178/gene/study/hair.html?lock=9&shot=detail&yaw=45");
   await p.waitForFunction(() => document.getElementById("solo").checked);
   assert.equal(await p.inputValue("#lockSelect"), "9");
-  await p.goto("http://127.0.0.1:4178/contour.html?rig=free&yaw=-45");
+  await p.goto("http://127.0.0.1:4178/gene/study/hair.html?rig=free&yaw=-45");
   await p.waitForFunction(() => document.getElementById("hairInfo").textContent.includes("-45°"));
   assert.equal(await p.inputValue("#hairMethod"), "split");
   assert.deepEqual(errors, []);

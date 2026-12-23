@@ -227,9 +227,9 @@ export function frontPaint(cell, crown) {
   const targets = [-1, 1].map((side) => traceOpening(eyes, side));
   return { map, skinMap: map, compose, atlas, targets: targets.every(Boolean) ? targets : null };
 }
-export async function facePaint() {
+export async function facePaint(sourceUrl = "sheet.jpg") {
   const img = new Image();
-  img.src = "sheet.jpg";
+  img.src = sourceUrl;
   const [atlas] = await Promise.all([readAtlas(), img.decode()]);
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 2048;

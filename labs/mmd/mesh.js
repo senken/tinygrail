@@ -287,8 +287,17 @@ $("#go").onclick = async () => {
   }
 };
 load()
-  .then(() => {
+  .then(async () => {
     if (state.running) return wait(state.running.id);
+    if (new URLSearchParams(location.search).get("source") === "design") {
+      const { savedPortrait } = await import("./gene/study/workflow.js");
+      const design = await savedPortrait();
+      if (!design) return msg("请先在设计图页面保存参考图。");
+      const url = design.blob ? URL.createObjectURL(design.blob) : "sheet.jpg";
+      await source(url, design.name + " · 设计图");
+      if (design.blob) URL.revokeObjectURL(url);
+      return;
+    }
     if (!state.history.length) return;
     if (history.value === "demo") $("#sample").click();
     else $("#reuse").click();

@@ -3,8 +3,16 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width, initial-scale=1"
-  /><title>六视图轮廓拟合 · 角色实验室</title
+  /><title>角色制作 · 角色实验室</title
   ><link rel="icon" href="data:," />
+  <script>
+    if (
+      /[?&](shot|rig|yaw|lock|layer|elastic|auto|strands|curls|vision|zones|holdStrands|fringe|pieces|joint|cuts|profile|critic|control)=/.test(
+        location.search
+      )
+    )
+      location.replace("gene/study/hair.html" + location.search + location.hash);
+  </script>
   <script type="importmap">
     {
       "imports": {
@@ -13,396 +21,14 @@
       }
     }
   </script>
-  <style>
-    * {
-      box-sizing: border-box;
-    }
-    body {
-      background: #10192b;
-      color: #e8efff;
-      font: 14px/1.6 system-ui;
-      margin: 0;
-    }
-    main {
-      max-width: 1440px;
-      margin: auto;
-      padding: 22px 3%;
-    }
-    header,
-    nav,
-    footer,
-    .row {
-      display: flex;
-      gap: 12px;
-      align-items: center;
-      flex-wrap: wrap;
-      justify-content: space-between;
-    }
-    a,
-    small {
-      color: #96b8f7;
-      text-decoration: none;
-    }
-    h1 {
-      font-size: 24px;
-      margin: 12px 0;
-    }
-    strong {
-      font-size: 21px;
-      color: #66e6d4;
-    }
-    nav {
-      background: #1b2a44;
-      border-radius: 14px;
-      padding: 12px 16px;
-    }
-    button {
-      color: inherit;
-      background: #2b3b5b;
-      border: 0;
-      border-radius: 8px;
-      padding: 8px 14px;
-      cursor: pointer;
-    }
-    button.active {
-      background: #9dc6ff;
-      color: #12274c;
-    }
-    input {
-      accent-color: #65e3d3;
-      vertical-align: middle;
-    }
-    #grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 12px;
-      margin: 15px 0;
-    }
-    article {
-      background: #1a2942;
-      border-radius: 14px;
-      overflow: hidden;
-    }
-    canvas {
-      display: block;
-      width: 100%;
-      background: white;
-      cursor: zoom-in;
-    }
-    article .row {
-      padding: 8px 14px;
-    }
-    span,
-    footer,
-    p {
-      color: #bacbe7;
-    }
-    #grid.pair {
-      grid-template-columns: repeat(2, 1fr);
-    }
-    #grid.pair.focus {
-      grid-template-columns: min(100%, 1100px);
-    }
-    @media (max-width: 820px) {
-      #grid.pair {
-        grid-template-columns: 1fr;
-      }
-    }
-    #grid.focus {
-      grid-template-columns: min(100%, 760px);
-      justify-content: center;
-    }
-    #grid.focus canvas {
-      cursor: zoom-out;
-    }
-    b {
-      color: #6debd9;
-    }
-    i {
-      font-style: normal;
-      color: #ffad64;
-    }
-    #error {
-      color: #ffbe91;
-    }
-    @media (max-width: 820px) {
-      #grid {
-        grid-template-columns: repeat(2, 1fr);
-      }
-      article .row {
-        gap: 2px;
-        font-size: 12px;
-      }
-    }
-    @media (max-width: 480px) {
-      #grid {
-        grid-template-columns: 1fr;
-      }
-    }
-    #preview {
-      max-width: min(760px, 72dvh);
-      margin: 12px auto;
-      border-radius: 14px;
-      cursor: default;
-    }
-    #preview.crop {
-      max-width: 880px;
-    }
-    #preview[hidden] {
-      display: none;
-    }
-    #angle {
-      width: min(44vw, 420px);
-    }
-    #sections {
-      margin: 12px auto;
-      padding: 10px 16px;
-      background: #1b2a44;
-      border-radius: 12px;
-    }
-    summary {
-      cursor: pointer;
-    }
-    #plot {
-      cursor: default;
-      max-width: 820px;
-      margin: 10px auto;
-      background: #10192b;
-      border-radius: 10px;
-    }
-    #tuning {
-      margin: 12px 0;
-      border: 0;
-      padding: 12px 16px;
-      background: #1b2a44;
-      border-radius: 14px;
-      min-width: 0;
-    }
-    #controls {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-      gap: 12px;
-      margin: 10px 0;
-    }
-    #controls input {
-      width: 100%;
-      margin: 6px 0;
-    }
-    #controls output {
-      float: right;
-      color: #6debd9;
-    }
-    #tuning:disabled #controls,
-    button:disabled {
-      opacity: 0.5;
-    }
-    #fitState {
-      font-size: 14px;
-    }
-    #hairPanel {
-      margin: 14px 0;
-      padding: 12px 16px;
-      background: #1b2a44;
-      border-radius: 14px;
-    }
-    #hairLayout {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(285px, 32%);
-      gap: 20px;
-      max-width: 1340px;
-      margin: 12px auto;
-      align-items: center;
-    }
-    @media (min-width: 761px) {
-      #hairCanvas {
-        position: sticky;
-        top: 12px;
-        max-width: calc(100vh - 24px);
-        justify-self: center;
-        align-self: start;
-      }
-    }
-    #tailViews {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 6px;
-      margin-top: 6px;
-    }
-    #tailViews button {
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      align-items: center;
-    }
-    #tailViews button:first-child canvas {
-      aspect-ratio: 400 / 240;
-    }
-    #tailViews button:last-child canvas {
-      aspect-ratio: 205 / 240;
-      width: 60%;
-    }
-    #strandViews {
-      display: grid;
-      gap: 6px;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-    #hairPanel #tailViews button,
-    #hairPanel #strandViews button {
-      padding: 0;
-      overflow: hidden;
-    }
-    #tailViews button > *,
-    #strandViews button > * {
-      pointer-events: none;
-    }
-    #tailViews span,
-    #strandViews span {
-      display: block;
-      margin: 5px 0;
-      font-size: 12px;
-      color: inherit;
-    }
-    #strandPanel,
-    #fringeLeaves {
-      border-top: 1px solid #364965;
-      padding-top: 10px;
-    }
-    #reviewPanel {
-      margin: 12px 0;
-      padding: 12px;
-      border: 1px solid #43577d;
-      border-radius: 12px;
-      background: #15253f;
-    }
-    #reviewPanel small {
-      white-space: pre-line;
-      line-height: 1.65;
-      display: block;
-      margin: 7px 0;
-    }
-    #visionPanel {
-      background: #0e1e35;
-      padding: 10px;
-      border-radius: 8px;
-      margin: 10px 0;
-    }
-    #visionPanel strong {
-      color: #89dfcc;
-      font-size: 14px;
-    }
-    #visionPanel small {
-      overflow-wrap: anywhere;
-    }
-    #reviewPanel summary {
-      cursor: pointer;
-      font-size: 13px;
-    }
-    #reviewPanel button {
-      padding: 7px 9px;
-      font-size: 13px;
-    }
-    #hairLayout #reviewRounds,
-    #hairLayout #strandRounds,
-    #hairLayout #gpuRounds {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-    }
-    #strandRounds button:first-child,
-    #gpuRounds button:first-child {
-      grid-column: 1 / -1;
-    }
-    #hairCanvas {
-      touch-action: none;
-      cursor: grab;
-      border-radius: 12px;
-    }
-    #tailRef {
-      max-width: 270px;
-      margin: 6px auto;
-      border-radius: 10px;
-    }
-    #tailRef[hidden] {
-      display: none;
-    }
-    #hairRef {
-      max-width: 250px;
-      cursor: default;
-      margin: auto;
-      border-radius: 10px;
-    }
-    #hairLayout .row {
-      margin: 10px 0;
-      gap: 6px;
-    }
-    #hairInfo {
-      margin: 10px 0;
-      text-align: center;
-    }
-    @media (max-width: 760px) {
-      #hairLayout {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      #hairRef {
-        max-width: 170px;
-      }
-    }
-    #hairPanel button {
-      padding: 6px 7px;
-    }
-    #hairLayout [hidden] {
-      display: none;
-    }
-    #orbitView,
-    #leafSection,
-    #patternView {
-      width: 100%;
-      display: block;
-      margin: 6px 0;
-    }
-    #frontDialog {
-      background: #172844;
-      color: #eef3ff;
-      border: 1px solid #445c80;
-      width: min(max(340px, 96vh - 222px), 95vw, 800px);
-      border-radius: 16px;
-      padding: 12px;
-    }
-    #frontDialog::backdrop {
-      background: #091528cc;
-    }
-    #frontDialog canvas {
-      border-radius: 10px;
-      cursor: default;
-    }
-    #frontDialog .row {
-      justify-content: space-between;
-    }
-    #rearPair,
-    #tracePiece,
-    #traceAngle,
-    #layerSelect,
-    #lockSelect,
-    #hairMethod {
-      padding: 6px;
-      border-radius: 6px;
-      background: #283f62;
-      color: white;
-      border: 1px solid #48638c;
-    }
-    #hairBend {
-      width: 100px;
-    }
-  </style>
+  <link rel="stylesheet" href="gene/study/workflow.css" />
+
   <main>
-    <header>
-      <a href="fit.html">‹ 返回脸型对齐</a><small>ASTRA　/　STUDY 05</small
-      ><a href="whale-six.png" target="_blank">六视图原稿 ↗</a>
-    </header>
-    <div class="row">
-      <h1>鲸蓝 · 六视图五官重建</h1>
-      <small id="tail"></small>
-      <div>外轮廓偏差　<strong id="metric">加载中…</strong></div>
-    </div>
+    <dialog id="assembly">
+      <div class="row"><b>当前头模与素体</b><button id="closeBody">关闭</button></div>
+      <canvas id="assemblyView" width="768" height="900"></canvas>
+    </dialog>
+
     <nav>
       <div id="modes">
         <button class="active">叠图</button> <button>白模</button> <button>基础贴图</button>
@@ -414,588 +40,166 @@
       >
       <label><input type="checkbox" id="base" /> <i>原始轮廓</i></label
       ><label><input type="checkbox" id="target" /> 参考边缘</label>
-      <label><input type="checkbox" id="holdout" /> 本轮扭转搜索留出 ±45° 验证</label
+      <label><input type="checkbox" id="holdout" /> 留出 ±45° 验证</label
       ><button id="reset">复位</button>
     </nav>
-    <details id="hairPanel" open>
-      <summary>鲸蓝 · 发型试戴</summary>
-      <div id="hairLayout">
-        <canvas
-          id="hairCanvas"
-          width="1024"
-          height="1024"
-          aria-label="试戴头发，左右拖动转头"
-        ></canvas>
-        <div>
-          <div class="row" role="group" aria-label="预设镜头">
-            <button data-shot="detail">刘海特写</button><button data-shot="head">头肩</button
-            ><button class="active" data-shot="hair">全发</button
-            ><button data-shot="bust">半身</button><button data-shot="full">全身</button
-            ><button data-shot="hands">手部</button><button data-shot="legs">腿部</button>
+
+    <section class="head-layout">
+      <div class="head-views">
+        <div class="row">
+          <button id="bodyCheck">查看全身比例</button>
+          <small id="tail"></small>
+          <div>外轮廓偏差　<strong id="metric">加载中…</strong></div>
+        </div>
+        <div id="quick" hidden style="text-align: center; margin-top: 10px">
+          <button data-angle="-90">-90°</button> <button data-angle="-45">-45°</button>
+          <button data-angle="-21">-21°</button> <button data-angle="0">0°</button>
+          <button data-angle="21">21°</button> <button data-angle="45">45°</button>
+          <button data-angle="90">90°</button> <button id="estimate3"></button>
+          <button id="estimate1"></button> <small id="refNote"></small>
+        </div>
+        <canvas id="preview" width="880" height="880" hidden></canvas>
+        <div id="error"></div>
+        <div id="grid"></div>
+        <footer>
+          <div><i>橙色虚线 · 基础模型</i>　<b>青色实线 · 当前模型</b>　紫色 · 参考边缘</div>
+          点击画面放大或返回六视图
+        </footer>
+      </div>
+      <aside class="head-tune">
+        <header>
+          <a href="fit.html">单独对齐眼部与脸型 ↗</a>
+          <a id="headSource" href="whale-six.png" target="_blank">六视图原稿 ↗</a>
+        </header>
+
+        <div class="row">
+          <label><input type="checkbox" id="surface" checked /> 眼白球面</label
+          ><label><input id="fitEyes" type="checkbox" checked /> 眼眶跟随贴图</label>
+          <label><input type="checkbox" id="net" /> 白模 UV 网格</label>
+          <label
+            >球面半径
+            <input type="range" min="150" max="330" value="200" step="5" id="radius" /><output
+              id="radiusValue"
+              >200</output
+            ></label
+          >
+          <label><input type="checkbox" id="frontSource" checked /> 六视图正面贴图</label>
+          <label><input type="checkbox" id="features" checked /> 五官位置拟合</label
+          ><label><input type="checkbox" id="turn" /> 视角贴图补偿</label
+          ><label><input type="checkbox" id="pair" /> 并排对照（左模型 / 右设定）</label
+          ><label>叠加设定图 <input type="range" id="blend" min="0" max="100" value="0" /></label
+          ><b id="irisMetric"></b><small id="info"></small>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="inspect" /> 转头检查</label>
+          <label><input type="checkbox" id="crop" /> 放大眼部</label
+          ><label><input type="checkbox" id="fair" checked /> 修正脸颊与下巴</label
+          ><label><input type="checkbox" id="balance" checked /> 下脸深度修正</label>
+          <label
+            >右侧　<input
+              type="range"
+              min="-90"
+              max="90"
+              value="0"
+              id="angle"
+              disabled
+            />　左侧　<output id="degrees">0°</output></label
+          >
+          <label><input type="checkbox" id="overlay" disabled /> 叠加设定图</label>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="cheeks" checked /> 耳前脸型独立拟合</label
+          ><label
+            >强度 <input type="range" id="cheekAmount" min="0" max="100" value="100" /><output
+              id="cheekValue"
+            ></output></label
+          ><b id="cheekError"></b
+          ><small>勾选「参考边缘」查看正面耳前脸线，紫色为标注，青色为模型。</small>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="skull" checked /> 颅顶内接椭球</label
+          ><label
+            >预留发隙 <input type="range" id="inset" min="1" max="10" value="4" /><output
+              id="insetValue"
+            ></output></label
+          ><b id="over"></b><small>按距头顶 4–220 px 的水平外缘统计，额头向眉眼平滑过渡。</small>
+        </div>
+        <fieldset id="tuning" disabled>
+          <div class="row"><b>下脸 · 多视角拟合</b><span id="fitState" role="status"></span></div>
+          <div id="controls">
+            <label
+              >口周权重偏移 <output id="mouthOut"></output
+              ><input type="range" id="mouth" min="-100" max="100" step="1" value="0"
+            /></label>
+            <label
+              >下巴权重偏移 <output id="chinOut"></output
+              ><input type="range" id="chin" min="-100" max="100" step="1" value="0"
+            /></label>
+            <label
+              >尖端前后 <output id="depthOut"></output
+              ><input type="range" id="depth" min="-7" max="7" step="0.5" value="0"
+            /></label>
+            <label
+              >尖端圆润度 <output id="roundOut"></output
+              ><input type="range" id="round" min="0" max="100" step="1" value="70"
+            /></label>
           </div>
-          <div class="row"><b>拖动转头</b><output id="hairDegrees"></output></div>
-          <input
-            id="hairAngle"
-            type="range"
-            aria-label="发型角度"
-            min="-180"
-            max="180"
-            value="0"
-            style="width: 100%"
-          />
           <div class="row">
-            <button data-yaw="-90">-90°</button><button data-yaw="-45">-45°</button
-            ><button data-yaw="0">正面</button><button data-yaw="45">45°</button
-            ><button data-yaw="90">90°</button><button data-yaw="180">背面</button>
+            <small>0 为自适应，向左偏重 45°，向右偏重 90°。尖端正值向前。</small>
+            <div>
+              <button id="defaults">恢复默认</button>
+              <button class="active" id="refit">重新拟合</button>
+            </div>
+          </div>
+        </fieldset>
+        <details id="atlasPanel">
+          <summary>检查正面五官贴图 · 分层开关</summary>
+          <div class="row" id="layerSwitches">
+            <label><input type="checkbox" value="brows" checked /> 眉毛</label>
+            <label><input type="checkbox" value="eyes" checked /> 双眼与睫毛</label>
+            <label><input type="checkbox" value="nose" checked /> 鼻尖</label>
+            <label><input type="checkbox" value="mouth" checked /> 嘴巴</label>
+            <label><input type="checkbox" value="blush" checked /> 腮红</label>
+            <small>图层开关仅作用于六视图正面贴图。取消「六视图正面贴图」可对照旧版。</small>
           </div>
           <div class="row">
-            <small id="hairInfo">正在加载发型参考…</small
-            ><a href="gene/study/whale-hair-six.png" target="_blank">查看六视图 ↗</a>
+            <label><input type="checkbox" id="showRim" checked /> 叠加眼白球面 UV 边界</label
+            ><b id="eyeCoverage"></b>
           </div>
-          <canvas id="hairRef" width="512" height="512" aria-label="鲸蓝带发六视图参考"></canvas>
-          <small id="tailInfo"></small>
           <canvas
-            id="tailRef"
-            width="480"
-            height="300"
-            hidden
-            aria-label="原三视图发尾参考"
+            id="atlasView"
+            width="640"
+            height="414"
+            style="max-width: 640px; margin: 10px auto"
+            aria-label="五官纹理放大预览"
+          ></canvas>
+        </details>
+        <details id="sections">
+          <summary>鼻下至下巴 · 横截面与权重</summary>
+          <div class="row">
+            <label
+              >距头顶 <input type="range" min="300" max="395" value="360" id="slice" /><output
+                id="sliceValue"
+              ></output></label
+            ><span id="weights"></span>
+          </div>
+          <canvas
+            id="plot"
+            width="820"
+            height="240"
+            aria-label="下脸横截面，向上为面部前方"
           ></canvas>
           <div class="row">
-            <label><input id="matchHair" type="checkbox" checked />统一发色</label>
-            <label><input id="outfit" type="checkbox" checked /> 试穿服装</label
-            ><small id="bodyInfo">加载素体中…</small>
+            <span><i>橙色虚线 · 旧拟合</i>　<b>青色 · 当前截面</b>　灰色 · 基础脸模</span
+            ><span id="rise"></span>
           </div>
-          <div class="row">
-            <label><input id="ribbons" type="checkbox" checked /> 扭转薄片</label
-            ><output id="twistValue"></output>
-          </div>
-          <input
-            type="range"
-            min="-150"
-            max="150"
-            value="90"
-            id="twist"
-            aria-label="扭转强度"
-            style="width: 100%"
-          />
-          <div class="row">
-            <label
-              >外层卷发圈数 <input type="range" min="0" max="3" step="0.1" value="1.2" id="turns" />
-              <output id="turnValue"></output
-            ></label>
-          </div>
-          <div id="coilControls">
-            <div class="row">
-              <label
-                >后发卷径
-                <input type="range" min="50" max="140" step="5" value="100" id="coilRadius"
-              /></label>
-              <output id="radiusValue"></output>
-            </div>
-            <small>圈数与卷径控制绕轴路径。将扭转强度调到 0%，可以单独检查卷曲。</small>
-          </div>
-          <div class="row">
-            <label>发梢分叉 <input id="fork" type="range" min="0" max="120" value="65" /></label
-            ><output id="forkValue"></output>
-          </div>
-          <div class="row">
-            <label
-              >发片方式
-              <select id="hairMethod">
-                <option value="solid">旧版厚发束</option>
-                <option value="flat">平薄片</option>
-                <option value="curved">双边曲面</option>
-                <option value="layered">分层曲面</option>
-                <option value="split">拆件 · 自由拟合</option>
-                <option value="radial" selected>定形裁片 · 径向拟合</option>
-              </select></label
-            >
-            <label
-              >弯曲 <input type="range" min="50" max="125" value="100" id="hairBend" /><output
-                id="bendValue"
-              ></output
-            ></label>
-          </div>
-          <div class="row">
-            <label
-              >贴额间距 <input id="hairGap" type="range" min="2" max="24" value="5" /><output
-                id="gapValue"
-              ></output></label
-            ><a href="gene/study/locks.png" target="_blank">九片拆件图 ↗</a>
-          </div>
-          <div id="patternPanel" hidden>
-            <div class="row">
-              <label
-                >鬓角内收
-                <input id="templeInset" type="range" min="0" max="18" step="1" value="10" /><output
-                  id="insetValue"
-                ></output
-              ></label>
-            </div>
-            <div class="row">
-              <label
-                >刘海透光
-                <input
-                  id="veilStrength"
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="5"
-                  value="65" /><output id="veilValue"></output
-              ></label>
-            </div>
-            <div class="row">
-              <label
-                >发丝光影
-                <input id="fiberLight" type="range" min="0" max="150" step="5" value="85" /><output
-                  id="fiberValue"
-                ></output
-              ></label>
-            </div>
-            <small id="lightingHint"
-              >鬓角内收会重置拟合。使用展开图时，透光和光影可实时调整，调至零可对照原材质。透光仅作用于眉眼附近。</small
-            >
-            <div class="row">
-              <label
-                >柳叶截面厚度
-                <input id="leafDepth" type="range" min="0" max="60" step="5" value="35" /><output
-                  id="leafValue"
-                ></output
-              ></label>
-            </div>
-            <div class="row">
-              <label><input type="checkbox" id="subdivide" checked /> 沿发束细分</label>
-              <label><input type="checkbox" id="thinPreview" /> 对照原薄片</label>
-            </div>
-            <small>按半宽向内加厚，两边与末梢收尖。对照仅切换预览，保留拟合结果。</small>
-            <div class="row">
-              <label><input type="checkbox" id="straightUV" checked /> 拉直纹理</label>
-              <label><input type="checkbox" id="flatAtlas" checked /> 全发片用 Image 展开图</label>
-              <a href="gene/study/locks-flat.png" target="_blank">六束纹理 ↗</a>
-            </div>
-            <div class="row">
-              <label><input type="checkbox" id="fringeOnly" /> 只看中央三片</label>
-              <label><input type="checkbox" id="sideProfile" /> 显示 90° 中线</label>
-            </div>
-            <div class="row">
-              <strong>发片检查</strong
-              ><select id="lockSelect" aria-label="检查发片"></select>
-            </div>
-            <div class="row">
-              <label><input id="zones" type="checkbox" />分片着色</label
-              ><label><input id="solo" type="checkbox" disabled />只看选中片</label>
-            </div>
-            <div class="row">
-              <label
-                >分层检查
-                <select id="layerSelect">
-                  <option value="all">完整发型</option>
-                  <option value="front">刘海与鬓角</option>
-                  <option value="rear">后脑覆片与外层</option>
-                  <option value="sweep">侧后主发束</option>
-                  <option value="lining">后发内层</option>
-                  <option value="arches">全部拱形散发</option>
-                  <option value="arc-ear">耳侧细弧</option>
-                  <option value="arc-shoulder">肩侧拱形发束</option>
-                  <option value="arc-outer">下缘外卷</option>
-                  <option value="arc-back">后缘上弧</option>
-                  <option value="arc-trail">后缘下弧</option>
-                  <option value="solid">隐藏拱形散发</option>
-                </select></label
-              >
-            </div>
-            <canvas
-              id="patternView"
-              width="600"
-              height="300"
-              aria-label="发片展开轮廓、径向弯曲与扭转"
-            ></canvas>
-            <canvas
-              id="leafSection"
-              width="600"
-              height="122"
-              aria-label="选中发片宽部和梢部的实际截面"
-            ></canvas>
-            <small id="patternInfo"></small>
-            <div id="widthPanel" hidden>
-              <div class="row">
-                <strong>局部宽度</strong><button id="resetWidths" type="button">还原这一片</button>
-              </div>
-              <div class="row">
-                <label
-                  >上段
-                  <input id="width0" type="range" min="80" max="120" step="2" value="100" /></label
-                ><output id="widthOut0"></output>
-              </div>
-              <div class="row">
-                <label
-                  >中上
-                  <input id="width1" type="range" min="80" max="120" step="2" value="100" /></label
-                ><output id="widthOut1"></output>
-              </div>
-              <div class="row">
-                <label
-                  >中下
-                  <input id="width2" type="range" min="80" max="120" step="2" value="100" /></label
-                ><output id="widthOut2"></output>
-              </div>
-              <div class="row">
-                <label
-                  >下段
-                  <input id="width3" type="range" min="80" max="120" step="2" value="100" /></label
-                ><output id="widthOut3"></output>
-              </div>
-              <small id="widthInfo" style="display: block"></small>
-              <small>滑块调整选中片的基础宽度。调整后需重新拟合，相邻两段会平滑过渡。</small>
-            </div>
-            <div id="coilPanel" hidden>
-              <div class="row">
-                <label><input type="checkbox" id="coilFocus" />卷发特写</label>
-                <small>拖动预览旋转观察</small>
-              </div>
-              <canvas
-                id="orbitView"
-                width="600"
-                height="240"
-                aria-label="绕轴卷曲的网格中线俯视图、正面图与侧面图"
-              ></canvas>
-              <small id="coilInfo"></small>
-            </div>
-          </div>
-          <div id="strandPanel">
-            <div class="row">
-              <label
-                >弯曲方位
-                <select id="bendDirections">
-                  <option value="0">固定</option>
-                  <option value="1">搜索</option>
-                  <option value="1.6" selected>扩大搜索</option>
-                </select></label
-              >
-              <label
-                >发片间避让
-                <select id="strandSeparation">
-                  <option value="0" selected>无额外间距</option>
-                  <option value="1">弱 · 1</option>
-                  <option value="8">原权重 · 8</option>
-                </select></label
-              >
-              <label
-                ><input type="checkbox" id="jointRear" checked />后发分层与相邻片联合拟合</label
-              >
-              <label><input id="fitPieces" type="checkbox" checked />逐片拟合可见区</label>
-              <label><input id="strandHold" type="checkbox" />留出 ±45° 验证</label>
-            </div>
-            <div class="row">
-              <button id="strandRun">六视图拟合 · 6 轮</button>
-              <button id="strandAuto" title="六轮初拟合后，按参考图自动精修最多四轮">
-                自动迭代精修
-              </button>
-              <button id="strandVision" title="六轮拟合与自动精修后，用选定模型逐角度评审">
-                视觉评审精修
-              </button>
-              <label title="仅视觉评审和卷梢重建会发送图像。Strata 通过局域网直连已配置的模型服务。"
-                >视觉模型
-                <select id="criticModel">
-                  <option value="strata">Strata · Qwen4 35B（局域网）</option>
-                  <option value="local">本机 · Qwen3-VL 4B</option>
-                </select>
-              </label>
-              <button id="strandCurls" title="识别长鬓发与后发卷梢的中心线，局部重建并进行三轮复测">
-                卷梢重建 · 3 轮
-              </button>
-              <small id="strandStatus" role="status"></small>
-            </div>
-            <div id="strandResults" hidden>
-              <small>头肩发型 · 参与拟合视角平均 IoU</small>
-              <div class="row" id="strandRounds"></div>
-              <div id="reviewPanel" hidden>
-                <strong>局部精修 · 鲸蓝模板</strong>
-                <div class="row" id="reviewRounds"></div>
-                <section id="visionPanel" hidden>
-                  <strong id="visionTitle">视觉评审</strong>
-                  <small id="visionStats"></small>
-                  <button id="visionSave">下载多视角对照页</button>
-                  <details>
-                    <summary>逐视角意见与交换顺序复核</summary>
-                    <small id="visionLog"></small>
-                  </details>
-                </section>
-                <section id="surfacePanel" hidden>
-                  <strong>全发片曲面检查</strong>
-                  <small id="surfaceInfo" style="display: block; white-space: pre-line"></small>
-                  <details>
-                    <summary>逐束检查 · 点击发片单独查看</summary>
-                    <div
-                      id="surfaceList"
-                      style="display: grid; gap: 4px; max-height: 320px; overflow: auto"
-                    ></div>
-                    <button id="surfaceAll">恢复全部发片</button>
-                  </details>
-                </section>
-                <small id="reviewInfo"></small>
-                <details>
-                  <summary>查看本轮改动及淘汰原因</summary>
-                  <small id="reviewLog"></small>
-                </details>
-                <button id="reviewSave" disabled>下载参数与迭代记录</button>
-                <button
-                  id="reviewMesh"
-                  title="包含发帽和全部发片，以当前选中的轮次导出原始贴图，不含网页光照"
-                >
-                  导出当前发型 GLB
-                </button>
-              </div>
-              <div id="strandViews" role="group" aria-label="六视图发型误差，点击切换角度"></div>
-              <div id="tailViews" role="group" aria-label="原三视图发尾误差"></div>
-              <small>点图切换角度 · 蓝重合，橙多出，绿缺失，灰忽略</small>
-              <p id="strandStats"></p>
-              <div id="rearAudit" hidden>
-                <strong id="rearCount"></strong>
-                <div class="row">
-                  <label><input id="showCuts" type="checkbox" />标出背面相交位置</label>
-                  <button type="button" data-yaw="180" id="rearInspect">转到背面</button>
-                </div>
-                <select
-                  style="width: 100%"
-                  id="rearPair"
-                  aria-label="单独查看相交的两片后发"
-                ></select>
-                <small
-                  >初拟合每隔 8 个单位横切，全部发片复拟前后另用间隔 2
-                  的错位采样复查。每对发片在同一高度只计一次。橙点仅标注背面可见的相交采样。选择一对可旋转查看。</small
-                >
-              </div>
-              <small id="pieceHint"
-                >局部 IoU 只统计标注区和相邻边带。可在下方放大查看每片的遮挡情况。</small
-              >
-              <button id="frontInspect" type="button">放大检查后脑、刘海与逐片可见区</button>
-              <dialog id="frontDialog" aria-label="六面轮廓与参考图对照">
-                <div class="row">
-                  <select aria-label="选择轮廓角度" id="traceAngle">
-                    <option value="0">正面 0°</option>
-                    <option value="1">斜面 45°</option>
-                    <option value="2">侧面 90°</option>
-                    <option value="3">斜面 −45°</option>
-                    <option value="4">侧面 −90°</option>
-                    <option value="5">背面 180°</option>
-                  </select>
-                  <b>橙线为外缘</b>
-                  <label><input id="traceBrow" type="checkbox" checked />粉线为贴脸发缘</label>
-                  <button id="closeFront" type="button">关闭</button>
-                </div>
-                <div class="row" id="pieceLegend" hidden>
-                  <select aria-label="检查发束可见区" id="tracePiece"></select>
-                  <small>金色虚线为引导提取的原图边界，青色为网格可见区。</small>
-                </div>
-                <canvas
-                  width="1024"
-                  height="1024"
-                  id="frontTrace"
-                  aria-label="模型外缘、贴脸发缘与侧后主发束在参考图上的投影"
-                ></canvas>
-                <small id="nativeEdge"></small>
-                <div class="row" id="sweepLegend" hidden>
-                  <label><input id="traceSweep" type="checkbox" checked />侧后主发束</label>
-                  <small>金色虚线为手描参考边界，青色为模型可见区域。</small>
-                </div>
-                <div class="row" id="arcLegend">
-                  <label><input id="arcPaths" type="checkbox" />显示发片中线</label>
-                  <small>青色为耳侧，紫色为肩侧，绿色为下缘，蓝紫为后缘。含遮挡段。</small>
-                </div>
-              </dialog>
-            </div>
-          </div>
-          <div id="fringeLeaves">
-            <label><input type="checkbox" id="searchFringe" checked /> 多角度搜索刘海弧度</label
-            ><br /><small id="fringeScore"></small>
-            <div class="row">
-              <button id="gpuRun">刘海 GPU 弹性拟合 · 两组各 3 轮</button
-              ><small id="gpuStatus"></small>
-            </div>
-            <div id="gpuResults" hidden>
-              <small>中央三片 · 五视角平均 IoU（越高越好）</small>
-              <div class="row" id="gpuRounds"></div>
-              <canvas
-                id="gpuMask"
-                style="width: 100%; max-width: 440px"
-                aria-label="五视角刘海投影对比"
-              ></canvas>
-              <br /><small>0° / 45° / 90° / −45° / −90° · 蓝重合，橙多出，绿缺失</small><br /><small
-                id="gpuDetail"
-              ></small>
-            </div>
-            <div class="row">
-              <b>中央刘海</b><label><input type="checkbox" id="leftLock" checked />左片</label
-              ><label><input type="checkbox" id="centerLock" checked />主片</label
-              ><label><input type="checkbox" id="rightLock" checked />右片</label>
-            </div>
-          </div>
-          <div class="row">
-            <label>后发长度 <output id="hairValue"></output></label>
-          </div>
-          <input
-            type="range"
-            min="70"
-            max="110"
-            value="100"
-            id="hairLength"
-            style="width: 100%"
-            aria-label="后发长度"
-          />
-          <div class="row">
-            <label><input type="checkbox" id="crown" checked />发帽</label
-            ><label><input type="checkbox" id="bangs" checked />刘海</label
-            ><label><input type="checkbox" id="tuft" checked />呆毛</label
-            ><label><input type="checkbox" id="sides" checked />鬓发</label
-            ><label><input type="checkbox" id="waves" checked />卷发</label
-            ><label><input type="checkbox" id="wisps" checked />散发</label
-            ><label><input type="checkbox" id="stand" checked />展示台</label>
-          </div>
-          <label><input type="checkbox" id="alignHair" checked /> 侧面与背面轮廓拟合</label>
           <small
-            >试戴不参与下方脸型测量。素体与脸模来自
-            <a href="https://handy.moe/3d/base-female/">VRoid Base Female</a> ·
-            CC0，已按三视图调整身形和手脚。</small
+            >从上往下看，曲线朝上为脸部前方。中线突出量取中点与左右各 10
+            单位处平均深度之差。权重用于估计下脸中心深度，曲面约束和形变滑块会影响最终位置。</small
           >
-        </div>
-      </div>
-    </details>
-    <div class="row" style="margin-top: 12px">
-      <label><input type="checkbox" id="surface" checked /> 眼白球面</label
-      ><label><input id="fitEyes" type="checkbox" checked /> 眼眶跟随贴图</label>
-      <label><input type="checkbox" id="net" /> 白模 UV 网格</label>
-      <label
-        >球面半径 <input type="range" min="150" max="330" value="200" step="5" id="radius" /><output
-          id="radiusValue"
-          >200</output
-        ></label
-      >
-      <label><input type="checkbox" id="frontSource" checked /> 六视图正面贴图</label>
-      <label><input type="checkbox" id="features" checked /> 五官位置拟合</label
-      ><label><input type="checkbox" id="turn" /> 视角贴图补偿</label
-      ><label><input type="checkbox" id="pair" /> 并排对照（左模型 / 右设定）</label
-      ><label>叠加设定图 <input type="range" id="blend" min="0" max="100" value="0" /></label
-      ><b id="irisMetric"></b><small id="info"></small>
-    </div>
-    <div class="row" style="margin-top: 12px">
-      <label><input type="checkbox" id="inspect" /> 转头检查</label>
-      <label><input type="checkbox" id="crop" /> 放大眼部</label
-      ><label><input type="checkbox" id="fair" checked /> 修正脸颊与下巴</label
-      ><label><input type="checkbox" id="balance" checked /> 下脸深度修正</label>
-      <label
-        >右侧　<input
-          type="range"
-          min="-90"
-          max="90"
-          value="0"
-          id="angle"
-          disabled
-        />　左侧　<output id="degrees">0°</output></label
-      >
-      <label><input type="checkbox" id="overlay" disabled /> 叠加设定图</label>
-    </div>
-    <div class="row" style="margin-top: 12px">
-      <label><input type="checkbox" id="cheeks" checked /> 耳前脸型独立拟合</label
-      ><label
-        >强度 <input type="range" id="cheekAmount" min="0" max="100" value="100" /><output
-          id="cheekValue"
-        ></output></label
-      ><b id="cheekError"></b
-      ><small>勾选「参考边缘」查看正面耳前脸线，紫色为标注，青色为模型。</small>
-    </div>
-    <div class="row" style="margin-top: 12px">
-      <label><input type="checkbox" id="skull" checked /> 颅顶内接椭球</label
-      ><label
-        >预留发隙 <input type="range" id="inset" min="1" max="10" value="4" /><output
-          id="insetValue"
-        ></output></label
-      ><b id="over"></b><small>按距头顶 4–220 px 的水平外缘统计，额头向眉眼平滑过渡。</small>
-    </div>
-    <fieldset id="tuning" disabled>
-      <div class="row"><b>下脸 · 多视角拟合</b><span id="fitState" role="status"></span></div>
-      <div id="controls">
-        <label
-          >口周权重偏移 <output id="mouthOut"></output
-          ><input type="range" id="mouth" min="-100" max="100" step="1" value="0"
-        /></label>
-        <label
-          >下巴权重偏移 <output id="chinOut"></output
-          ><input type="range" id="chin" min="-100" max="100" step="1" value="0"
-        /></label>
-        <label
-          >尖端前后 <output id="depthOut"></output
-          ><input type="range" id="depth" min="-7" max="7" step="0.5" value="0"
-        /></label>
-        <label
-          >尖端圆润度 <output id="roundOut"></output
-          ><input type="range" id="round" min="0" max="100" step="1" value="70"
-        /></label>
-      </div>
-      <div class="row">
-        <small>0 为自适应，向左偏重 45°，向右偏重 90°。尖端正值向前。</small>
-        <div>
-          <button id="defaults">恢复默认</button>
-          <button class="active" id="refit">重新拟合</button>
-        </div>
-      </div>
-    </fieldset>
-    <div id="quick" hidden style="text-align: center; margin-top: 10px">
-      <button data-angle="-90">-90°</button> <button data-angle="-45">-45°</button>
-      <button data-angle="-21">-21°</button> <button data-angle="0">0°</button>
-      <button data-angle="21">21°</button> <button data-angle="45">45°</button>
-      <button data-angle="90">90°</button> <button id="estimate3"></button>
-      <button id="estimate1"></button> <small id="refNote"></small>
-    </div>
-    <canvas id="preview" width="880" height="880" hidden></canvas>
-    <details id="atlasPanel">
-      <summary>检查正面五官贴图 · 分层开关</summary>
-      <div class="row" id="layerSwitches">
-        <label><input type="checkbox" value="brows" checked /> 眉毛</label>
-        <label><input type="checkbox" value="eyes" checked /> 双眼与睫毛</label>
-        <label><input type="checkbox" value="nose" checked /> 鼻尖</label>
-        <label><input type="checkbox" value="mouth" checked /> 嘴巴</label>
-        <label><input type="checkbox" value="blush" checked /> 腮红</label>
-        <small>图层开关仅作用于六视图正面贴图。取消「六视图正面贴图」可对照旧版。</small>
-      </div>
-      <div class="row">
-        <label><input type="checkbox" id="showRim" checked /> 叠加眼白球面 UV 边界</label
-        ><b id="eyeCoverage"></b>
-      </div>
-      <canvas
-        id="atlasView"
-        width="640"
-        height="414"
-        style="max-width: 640px; margin: 10px auto"
-        aria-label="五官纹理放大预览"
-      ></canvas>
-    </details>
-    <details id="sections">
-      <summary>鼻下至下巴 · 横截面与权重</summary>
-      <div class="row">
-        <label
-          >距头顶 <input type="range" min="300" max="395" value="360" id="slice" /><output
-            id="sliceValue"
-          ></output></label
-        ><span id="weights"></span>
-      </div>
-      <canvas id="plot" width="820" height="240" aria-label="下脸横截面，向上为面部前方"></canvas>
-      <div class="row">
-        <span><i>橙色虚线 · 旧拟合</i>　<b>青色 · 当前截面</b>　灰色 · 基础脸模</span
-        ><span id="rise"></span>
-      </div>
-      <small
-        >从上往下看，曲线朝上为脸部前方。中线突出量取中点与左右各 10
-        单位处平均深度之差。权重用于估计下脸中心深度，曲面约束和形变滑块会影响最终位置。</small
-      >
-    </details>
-    <div id="error"></div>
-    <div id="grid"></div>
-    <footer>
-      <div><i>橙色虚线 · 基础模型</i>　<b>青色实线 · 当前模型</b>　紫色 · 参考边缘</div>
-      点击画面放大或返回六视图
-    </footer>
+        </details>
+      </aside>
+    </section>
     <p>
       转头检查默认显示完整头部。估算角度依据斜视图的鼻尖、嘴和下巴位置，仅用于叠图，六视图仍按标称角度评估。<br />眼白球面仅填充原眼眶开口，半径越小越凸，单位与归一化头高相同。关闭后可对照原眼眶和旧贴图封口。默认关闭视角补偿。<br />VRoid
       女性基础模型 · 六个正交投影共用同一组顶点。按头高 396 px 归一化，数字为基础 →

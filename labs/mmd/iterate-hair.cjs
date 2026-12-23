@@ -101,7 +101,7 @@ async function run(p, job, directory, base) {
     }
   }
   await p.goto(
-    "http://127.0.0.1:4178/contour.html?shot=hair&yaw=180&holdStrands=" +
+    "http://127.0.0.1:4178/gene/study/hair.html?shot=hair&yaw=180&holdStrands=" +
       (job.holdout ? 1 : 0) +
       (job.control ? "&control=1" : "") +
       "&critic=" +

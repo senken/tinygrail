@@ -93,7 +93,12 @@ export function hairPalette(groups, flat) {
   const enabled = { value: true };
   const seen = new Set();
   for (const [name, values] of Object.entries({ ...midtones, flat: midtones.bangs })) {
-    const paints = name === "flat" ? [flat] : groups[name].children.map((m) => m.userData.paint);
+    const paints =
+      name === "flat"
+        ? flat
+          ? [flat]
+          : []
+        : (groups[name]?.children.map((m) => m.userData.paint) ?? []);
     for (const material of paints) {
       if (seen.has(material)) continue;
       seen.add(material);

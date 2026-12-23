@@ -6,7 +6,16 @@ import * as T from "three";
 import { sample, zero, meridian } from "./radial-hair.js";
 import { capture, optimize } from "./strand-fit.js";
 
-export function strandStudy(image, groups, ribbons, skin, preview, captureHair) {
+export function strandStudy(
+  image,
+  groups,
+  ribbons,
+  skin,
+  preview,
+  captureHair,
+  dirty,
+  initialWidths = []
+) {
   const $ = (id) => document.getElementById(id);
   let current,
     model,
@@ -93,7 +102,7 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
         e.stopPropagation();
         drawFront();
       };
-  const widths = new Map();
+  const widths = new Map(initialWidths);
   const controls = Array.from({ length: 4 }, (_, k) => $("width" + k));
   const pairKey = (a, b) => a + "-" + b;
   function showWidths(rig, index) {
@@ -119,6 +128,7 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
       })
   );
   $("resetWidths").onclick = () => {
+    dirty();
     widths.delete(+$("lockSelect").value);
     reset();
     preview();
@@ -437,6 +447,7 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
     }
   };
   function choose(i) {
+    dirty();
     const value = (selected = snapshots[i]);
     model.apply(value.pose);
     if (dialog.open) drawFront();
@@ -691,6 +702,36 @@ export function strandStudy(image, groups, ribbons, skin, preview, captureHair) 
   return {
     reset,
     mark,
+    checkpoint() {
+      if (job) throw Error("请等待拟合结束或停止搜索后再保存");
+      const state = { widths: Array.from(widths) };
+      if (selected) {
+        const { pose, coeffs, details, round } = selected;
+        Object.assign(state, { pose, coeffs, details, round });
+      }
+      return state;
+    },
+    resume(state) {
+      if (!state?.pose) return;
+      if (!model && current) model = capture(current, ribbons.cards, groups, skin(), settings);
+      if (!model || state.pose.length !== model.locks.length)
+        throw Error("已保存发束与当前结构不匹配");
+      model.apply(state.pose);
+      selected = state;
+      coeffs = state.coeffs;
+      $("strandStatus").textContent = "已恢复保存的发束控制点 · " + state.pose.length + " 束";
+    },
+    painted() {
+      if (!model?.rigs) return;
+      return [
+        { mesh: groups.crown.children[0], name: "发帽" },
+        ...model.locks.map(({ mesh, surface }, i) => ({
+          mesh,
+          geometry: surface?.render(),
+          name: model.rigs[i].title,
+        })),
+      ];
+    },
     prepare(next) {
       if (next !== key) {
         reset();
