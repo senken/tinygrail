@@ -24,6 +24,11 @@ async function verify(page) {
         });
         window.atRest=()=>locks.every(lock=>lock.attrs.every(([a,b])=>a.every((x,i)=>x===b[i])));
         window.peaks={};
+        window.offsets={};
+        window.savedAtRest=meshes=>locks.every(({name,attrs})=>{
+          const p=meshes.find(m=>m.name===name).attributes.position.array;
+          return attrs[0][1].every((v,i)=>p[i]===v);
+        });
         const advance=solver.advance;
         solver.advance=(...args)=>{
           const moving=advance(...args);
@@ -31,7 +36,8 @@ async function verify(page) {
             const [a,b]=attrs[0];
             for(let i=0;i<39;i++) if(a[i]!==b[i]) throw Error("root moved "+name);
             const offset=i=>a[3*tip+i]-b[3*tip+i];
-            const d=Math.hypot(offset(0),offset(1),offset(2));
+            offsets[name]=[offset(0),offset(1),offset(2)];
+            const d=Math.hypot(...offsets[name]);
             if(!(d<180)) throw Error("unstable tip "+name);
             peaks[name]=Math.max(peaks[name]||0,d);
           }
@@ -66,6 +72,27 @@ async function verify(page) {
   assert.equal(Object.keys(peaks).length, 46);
   assert.ok(peaks["左后发外层 3"] > 20 && peaks["左内刘海"] < 12);
   assert.ok(peaks["呆毛"] > 2 && peaks["左长鬓发"] > 5);
+  // Wind alone must wake a sleeping solver. Rightward screen wind at
+  // 180 degrees should move the local X coordinate in the negative direction.
+  await page.locator("#windGust").fill("0");
+  await page.check("#wind");
+  await page.waitForFunction(() => offsets["左后发外层 3"][0] < -20);
+  await page.selectOption("#windDirection", "180");
+  await page.waitForFunction(() => offsets["左后发外层 3"][0] > 20);
+  await page.click('[data-angle="0"]');
+  await page.waitForFunction(() => offsets["左后发外层 3"][0] < -20);
+  await page.selectOption("#windDirection", "90");
+  await page.waitForFunction(() => offsets["左后发外层 3"][2] < -20);
+  await page.selectOption("#windDirection", "-90");
+  await page.waitForFunction(() => offsets["左后发外层 3"][2] > 20);
+  await page.locator("#windPower").fill("0");
+  await settled();
+  await page.locator("#windPower").fill("80");
+  await page.locator("#windGust").fill("90");
+  await page.waitForFunction(() => offsets["左后发外层 3"][2] > 20);
+  await page.uncheck("#wind");
+  await settled();
+
   await page.click('[data-clip="转圈"]');
   assert.ok(
     await page.locator('[data-shot="hair"]').evaluate((el) => el.classList.contains("active"))
@@ -81,20 +108,45 @@ async function verify(page) {
   await page.waitForFunction(() => peaks["右后发外层 1"] > 3);
   await page.click("#resetHair");
   await page.uncheck("#hairMotion");
+  assert.ok(await page.isDisabled("#wind"));
   assert.ok(await page.evaluate(() => atRest()));
   await page.click("#startFrame");
   await page.check("#hairMotion");
   await page.click("#hairSettings summary");
   await page.locator("#drag").fill("61");
+  await page.check("#wind");
   await page.click("#play");
   await page.waitForFunction(() => !atRest());
   await page.click("#saveStep");
   await ready();
   assert.match(await page.innerText("#saveState"), /本机已保存/);
-  await settled();
+  // A static snapshot must contain the fitted shape even with wind on.
+  assert.ok(
+    await page.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const req = indexedDB.open("astra-workshop");
+        req.onsuccess = () => resolve(req.result);
+      });
+      const read = (step) =>
+        new Promise((resolve) => {
+          const req = db.transaction("stages").objectStore("stages").get(step);
+          req.onsuccess = () => resolve(req.result);
+        });
+      const action = await read(6);
+      db.close();
+      return window.savedAtRest(action.model.meshes);
+    })
+  );
   await page.reload();
   await ready();
   assert.equal(await page.inputValue("#drag"), "61");
+  assert.ok(await page.isChecked("#wind"));
+  assert.equal(await page.inputValue("#windPower"), "80");
+  assert.equal(await page.inputValue("#windGust"), "90");
+  assert.equal(await page.inputValue("#windDirection"), "-90");
+  await page.waitForFunction(() => !atRest());
+  await page.click("#resetHair");
+  assert.ok(!(await page.isChecked("#wind")));
   await settled();
   await page.goto(site + "/gene/study/outfit.html");
   await ready();
@@ -104,9 +156,10 @@ async function verify(page) {
   await page.goto(action);
   await ready();
   assert.ok(await page.isDisabled("#hairMotion"));
+  assert.ok(await page.isHidden("#windTest"));
   assert.deepEqual(errors, []);
   console.log(
-    "Verified hair roots, drag, turn, VMD, settling, toggle, save/reload and hidden hair"
+    "Verified hair roots, drag, turn, VMD, wind directions, settling, toggle, save/reload and hidden hair"
   );
 }
 (async () => {

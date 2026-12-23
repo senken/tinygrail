@@ -69,6 +69,22 @@ const panels = {
   <div class="row"><button id="play">循环预览</button><button id="once">播放一次</button><span id="motionTime"></span><button id="startFrame">回到起点</button></div>
   ${range("phase", "动作进度", 0, 100, 50)}
   ${range("strength", "动作幅度", 0, 100)}
+  <fieldset id="windTest">
+    <div class="row">
+      <label><input id="wind" type="checkbox"/> 吹风测试</label>
+      <select id="windDirection" aria-label="相对画面的风向">
+        <option value="0">向右吹 →</option>
+        <option value="180">向左吹 ←</option>
+        <option value="90">吹向画面深处</option>
+        <option value="-90">吹向镜头</option>
+      </select>
+    </div>
+    <div class="wind-sliders">
+      ${range("windPower", "风力", 0, 100, 65)}
+      ${range("windGust", "阵风", 0, 100, 60)}
+    </div>
+    <small>风向相对画面固定。阵风调到 0% 可测试恒定风。</small>
+  </fieldset>
   <details class="hair-settings" id="hairSettings">
     <summary>发束物理参数</summary>
     <label><input id="hairCollision" type="checkbox" checked/> 头部、躯干与手臂碰撞</label>
@@ -192,7 +208,7 @@ workshop(step, async (ctx) => {
     if (!physics) {
       $("hairMotion").checked = false;
       $("hairMotion").disabled = $("resetHair").disabled = true;
-      $("hairSettings").hidden = true;
+      $("hairSettings").hidden = $("windTest").hidden = true;
       $("hairStatus").textContent = "请在第 4 步选用径向发片并佩戴发型";
     }
     if (library.missing.length) {
@@ -209,6 +225,9 @@ workshop(step, async (ctx) => {
         stiffness: p.stiffness / 100,
         drag: p.drag / 100,
         collisions: p.hairCollision,
+        wind: p.wind && p.hairMotion ? p.windPower / 100 : 0,
+        direction: +p.windDirection,
+        gust: p.windGust / 100,
       };
       const eyes = gaze.clone();
       if (sample.q.両目) {
@@ -266,7 +285,11 @@ workshop(step, async (ctx) => {
     if (!physics) return;
     const enabled = $("hairMotion").checked;
     const moving = enabled && physics.advance(time, angle, options, capsules);
-    const status = enabled ? physics.count + " 束 · " + (moving ? "摆动中" : "静止") : "骨骼跟随";
+    const state = options.wind ? "吹风中" : moving ? "摆动中" : "静止";
+    const status = enabled ? physics.count + " 束 · " + state : "骨骼跟随";
+    $("windTest").disabled = !enabled;
+    const resetLabel = options.wind ? "停风归位" : "发束归位";
+    if ($("resetHair").textContent !== resetLabel) $("resetHair").textContent = resetLabel;
     if ($("hairStatus").textContent !== status) $("hairStatus").textContent = status;
     $("resetHair").disabled = !enabled;
     if (moving) requestDraw();
@@ -402,8 +425,11 @@ workshop(step, async (ctx) => {
   }
   if (step === 6) {
     $("resetHair").onclick = () => {
-      resetHair();
-      draw();
+      if ($("wind").checked) {
+        $("wind").checked = false;
+        dirty();
+      }
+      change(true);
     };
     $("startFrame").onclick = () => {
       stop();
@@ -483,7 +509,8 @@ workshop(step, async (ctx) => {
     stop();
     if (physics) {
       resetHair();
-      draw();
+      // packModel copies the rest buffers synchronously before wind resumes.
+      requestDraw();
     }
     const params = read();
     const model = await packModel(step === 2 ? root.children[0] : root);

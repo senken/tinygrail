@@ -837,6 +837,34 @@ button:disabled {
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
+#windTest {
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #121f36;
+}
+#windTest:has(#wind:checked):enabled {
+  border-color: #58cec2;
+}
+#windTest:disabled {
+  opacity: 0.55;
+}
+#windTest .row {
+  margin: 0 0 10px;
+}
+#windTest select {
+  padding: 5px 8px;
+}
+.wind-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.wind-sliders input[type="range"] {
+  margin: 6px 0;
+}
 .hair-settings summary {
   color: var(--mint);
   cursor: pointer;
