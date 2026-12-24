@@ -41,6 +41,25 @@ export function readSkeleton(scene, project) {
           if (/_(UpperLeg|LowerLeg|Foot|ToeBase)$/.test(bone.name)) leg = true;
           weights.push({ id: register(bone), weight });
         }
+        // Lowering the arms is already a skinning operation. At mixed elbow
+        // vertices keep each bone's contribution BEFORE blending, otherwise
+        // a second blend rotates an averaged point and distorts the crease.
+        if (weights.length > 1 && weights.some(({ id }) => bones[id].name.endsWith("_LowerArm"))) {
+          const bind = new Vector3()
+            .fromBufferAttribute(m.geometry.attributes.position, i)
+            .applyMatrix4(m.bindMatrix);
+          for (const influence of weights) {
+            const bone = m.skeleton.getBoneByName(bones[influence.id].name);
+            const index = m.skeleton.bones.indexOf(bone);
+            influence.point = project(
+              bind
+                .clone()
+                .applyMatrix4(m.skeleton.boneInverses[index])
+                .applyMatrix4(bone.matrixWorld)
+                .applyMatrix4(m.bindMatrixInverse)
+            );
+          }
+        }
         return { weights, leg };
       })
     );
@@ -49,7 +68,24 @@ export function readSkeleton(scene, project) {
 }
 
 export function bindVRoid(binding, joints) {
-  const { bones, meshes } = binding.native;
+  const { bones } = binding.native;
+  const meshes = new Map();
+  for (const [name, entries] of binding.native.meshes) {
+    meshes.set(
+      name,
+      entries.map((entry) => {
+        if (!entry.weights[0].point) return entry;
+        const center = new Vector3();
+        const weights = entry.weights.map(({ id, weight, point }) => {
+          const offset = joints.at(...point);
+          center.addScaledVector(offset, weight);
+          return { id, weight, offset };
+        });
+        for (const { offset } of weights) offset.sub(center);
+        return { ...entry, weights };
+      })
+    );
+  }
   const origins = bones.map((b) => joints.at(...b.origin));
   const nodes = bones.map(({ name }) => Object.assign(new Bone(), { name }));
   const roots = [];
@@ -109,8 +145,11 @@ export function bindVRoid(binding, joints) {
   }
   function skin(out, v, entry) {
     out.set(0, 0, 0);
-    for (const { id, weight } of entry.weights)
-      out.addScaledVector(temp.copy(v).applyMatrix4(matrices[id]), weight);
+    for (const { id, weight, offset } of entry.weights) {
+      temp.copy(v);
+      if (offset) temp.add(offset);
+      out.addScaledVector(temp.applyMatrix4(matrices[id]), weight);
+    }
   }
   return { update, skin, meshes };
 }

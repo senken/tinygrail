@@ -245,7 +245,12 @@ function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
   const sweep = elbowSweep(a, humerus, forearm);
   const flex = kneeSweep(a, thigh, shin);
   return {
-    cuffEase: smoothstep(rot("ひじ").angleTo(new Q()) * strength, 0, 1.4),
+    // The native upper arm also needs cuff clearance when lifted overhead
+    // with a straight elbow (e.g. reaching up).
+    cuffEase: Math.max(
+      smoothstep(rot("ひじ").angleTo(new Q()) * strength, 0, 1.4),
+      0.6 * smoothstep(new Q().setFromRotationMatrix(humerus).angleTo(new Q()), 1, 2)
+    ),
     humerus,
     forearm,
     sweep,
@@ -534,7 +539,7 @@ export function animateBody(root, params, binding) {
     const f = p.strength / 100;
     const solved = solvePose(joints, p, sample, gaze);
     const { chestQ, chest, head, limbs } = solved;
-    const mode = p.skinning ?? "legs";
+    const mode = p.skinning ?? "native";
     if (mode !== "custom") native.update(solved, vmd ? q : null, f);
     frame
       .clone()
@@ -561,6 +566,16 @@ export function animateBody(root, params, binding) {
     const delta = new V(0, support.y - foot.y, support.z - foot.z);
     if (spin) delta.add(foot.clone().sub(foot.applyQuaternion(root.quaternion)));
     root.position.copy(delta).multiplyScalar(scale);
+    for (const [i, key] of ["rightElbow", "leftElbow"].entries()) {
+      const focus = (root.userData[key] ??= new V());
+      focus
+        .copy(joints.sides[i].elbow)
+        .applyMatrix4(limbs[i].humerus)
+        .applyMatrix4(chest)
+        .applyMatrix4(frame)
+        .applyQuaternion(root.quaternion)
+        .add(root.position);
+    }
     root.userData.kneeFocus = joints.sides[1].knee
       .clone()
       .applyMatrix4(limbs[1].thigh)
