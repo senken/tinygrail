@@ -19,7 +19,7 @@ const inverse = frame.clone().invert();
 
 // Rest joint centres projected from the same posed Base Female VRM as
 // preset-body.js. The outfit, skin and accessories share this pattern frame.
-function anchors(params) {
+export function anchors(params) {
   const at = (x, y, z) => {
     const [u, v, w] = proportions(x, y, z, {
       width: 100,
@@ -53,13 +53,21 @@ function clearWrist(a, humerus, forearm, chest, head, vmd, f) {
   const end = wrist.clone().applyMatrix4(forearm);
   const goal = end.clone().applyMatrix4(chest);
   const row = 1094 - goal.y;
+  let clearance = 1;
   if (vmd) {
     const face = new V(0, 1094 - 228, 0).applyMatrix4(head);
     const near = smoothstep(352 - row, 0, 95);
     const depth = 110 + 67 * smoothstep(row, 400, 545);
     const limit = T.MathUtils.lerp(depth, face.z + 137, near);
     const inner = 1 - smoothstep(Math.abs(goal.x), 90, 166);
+    // Engage the elbow before the wrist touches the clearance envelope.
+    // Crossing its surface must never switch the entire IK solution off.
+    clearance = inner * (1 - smoothstep(goal.z - limit, 0, 65));
     goal.z += Math.max(0, limit - goal.z) * inner * f;
+    // When hands meet at the waist, route a rising hand past the
+    // opposite cuff before letting it cross in front of the chest.
+    const waist = smoothstep(row, 355, 450) * (1 - smoothstep(row, 490, 555));
+    goal.x += s * waist * Math.max(0, 50 - s * goal.x) * f;
     goal.x += s * near * 16 * f;
   } else if (row > 458) {
     const limit = 159 + Math.max(0, row - 553) * 0.58;
@@ -67,11 +75,11 @@ function clearWrist(a, humerus, forearm, chest, head, vmd, f) {
     goal.x += s * Math.max(0, limit - goal.x * s) * margin * f;
   }
   goal.applyMatrix4(chest.clone().invert());
-  if (goal.distanceToSquared(end) < 0.0001) return;
+  if ((!vmd || !clearance || !f) && goal.distanceToSquared(end) < 0.0001) return;
   const u = arm.distanceTo(elbow),
     v = elbow.distanceTo(wrist);
   const axis = goal.sub(arm);
-  const reach = vmd ? u + v - (0.2 + 35 * f) : u + v - 0.2;
+  const reach = vmd ? u + v - (0.2 + 35 * f) * clearance : u + v - 0.2;
   const len = T.MathUtils.clamp(axis.length(), Math.abs(u - v) + 1, reach);
   axis.normalize();
   const t = (u * u + len * len - v * v) / (2 * len);
@@ -90,12 +98,12 @@ function clearWrist(a, humerus, forearm, chest, head, vmd, f) {
       -1,
       1
     );
-    if (pole.dot(out) < need) {
-      const next = out
-        .multiplyScalar(need)
-        .addScaledVector(across, Math.sign(across.dot(pole)) * Math.sqrt(1 - need * need));
-      pole.lerp(next, f).normalize();
-    }
+    // Ease the angular limit near full extension. acos alone has an
+    // infinite slope at 1, so even a small wrist movement can whip the elbow.
+    const angle = Math.atan2(pole.dot(across), pole.dot(out));
+    const bound = Math.acos(need) * (1 - smoothstep(need, 0.42, 1));
+    const turn = T.MathUtils.lerp(angle, T.MathUtils.clamp(angle, -bound, bound), f * clearance);
+    pole.copy(out).multiplyScalar(Math.cos(turn)).addScaledVector(across, Math.sin(turn));
   }
   const target = arm.clone().addScaledVector(axis, t).addScaledVector(pole, radius);
   const tip = arm.clone().addScaledVector(axis, len);
@@ -425,6 +433,37 @@ export function kneeFairing(g, weights, joints) {
   };
 }
 
+export function solvePose(joints, p, { q, legacy, vmd, breath = 0 }, gaze = new T.Vector2()) {
+  const f = p.strength / 100,
+    t = f * (1 - Math.cos((p.phase * Math.PI) / 50)) * 0.5;
+  const chestQ = blend((q.上半身 ?? new Q()).clone().multiply(q.上半身2 ?? new Q()), f);
+  // Breathing rotates the upper body around a fixed belt. Keep it out of
+  // the cloth inertia input so a held expression can settle.
+  const upper = breath
+    ? chestQ.clone().multiply(new Q().setFromAxisAngle(new V(1, 0, 0), f * breath))
+    : chestQ;
+  const headQ = legacy
+    ? zRotation((p.pose === "tilt" ? 0.15 : p.pose === "hello" ? -0.06 : 0) * t)
+    : blend((q.首 ?? new Q()).clone().multiply(q.頭 ?? new Q()), f);
+  headQ.multiply(new Q().setFromEuler(new T.Euler(-gaze.y * 0.13, gaze.x * 0.21, 0)));
+  const chest = rotateAbout(joints.waist, upper);
+  const head = chest.clone().multiply(rotateAbout(joints.neck, headQ));
+  const limbs = joints.sides.map((a) =>
+    limb(
+      a,
+      q,
+      f,
+      legacy,
+      (p.pose === "open" ? 1.1 : p.pose === "hello" && a.s > 0 ? 1.77 : 0) * t,
+      chest,
+      head,
+      vmd,
+      p.pose === "深蹲"
+    )
+  );
+  return { chestQ, chest, head, limbs };
+}
+
 export function animateBody(root, params, binding) {
   const joints = anchors(params);
   const fingers = fingerRig(binding, joints);
@@ -447,6 +486,9 @@ export function animateBody(root, params, binding) {
     )
       moving.push({
         hands: m.name === "VRoidHands",
+        feet: m.name === "VRoidFeet" || m.name === "ShoesAndSocks",
+        bodice: m.name === "Bodice",
+        unlit: group === "outfit" && m.material.isMeshBasicMaterial,
         g: m.geometry,
         rest: m.geometry.attributes.position.array.slice(),
         weights: weights(m, joints),
@@ -461,38 +503,21 @@ export function animateBody(root, params, binding) {
     if (skin.attributes.position.getY(i) * 500 <= opening) mask.array[i] &= ~4;
   mask.needsUpdate = true;
   const original = mask.array.slice();
-  let bent = false;
+  let bent = false,
+    previousLegs,
+    previousChest;
   const v = new V(),
     out = new V(),
     temp = new V();
-  return (p, { q, legacy, vmd }, gaze) => {
-    const f = p.strength / 100,
-      t = f * (1 - Math.cos((p.phase * Math.PI) / 50)) * 0.5;
-    const chestQ = blend((q.上半身 ?? new Q()).clone().multiply(q.上半身2 ?? new Q()), f);
-    const headQ = legacy
-      ? zRotation((p.pose === "tilt" ? 0.15 : p.pose === "hello" ? -0.06 : 0) * t)
-      : blend((q.首 ?? new Q()).clone().multiply(q.頭 ?? new Q()), f);
-    headQ.multiply(new Q().setFromEuler(new T.Euler(-gaze.y * 0.13, gaze.x * 0.21, 0)));
-    const chest = rotateAbout(joints.waist, chestQ);
-    const head = chest.clone().multiply(rotateAbout(joints.neck, headQ));
+  return (p, sample, gaze, playing) => {
+    const { q, legacy, vmd, cuff = 0 } = sample;
+    const f = p.strength / 100;
+    const { chestQ, chest, head, limbs } = solvePose(joints, p, sample, gaze);
     frame
       .clone()
       .multiply(head)
       .multiply(inverse)
       .decompose(pivot.position, pivot.quaternion, pivot.scale);
-    const limbs = joints.sides.map((a) =>
-      limb(
-        a,
-        q,
-        f,
-        legacy,
-        (p.pose === "open" ? 1.1 : p.pose === "hello" && a.s > 0 ? 1.77 : 0) * t,
-        chest,
-        head,
-        vmd,
-        p.pose === "深蹲"
-      )
-    );
     // A lifted hem can reveal a previously masked knee. Keep the lower
     // thigh in the render and export for the entire leg animation.
     const showKnees = !legacy && !vmd && f > 0;
@@ -521,14 +546,23 @@ export function animateBody(root, params, binding) {
       .applyQuaternion(root.quaternion)
       .add(root.position);
     if (vmd) fingers.update(q, f);
-    for (const { g, rest, weights, hands } of moving) {
+    // Most VMDs keep both feet planted. Reuse exactly matching transforms
+    // even on a seek, but invalidate them when switching body poses.
+    const legs = limbs.flatMap((l) => [l.thigh, l.shin, l.foot]);
+    const sameLegs = previousLegs && legs.every((m, i) => m.equals(previousLegs[i]));
+    const sameChest = previousChest && chest.equals(previousChest);
+    previousLegs = legs;
+    previousChest = chest;
+    for (const { g, rest, weights, hands, feet, bodice, unlit } of moving) {
+      if (feet && sameLegs) continue;
+      if (bodice && sameChest && playing) continue;
       const pos = g.attributes.position;
       for (let i = 0; i < pos.count; i++) {
         const w = weights[i],
           l = limbs[w.side];
         v.fromArray(rest, i * 3).multiplyScalar(500);
         if (hands && vmd) fingers.skin(v, i);
-        if (w.radial && vmd) v.addScaledVector(w.radial, f * (p.pose === "思考" ? 1 : 0.45));
+        if (w.radial && vmd) v.addScaledVector(w.radial, f * (0.45 + 0.55 * cuff));
         out.copy(v);
         if (w.leg) {
           if (l.flex) l.flex(out, w.kneeDistance);
@@ -550,7 +584,8 @@ export function animateBody(root, params, binding) {
       if (g === skin) smoothKnees(limbs);
       pos.needsUpdate = true;
       if (g.attributes.jaw) skinNormals(g);
-      else g.computeVertexNormals();
+      // Unlit fabric does not read normals. Refresh them for stills and export.
+      else if (!playing || !unlit) g.computeVertexNormals();
       g.computeBoundingSphere();
     }
     return {

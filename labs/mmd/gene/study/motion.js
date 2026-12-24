@@ -42,22 +42,32 @@ function readClip(loader, vmd) {
     }
     return { q, face };
   };
-  // Open a paused expression at a representative frame, not the neutral lead-in.
-  let start = 25,
-    score = 0;
-  for (let i = 18; i <= 80; i++) {
-    const w = sample((clip.duration * i) / 100).face;
-    const energy = Object.values(w).reduce((a, b) => a + Math.abs(b), 0);
-    if (energy > score + 0.01) {
-      score = energy;
-      start = i;
-    }
-  }
-  return { sample, start, duration: clip.duration };
+  return { sample, duration: clip.duration };
+}
+
+// Blend from the visible VMD pose during live switches. Never modify
+// cached stand quaternions or leave the fade in an exported still.
+function fade(from, to, weight) {
+  if (weight >= 1) return to;
+  const q = {},
+    face = {};
+  const identity = new T.Quaternion();
+  for (const key of new Set([...Object.keys(from.q), ...Object.keys(to.q)]))
+    q[key] = (from.q[key] ?? identity).clone().slerp(to.q[key] ?? identity, weight);
+  for (const key of new Set([...Object.keys(from.face), ...Object.keys(to.face)]))
+    face[key] = T.MathUtils.lerp(from.face[key] ?? 0, to.face[key] ?? 0, weight);
+  return {
+    q,
+    face,
+    vmd: true,
+    cuff: T.MathUtils.lerp(from.cuff, to.cuff, weight),
+    breath: T.MathUtils.lerp(from.breath, to.breath, weight),
+  };
 }
 
 export async function motionLibrary() {
-  const clips = new Map(),
+  const files = new Map(),
+    clips = new Map(),
     missing = [];
   try {
     const { MMDLoader } = await import("three/addons/loaders/MMDLoader.js");
@@ -68,12 +78,36 @@ export async function motionLibrary() {
           const vmd = await new Promise((resolve, reject) =>
             loader.loadVMD("gene/motion/" + id + ".vmd", resolve, undefined, reject)
           );
-          clips.set(name, readClip(loader, vmd));
+          files.set(name, vmd);
         } catch {
           missing.push(name);
         }
       })
     );
+    // 16_thinking keys the arms in the PMX bind pose at frame zero.
+    // Start these tracks at Gene's relaxed stance so the hands don't sweep
+    // out into an A pose on their way up. Preserve the authored Bezier data.
+    const rest = new Map(
+      files
+        .get("待机")
+        ?.motions.filter((m) => !m.frameNum)
+        .map((m) => [m.boneName, m.rotation])
+    );
+    for (const key of files.get("思考")?.motions ?? []) {
+      if (
+        key.frameNum === 0 &&
+        /^[左右](腕|ひじ|手首)$/.test(key.boneName) &&
+        rest.has(key.boneName)
+      )
+        key.rotation = rest.get(key.boneName).slice();
+    }
+    for (const [name, vmd] of files) {
+      try {
+        clips.set(name, readClip(loader, vmd));
+      } catch {
+        missing.push(name);
+      }
+    }
   } catch {
     missing.push(...Object.keys(motions));
   }
@@ -81,13 +115,32 @@ export async function motionLibrary() {
   return {
     clips,
     missing,
-    sample(p) {
+    sample(p, previous) {
       const name = p.pose,
         phase = p.phase / 100;
       const clip = clips.get(name);
       if (clip) {
-        const { q, face } = clip.sample(phase * clip.duration);
-        return { q: ["开心", "生气"].includes(name) ? stand : { ...stand, ...q }, face, vmd: true };
+        const time = phase * clip.duration;
+        const { q, face } = clip.sample(time);
+        const target = {
+          q: ["开心", "生气"].includes(name) ? stand : { ...stand, ...q },
+          face,
+          vmd: true,
+          cuff: name === "思考" ? 1 : 0,
+          // Keep the subtle torso motion on expression-only clips too.
+          // One complete cycle per 4 s so idle loops without a seam.
+          breath: 0.013 * Math.sin((time * Math.PI) / 2),
+        };
+        if (!previous?.vmd || time >= 0.6) return target;
+        // Allow more time to lower a raised arm than to change expression.
+        // Measure against rest so the incoming animation cannot shift the fade duration.
+        const swing = Math.max(
+          ...["左ひじ", "右ひじ"].map((key) =>
+            stand[key] && previous.q[key] ? stand[key].angleTo(previous.q[key]) : 0
+          )
+        );
+        const duration = T.MathUtils.clamp(swing / 3.2, 0.25, 0.6);
+        return fade(previous, target, T.MathUtils.smoothstep(time, 0, duration));
       }
       if (stills.includes(name) || cycles.includes(name))
         return { q: samplePose(name, phase), face: {} };

@@ -30,6 +30,43 @@ async function verify(p) {
     await save();
   }
   assert.equal(files.size, 9);
+  // Check actual retargeted joints at 60 Hz, including the sub-second
+  // entry/exit motions that coarse outfit snapshots used to miss.
+  const steps = await p.evaluate(async () => {
+    const { motionLibrary } = await import("/gene/study/motion.js");
+    const { anchors, solvePose } = await import("/gene/study/rig.js");
+    const lib = await motionLibrary(),
+      joints = anchors({});
+    const stats = {};
+    for (const [pose, clip] of lib.clips) {
+      let previous,
+        elbow = 0,
+        wrist = 0;
+      const count = Math.round(clip.duration * 60);
+      for (let i = 0; i <= count; i++) {
+        const p = { pose, strength: 100, phase: (100 * i) / count };
+        const { chest, limbs } = solvePose(joints, p, lib.sample(p));
+        const frame = joints.sides.map((a, j) => ({
+          elbow: a.elbow.clone().applyMatrix4(limbs[j].humerus).applyMatrix4(chest),
+          wrist: a.wrist.clone().applyMatrix4(limbs[j].forearm).applyMatrix4(chest),
+        }));
+        if (previous)
+          frame.forEach((point, j) => {
+            elbow = Math.max(elbow, point.elbow.distanceTo(previous[j].elbow));
+            wrist = Math.max(wrist, point.wrist.distanceTo(previous[j].wrist));
+          });
+        previous = frame;
+      }
+      stats[pose] = [elbow, wrist];
+    }
+    return stats;
+  });
+  assert.equal(Object.keys(steps).length, 9);
+  for (const [name, [elbow, wrist]] of Object.entries(steps)) {
+    // In the standard pattern the upper arm is about 132 units long.
+    assert.ok(elbow < 20 && wrist < 20, name + " jumped " + [elbow, wrist]);
+  }
+  console.log("Peak joint displacement per 1/60 s", steps);
   assert.match(await p.innerText("#parts"), /已载入整套/);
   await p.click('[data-shot="face"]');
   const base = await image();
@@ -62,8 +99,40 @@ async function verify(p) {
   await p.click("#blinkTest");
   assert.equal(await p.inputValue("#phase"), phase);
   assert.ok((await image()) === base);
+  const playing = async (clip) => {
+    assert.equal(await p.inputValue("#pose"), clip);
+    assert.equal(await p.innerText("#play"), "暂停");
+    await p.waitForFunction(() => +document.getElementById("phase").value > 0);
+  };
+  for (const clip of Object.keys(steps)) {
+    await p.click('[data-clip="' + clip + '"]');
+    await playing(clip);
+  }
+  await p.selectOption("#pose", "思考");
+  await playing("思考");
+  await p.waitForFunction(() => +document.getElementById("phase").value > 5);
+  const restart = await p.evaluate(() => {
+    document.querySelector('[data-clip="思考"]').click();
+    return document.getElementById("phase").value;
+  });
+  assert.equal(restart, "0");
+  await playing("思考");
+  await p.click("#play");
+  assert.equal(await p.innerText("#play"), "循环预览");
+  const paused = await p.inputValue("#phase");
+  await p.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  );
+  assert.equal(await p.inputValue("#phase"), paused);
+  await p.click('[data-clip="道歉"]');
+  await p.waitForFunction(() => document.getElementById("pose").value === "待机");
+  await playing("待机");
+  await p.click('[data-clip="展翅"]');
+  assert.equal(await p.innerText("#play"), "循环预览");
   for (const clip of ["挥手", "深蹲", "转圈", "大笑", "思考", "道歉", "困倦", "难过"]) {
     await p.selectOption("#pose", clip);
+    await change("phase", 25);
+    assert.equal(await p.innerText("#play"), "循环预览");
     const a = await image();
     await change("phase", 0);
     assert.ok((await image()) !== a, clip);
@@ -93,6 +162,7 @@ async function verify(p) {
   await ready();
   assert.equal(await p.inputValue("#pose"), "思考");
   assert.equal(await p.inputValue("#phase"), "32.5");
+  assert.equal(await p.innerText("#play"), "循环预览");
   assert.equal(await p.inputValue("#mouthSmile"), "63");
   assert.equal(await p.inputValue("#expression"), "half");
   assert.equal(await p.inputValue("#faceWeight"), "71");

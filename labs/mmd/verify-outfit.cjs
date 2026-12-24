@@ -167,12 +167,16 @@ async function verify(p) {
     for (const [i, b] of choices.entries()) {
       await b.click();
       const name = await p.inputValue("#pose");
-      for (const phase of i < 6 ? [50] : [0, 15, 30, 50, 70, 85, 100]) {
+      const phases = i < 6 ? [50] : [0, 15, 30, 50, 70, 85, 100];
+      // The rising and returning hand passes the opposite cuff in under 0.1 s.
+      if (name === "难过") phases.push(2, 27.8, 28);
+      if (name === "思考") phases.push(1.5, 3);
+      for (const phase of phases) {
         await change("phase", phase);
         await check([style, name, phase].join(" "));
       }
     }
-    console.log(style, "90 Gene pose and motion samples");
+    console.log(style, "95 Gene pose and motion samples");
     await outfit();
     assert.equal(await p.inputValue("#style"), style);
     assert.deepEqual(await counts(), expected);

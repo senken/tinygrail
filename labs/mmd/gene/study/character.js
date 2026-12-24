@@ -111,7 +111,7 @@ const panels = {
   ${Object.entries(facial)
     .map(([label, key]) => range(key, label, 0, 100, 0))
     .join("")}
-  <p>选择动作可查看代表帧，拖动进度或循环播放。保存当前姿态和参数，GLB 为静态模型。</p>
+  <p>切换 VMD 自动播放，结束后回到待机。拖动进度可暂停，「播放一次」停在末帧。保存当前姿态和参数，GLB 为静态模型。</p>
   <small>动作改编自 CG-CA Gene © 2023 Nagoya Institute of Technology / Moonshot R&amp;D Goal 1 Avatar Symbiotic Society · <a href="https://github.com/mmdagent-ex/gene" target="_blank">来源</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a> · <a href="index.html">原版对照</a></small>`,
 };
 
@@ -214,6 +214,7 @@ workshop(step, async (ctx) => {
       );
   }
   const gaze = new T.Vector2();
+  let visiblePose, fadeFrom, playbackParams;
   let library, physics, cloth, options, capsules, settling, drag, anim;
   let blinkStart = null,
     repaint;
@@ -244,10 +245,11 @@ workshop(step, async (ctx) => {
       for (const el of panel.querySelectorAll("[data-clip],#pose option"))
         if (library.missing.includes(el.dataset.clip ?? el.value)) el.disabled = true;
     }
-    update = (p) => {
-      const sample = library.sample(p);
+    update = (p, playing) => {
+      const sample = library.sample(p, fadeFrom);
+      visiblePose = sample;
       if (!p.look) gaze.set(0, 0);
-      const frame = pose(p, sample, gaze);
+      const frame = pose(p, sample, gaze, playing);
       capsules = frame.capsules;
       cloth?.capture(frame.chestQ);
       options = {
@@ -268,8 +270,9 @@ workshop(step, async (ctx) => {
         eyes.y -= e.x * 3;
       }
       repaint = (testBlink) => paint({ ...p, testBlink }, sample.face, eyes);
-      for (const b of panel.querySelectorAll("[data-clip]"))
-        b.classList.toggle("active", b.dataset.clip === p.pose);
+      if (!playing)
+        for (const b of panel.querySelectorAll("[data-clip]"))
+          b.classList.toggle("active", b.dataset.clip === p.pose);
       $("motionTime").textContent = stills.includes(p.pose)
         ? "固定造型"
         : ((duration() * p.phase) / 100).toFixed(2) + " / " + duration().toFixed(1) + " s";
@@ -408,22 +411,24 @@ workshop(step, async (ctx) => {
       preview?.(true);
     }
   }
-  function change(resetMotion = false, time) {
+  function change(resetMotion = false) {
     for (const el of panel.querySelectorAll("[data-unit]"))
       $(el.id + "Value").value = el.value + el.dataset.unit;
-    update(read());
+    playbackParams = read();
+    update(playbackParams);
     if (resetMotion) resetPhysics();
-    draw(time);
+    draw();
   }
   panel.oninput = (e) => {
     if (e.target.id === "pose") {
       stop();
       const name = $("pose").value;
-      $("phase").value = library.clips.get(name)?.start ?? (cycles.includes(name) ? 25 : 50);
+      $("phase").value = library.clips.has(name) ? 0 : cycles.includes(name) ? 25 : 50;
       if (shot !== "hair" && shot !== "dress") {
         if (stills.includes(name) || cycles.includes(name)) shot = "full";
         if (library.clips.has(name) && shot !== "face") shot = "bust";
       }
+      if (library.clips.has(name)) return autoplay();
     }
     if (e.target.id === "phase") stop();
     if (e.target.id === "shape") {
@@ -487,11 +492,71 @@ workshop(step, async (ctx) => {
   function stop() {
     cancelAnimationFrame(anim);
     anim = null;
+    fadeFrom = null;
     if ($("play")) $("play").textContent = "循环预览";
     if (physics || cloth || blinkStart !== null) requestDraw();
   }
   function duration() {
     return library?.clips.get($("pose").value)?.duration ?? 4;
+  }
+  function autoplay() {
+    fadeFrom = visiblePose?.vmd ? visiblePose : null;
+    $("phase").value = 0;
+    change(true);
+    play("auto");
+  }
+  function play(mode) {
+    if ($("pose").value === "rest" && !$("blink").checked) $("pose").value = "hello";
+    const name = $("pose").value;
+    if (stills.includes(name) && !$("blink").checked) {
+      $("motionTime").textContent = "固定造型 · 可开启自然眨眼";
+      return;
+    }
+    if (mode === "once") {
+      $("phase").value = 0;
+      change(true);
+    }
+    playbackParams = read();
+    const start = performance.now(),
+      offset = +$("phase").value;
+    const period = duration() * 1000;
+    let cycle = 0;
+    $("play").textContent = "暂停";
+    dirty();
+    function loop(now) {
+      // Sample at the actual display timestamp. The slider rounds to 0.1%
+      // (10 ms for a Gene clip), which is too coarse to drive the skeleton.
+      const progress = offset + (Math.max(0, now - start) * 100) / period;
+      const returnToIdle = mode === "auto" && name !== "待机";
+      if (progress >= 100 && (mode === "once" || returnToIdle)) {
+        stop();
+        if (returnToIdle && library.clips.has("待机")) {
+          $("pose").value = "待机";
+          return autoplay();
+        }
+        $("phase").value = 100;
+        change();
+        return;
+      }
+      const phase = progress % 100;
+      const jump = Math.floor(progress / 100) !== cycle;
+      if (jump) {
+        cycle = Math.floor(progress / 100);
+        fadeFrom = visiblePose?.vmd ? visiblePose : null;
+      }
+      $("phase").value = phase;
+      $("phaseValue").value = $("phase").value + "%";
+      update({ ...playbackParams, phase }, true);
+      if (
+        jump &&
+        !library.clips.has(name) &&
+        (!cycles.includes(name) || (name === "转圈" && +$("strength").value !== 100))
+      )
+        resetPhysics();
+      draw(now);
+      anim = requestAnimationFrame(loop);
+    }
+    anim = requestAnimationFrame(loop);
   }
   if (step === 6) {
     $("resetHair").onclick = () => {
@@ -522,45 +587,10 @@ workshop(step, async (ctx) => {
         $("pose").value = b.dataset.clip;
         $("pose").dispatchEvent(new Event("input", { bubbles: true }));
       };
-    function play(once) {
-      if (anim) return stop();
-      if ($("pose").value === "rest" && !$("blink").checked) $("pose").value = "hello";
-      if (stills.includes($("pose").value) && !$("blink").checked) {
-        $("motionTime").textContent = "固定造型 · 可开启自然眨眼";
-        return;
-      }
-      let phase = once ? 0 : +$("phase").value;
-      if (once) {
-        $("phase").value = 0;
-        change(true);
-      }
-      let time = performance.now();
-      $("play").textContent = "暂停";
-      dirty();
-      function loop(now) {
-        phase += Math.max(0, now - time) / (10 * duration());
-        if (once && phase >= 100) {
-          $("phase").value = 100;
-          change(false, now);
-          stop();
-          return;
-        }
-        const jump =
-          phase >= 100 &&
-          (!cycles.includes($("pose").value) ||
-            ($("pose").value === "转圈" && +$("strength").value !== 100));
-        phase %= 100;
-        time = now;
-        $("phase").value = phase;
-        change(jump, now);
-        anim = requestAnimationFrame(loop);
-      }
-      anim = requestAnimationFrame(loop);
-    }
-    $("play").onclick = () => play(false);
+    $("play").onclick = () => (anim ? stop() : play("loop"));
     $("once").onclick = () => {
       stop();
-      play(true);
+      play("once");
     };
     canvas.onpointerleave = () => {
       if ($("look").checked) {
@@ -584,12 +614,15 @@ workshop(step, async (ctx) => {
   return async () => {
     stop();
     if (blinkStart !== null) testBlink(false);
-    if (physics || cloth) {
+    const params = read();
+    // Bake the exact saved slider tick, without a transient cross-fade.
+    if (step === 6) {
+      update(params);
+      repaint();
       resetPhysics();
       // packModel copies the rest buffers synchronously before wind resumes.
       requestDraw();
     }
-    const params = read();
     const model = await packModel(step === 2 ? root.children[0] : root);
     return { params, model, draftId: ctx.draftId };
   };
