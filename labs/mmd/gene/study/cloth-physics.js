@@ -2,6 +2,8 @@ import * as T from "three";
 import { scale } from "./neck.js";
 import { lineHem } from "./cloth-mask.js";
 import { windField } from "./wind.js";
+import { pattern, support, apronClearance } from "./drape.js";
+import { strainView } from "./cloth-strain.js";
 
 const V = T.Vector3;
 const { clamp, smoothstep, degToRad } = T.MathUtils;
@@ -66,8 +68,7 @@ function obstacles(root) {
 }
 
 // One periodic grid for the skirt and an open grid for the apron. The first
-// row is fixed. Rest lengths follow the current tailored pose, including
-// the knee lift, so the constraints act only on secondary movement.
+// row is fixed. Only the pose target changes during animation.
 function sheet(mesh, closed) {
   const width = closed ? 36 : 15,
     height = closed ? 9 : 8;
@@ -101,10 +102,38 @@ function sheet(mesh, closed) {
       if (j > 1) link(a, index(i, j - 2), 0.12);
       if (closed || i > 1) link(a, index(i - 2, j), 0.08);
     }
+  for (const n of nodes)
+    n.rest = new V()
+      .fromBufferAttribute(mesh.geometry.attributes.position, n.id)
+      .multiplyScalar(500);
+  for (const l of links) l.length = l.a.rest.distanceTo(l.b.rest);
+  function fit(contact) {
+    for (const [i, n] of nodes.entries()) {
+      contact.place(n, i % width);
+      n.predicted.copy(n.p);
+    }
+    // Let panels slide around the raised thigh. Resolve tension across
+    // the gores while keeping the front outside the support envelope.
+    for (let pass = 0; pass < 10; pass++) {
+      for (const { a, b, k, length } of links) {
+        delta.subVectors(b.p, a.p);
+        const d = delta.length();
+        if (d <= length) continue;
+        const correction = (k * (1 - length / d)) / (a.weight + b.weight);
+        a.p.addScaledVector(delta, correction * a.weight);
+        b.p.addScaledVector(delta, -correction * b.weight);
+      }
+      for (const n of nodes) {
+        const loss = delta.subVectors(n.predicted, n.p).dot(contact.axis);
+        if (loss > 0) n.p.addScaledVector(contact.axis, loss);
+      }
+    }
+    for (const n of nodes) n.smooth.subVectors(n.p, n.rest);
+  }
   function capture() {
     for (const n of nodes)
       n.base.fromBufferAttribute(mesh.geometry.attributes.position, n.id).multiplyScalar(500);
-    for (const l of links) l.length = l.a.base.distanceTo(l.b.base);
+    for (const l of links) l.bias = l.a.base.distanceTo(l.b.base) - l.length;
   }
   function bind(u, v) {
     const x = u * (closed ? width : width - 1),
@@ -139,9 +168,14 @@ function sheet(mesh, closed) {
       n.predicted.copy(n.p);
     }
     for (let pass = 0; pass < 3; pass++) {
-      for (const { a, b, k, length } of links) {
+      for (const { a, b, k, length, bias } of links) {
         delta.subVectors(b.p, a.p);
-        const correction = (k * (1 - length / (delta.length() || 1))) / (a.weight + b.weight);
+        const distance = delta.length() || 1;
+        // Correct additional strain without reapplying contact stress as a force.
+        const strain = distance - length;
+        const correction =
+          (k * (strain - clamp(bias, Math.min(0, strain), Math.max(0, strain)))) /
+          (distance * (a.weight + b.weight));
         a.p.addScaledVector(delta, correction * a.weight);
         b.p.addScaledVector(delta, -correction * b.weight);
       }
@@ -189,7 +223,7 @@ function sheet(mesh, closed) {
           );
       }
   }
-  return { nodes, bind, capture, solve, smooth };
+  return { nodes, bind, capture, solve, smooth, fit };
 }
 
 function interpolate(out, { a, b, c, d, tx, ty }) {
@@ -198,10 +232,11 @@ function interpolate(out, { a, b, c, d, tx, ty }) {
 
 // Attach the ties to the moving skirt. The apron receives
 // the underlying displacement plus its own constrained flutter.
-function surface(mesh, skirt, apron, hem) {
+function surface(mesh, skirt, apron, hem, cut) {
   const g = mesh.geometry,
     pos = g.attributes.position;
-  const base = pos.array.slice();
+  const original = cut?.rest ?? pos.array.slice();
+  const base = original.slice();
   const main = mesh.name === "Skirt",
     bib = mesh.name === "Apron";
   const refs = Array.from({ length: pos.count }, (_, i) => {
@@ -221,24 +256,34 @@ function surface(mesh, skirt, apron, hem) {
       free: bib ? apron.bind((i % 43) / 42, Math.floor(i / 43) / 42) : null,
     };
   });
-  function render(contacts) {
+  function render(contacts, fitting) {
+    const source = contacts ? base : original;
     for (let i = 0; i < refs.length; i++) {
       const { ref, weight, free } = refs[i];
       const point = interpolate(tmp, ref).multiplyScalar(weight);
       if (free) point.add(interpolate(delta, free));
-      const origin = originPoint.fromArray(base, 3 * i).multiplyScalar(500);
-      point.add(origin);
-      contacts.restrict(origin, point);
+      const origin = originPoint.fromArray(source, 3 * i).multiplyScalar(500);
+      if (fitting && bib) fitting.lift(point.copy(origin), cut);
+      else point.add(origin);
+      contacts?.restrict(origin, point);
       pos.setXYZ(i, point.x * 0.002, point.y * 0.002, point.z * 0.002);
     }
+    cut?.limit(contacts ? base : null);
+    cut?.clearance?.();
     pos.needsUpdate = true;
     g.computeVertexNormals();
     g.computeBoundingSphere();
   }
   const originPoint = new V();
   return {
-    capture() {
-      base.set(pos.array);
+    capture(fitting) {
+      if (fitting) {
+        render(null, fitting);
+        base.set(pos.array);
+      } else {
+        base.set(original);
+        this.reset();
+      }
     },
     render,
     reset() {
@@ -266,9 +311,16 @@ export function clothPhysics(root) {
     front: waist - pos.getY(181 * 40) * 500,
     side: waist - pos.getY(181 * 40 + 45) * 500,
   };
+  const cuts = new Map([[skirt, pattern(skirt, 181)]]);
+  if (apron) {
+    const cut = pattern(bib, 43);
+    cut.clearance = apronClearance(skirt, cut);
+    cuts.set(bib, cut);
+  }
+  const contact = support(root, cuts.get(skirt));
   const surfaces = [skirt, part("Sash"), apron && bib]
     .filter((m) => m?.visible)
-    .map((m) => surface(m, main, apron, hem));
+    .map((m) => surface(m, main, apron, hem, cuts.get(m)));
   const contacts = obstacles(root),
     wind = windField();
   const frame = new T.Matrix4(),
@@ -282,10 +334,12 @@ export function clothPhysics(root) {
     // Feed a fraction of torso movement into inertia around the belt,
     // even in gestures with stationary feet. Keep the actual belt pinned.
     torso.identity().slerp(chest, 0.34);
-    lineHem(root);
     contacts.update();
-    for (const s of surfaces) s.capture();
+    const fitting = contact.update();
+    if (fitting) main.fit(contact);
+    for (const s of surfaces) s.capture(fitting ? contact : null);
     for (const g of grids) g.capture();
+    lineHem(root);
   }
   function sample(angle) {
     frame.makeRotationY(-degToRad(angle));
@@ -367,5 +421,5 @@ export function clothPhysics(root) {
     for (const s of surfaces) s.render(contacts);
     lineHem(root);
   }
-  return { advance, reset, capture, apron: !!apron };
+  return { advance, reset, capture, apron: !!apron, inspect: strainView(cuts) };
 }

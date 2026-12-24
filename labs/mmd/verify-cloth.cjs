@@ -18,6 +18,26 @@ async function verify(p) {
         const pieces=["Skirt","Apron"].map(name=>root.getObjectByName(name)).filter(m=>m?.visible);
         const pos=m=>m.geometry.attributes.position.array;
         const base=pieces.map(m=>pos(m).slice());
+        const rest=base.map(a=>a.slice());
+        const materials=pieces.map(m=>[m.material,m.geometry.attributes.color]);
+        window.strain=()=>pieces.map((m,k)=>{
+          const a=pos(m),b=rest[k],stride=m.name==="Skirt"?181*3:43*3;
+          if(m.material!==materials[k][0]||m.geometry.attributes.color!==materials[k][1])
+            throw Error("strain overlay leaked into the model");
+          const curve=(p,i)=>{
+            let d=0;
+            for(let j=i+stride;j<p.length;j+=stride)
+              d+=Math.hypot(p[j]-p[j-stride],p[j+1]-p[j-stride+1],p[j+2]-p[j-stride+2]);
+            return d;
+          };
+          let peak=0;
+          for(let i=0;i<stride;i+=3){
+            for(let j=i;j<i+3;j++)if(Math.abs(a[j]-b[j])>1e-6)throw Error("waist drift");
+            peak=Math.max(peak,curve(a,i)/curve(b,i)-1);
+          }
+          const hem=a.length-stride;
+          return {peak,lift:a[hem+1]-b[hem+1],forward:a[hem+2]-b[hem+2]};
+        });
         const changed=(m,i)=>{
           const a=pos(m),b=base[i],width=m.name==="Skirt"?181:43;
           let peak=0;
@@ -36,6 +56,12 @@ async function verify(p) {
           pieces.forEach((m,i)=>base[i].set(pos(m)));
         };
         const advance=solver.advance;
+        window.gustTest=([direction,start])=>{
+          if(start===0)solver.reset(0);
+          for(let frame=start+1;frame<=start+3;frame++)
+            advance(frame*1000/60,0,{wind:1,gust:1,direction,fabric:1,fabricDrag:.95});
+          return strain().map(r=>r.peak);
+        };
         solver.advance=(...args)=>{
           const active=advance(...args);
           const a=pos(pieces[0]);
@@ -70,6 +96,50 @@ async function verify(p) {
     await p.click('[data-shot="dress"]');
     assert.ok(await p.isChecked("#clothMotion"));
     assert.ok(await p.isEnabled("#wind"));
+    await p.uncheck("#clothMotion");
+    await p.click("#strainView");
+    let first;
+    for (const name of ["平衡", "深蹲", "平衡"]) {
+      await p.selectOption("#pose", name);
+      await p.locator("#phase").fill("50");
+      const result = await p.evaluate(() => strain());
+      console.log(
+        style,
+        name,
+        "max extension (%)",
+        result.map((r) => (100 * r.peak).toFixed(2))
+      );
+      assert.ok(result.every((r) => r.peak < 0.02));
+      assert.ok(result[0].lift > 0.008 && result[0].forward > 0.015);
+      assert.match(await p.innerText("#strainStats"), /主裙.*围裙/);
+      await check([style, name, "fixed"]);
+      if (!first) first = result;
+      else if (name === "平衡") assert.deepEqual(result, first);
+    }
+    if (style === "summer") {
+      for (const direction of [180, 0, 90, -90]) {
+        const peaks = [0, 0];
+        for (let frame = 0; frame < 90; frame += 3) {
+          const sample = await p.evaluate((args) => gustTest(args), [direction, frame]);
+          sample.forEach((n, i) => (peaks[i] = Math.max(peaks[i], n)));
+          assert.deepEqual(
+            await p.evaluate(contacts, true),
+            {},
+            "apron contact at " + direction + "° frame " + (frame + 3)
+          );
+        }
+        console.log(
+          "gust",
+          direction,
+          "max extension (%)",
+          peaks.map((v) => (100 * v).toFixed(2))
+        );
+        assert.ok(peaks.every((v) => v < 0.04));
+      }
+    }
+    await p.click("#strainView");
+    assert.ok(await p.isHidden("#strainStats"));
+    await p.check("#clothMotion");
     await p.check("#wind");
     await p.waitForFunction(() => motion[0] > 5 && motion[1] > 2);
     await p.uncheck("#clothMotion");

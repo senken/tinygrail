@@ -89,7 +89,7 @@ const panels = {
     <summary>裙摆与围裙参数</summary>
     ${range("fabric", "布料挺度", 40, 180, 100)}
     ${range("fabricDrag", "布料阻尼", 40, 180, 95)}
-    <p>腰部固定，下摆跟随动作和风力。围裙随主裙移动，下缘可单独飘动。保存时清除动态形变。</p>
+    <p>腰部固定，抬腿会撑起裙摆和围裙。关闭物理可单看动作贴合，保存时清除惯性和风力造成的摆动。</p>
   </details>
   <details class="hair-settings" id="hairSettings">
     <summary>发束物理参数</summary>
@@ -149,6 +149,12 @@ workshop(step, async (ctx) => {
       <label><input type="checkbox" id="hairMotion" checked/> 头发物理</label>
       <label><input type="checkbox" id="clothMotion" checked/> <span id="clothLabel">裙摆与围裙</span></label>
       <small id="hairStatus"></small><button id="resetHair">物理归位</button>
+    <button id="strainView" aria-pressed="false">拉伸热图</button>
+    </div>
+    <div id="strainPanel" hidden>
+      <div class="row"><strong id="strainStats"></strong></div>
+      <div class="row"><small>最大伸长率 · 纵向按腰到下摆的整条曲线计算，局部取横纵网格边的最大值。</small></div>
+      <div class="row"><b style="color:#28bb99">■ ≤ 2%</b><b style="color:#ffd25a">■ 2–5%</b><b style="color:#ff913d">■ 5–10%</b><b style="color:#f14159">■ ＞10%</b></div>
     </div>`
         : ""
     }
@@ -285,9 +291,25 @@ workshop(step, async (ctx) => {
   if (step === 2 && shot === "face") shot = "neck";
   setControls(panel, saved?.params);
   const read = () => ({ ...readControls(panel), shot });
-  let inspect = false;
+  let inspect = false,
+    strain = false;
+  function showStrain(on) {
+    strain = on;
+    $("strainPanel").hidden = !on;
+    $("strainView").setAttribute("aria-pressed", String(on));
+    $("strainView").textContent = on ? "恢复布料贴图" : "拉伸热图";
+  }
+  if (step === 6) {
+    $("strainView").hidden = !cloth;
+    $("strainView").onclick = () => {
+      if (inspect) $("maskView").click();
+      showStrain(!strain);
+      draw();
+    };
+  }
   if (step !== 2)
     $("maskView").onclick = () => {
+      if (strain) showStrain(false);
       inspect = !inspect;
       $("maskView").textContent = inspect ? "恢复穿戴" : "查看遮挡";
       $("maskView").setAttribute("aria-pressed", String(inspect));
@@ -357,7 +379,8 @@ workshop(step, async (ctx) => {
     const undo =
       preview && $("showHead").checked ? joinHead(root.children[0], root.children[1]) : null;
     try {
-      const counts = view.draw(angle, shot, inspect);
+      const render = () => view.draw(angle, shot, inspect);
+      const counts = strain ? cloth.inspect($("strainStats"), render) : render();
       if (step !== 2) {
         const short = (step === 5 ? $("style").value : records[5]?.params.style) === "summer";
         if (step === 5) $("sleeveLabel").textContent = short ? "短袖" : "长袖";

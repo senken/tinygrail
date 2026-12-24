@@ -159,7 +159,8 @@ function hingeSweep(start, pivot, endPoint, upper, lower, size, knee = false) {
     const cap = flexion * smoothstep(-h, 0, 12 * size);
     const travel = d * (1 - 0.92 * cap * (1 - smoothstep(Math.abs(d), 0, span)));
     out.addScaledVector(along, travel).applyQuaternion(turn);
-    if (cap) out.addScaledVector(bisector, -4 * size * cap * (1 - smoothstep(Math.abs(d), 0, 12 * size)));
+    if (cap)
+      out.addScaledVector(bisector, -4 * size * cap * (1 - smoothstep(Math.abs(d), 0, 12 * size)));
     // Inner layers would intersect under pure rotation. Round just those
     // layers into the crook, with more clearance for the sleeve than skin.
     if (crease) {
@@ -232,7 +233,6 @@ function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
     .normalize()
     .multiplyScalar(0.016 * bendGain);
   const foot = shin.clone().multiply(rotateAbout(ankle, blend(rot("足首"), strength)));
-  const shift = knee.clone().applyMatrix4(thigh).sub(knee);
   const sweep = elbowSweep(a, humerus, forearm);
   const flex = kneeSweep(a, thigh, shin);
   return {
@@ -244,7 +244,6 @@ function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
     shin,
     flex,
     foot,
-    shift,
     lateral,
     bendGain,
     crease,
@@ -257,8 +256,7 @@ function weights(mesh, joints) {
     hands = mesh.name === "VRoidHands";
   const sleeve = mesh.name === "Sleeves",
     foot = ["VRoidFeet", "ShoesAndSocks"].includes(mesh.name);
-  const top = mesh.name === "Bodice",
-    tail = mesh.name === "Tail";
+  const top = mesh.name === "Bodice";
   const v = new V();
   return Array.from({ length: position.count }, (_, i) => {
     v.fromBufferAttribute(position, i).multiplyScalar(500);
@@ -296,11 +294,7 @@ function weights(mesh, joints) {
         kneeDistance: foot ? Infinity : v.clone().sub(a.knee).dot(direction(a.hip, a.ankle)),
         ankle: smoothstep(a.ankle.y - v.y, -42, 12),
       };
-    return {
-      skirt: true,
-      drape: tail ? 0 : smoothstep(row, 1094 - joints.waist.y, 1094 - a.knee.y - 46),
-      side: smoothstep(v.x, -110, 110),
-    };
+    return { chest };
   });
 }
 
@@ -446,7 +440,11 @@ export function animateBody(root, params, binding) {
     const group = m.userData.section;
     if (m.name === "Lining") m.material.color.set(0x22264a);
     if (group === "head" || group?.startsWith("hair-")) pivot.attach(m);
-    else if (group === "outfit" || group === "body")
+    // Keep the cut in pattern space. Cloth fits it to the skinned legs.
+    else if (
+      group === "body" ||
+      (group === "outfit" && ["Sleeves", "Bodice", "ShoesAndSocks"].includes(m.name))
+    )
       moving.push({
         hands: m.name === "VRoidHands",
         g: m.geometry,
@@ -532,15 +530,7 @@ export function animateBody(root, params, binding) {
         if (hands && vmd) fingers.skin(v, i);
         if (w.radial && vmd) v.addScaledVector(w.radial, f * (p.pose === "思考" ? 1 : 0.45));
         out.copy(v);
-        if (w.skirt) {
-          if (w.drape) {
-            const knee = temp.copy(limbs[0].shift).lerp(limbs[1].shift, w.side);
-            const front = smoothstep(v.z, -125, 60);
-            out.x += knee.x * w.drape * 0.75;
-            out.y += knee.y * w.drape * (0.22 + 0.08 * front);
-            out.z += knee.z * w.drape * (0.25 + 0.56 * front);
-          }
-        } else if (w.leg) {
+        if (w.leg) {
           if (l.flex) l.flex(out, w.kneeDistance);
           else out.applyMatrix4(w.kneeDistance > 0 ? l.shin : l.thigh);
           if (w.ankle) out.lerp(temp.copy(v).applyMatrix4(l.foot), w.ankle);
