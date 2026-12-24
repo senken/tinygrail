@@ -251,7 +251,7 @@ workshop(step, async (ctx) => {
       if (!p.look) gaze.set(0, 0);
       const frame = pose(p, sample, gaze, playing);
       capsules = frame.capsules;
-      cloth?.capture(frame.chestQ);
+      cloth?.capture(frame.chestQ, frame.reuseDrape);
       options = {
         inertia: p.inertia / 100,
         stiffness: p.stiffness / 100,

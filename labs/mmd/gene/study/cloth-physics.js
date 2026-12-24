@@ -330,11 +330,14 @@ export function clothPhysics(root) {
     lastTime;
   const torso = new T.Quaternion(),
     belt = new V(0, waist, 0);
-  function capture(chest) {
+  function capture(chest, reuseDrape = false) {
     // Feed a fraction of torso movement into inertia around the belt,
     // even in gestures with stationary feet. Keep the actual belt pinned.
     torso.identity().slerp(chest, 0.34);
     contacts.update();
+    // VMD gestures often move only the upper body. Keep updating hand
+    // contacts and inertia, but refit the skirt only when the legs move.
+    if (reuseDrape) return;
     const fitting = contact.update();
     if (fitting) main.fit(contact);
     for (const s of surfaces) s.capture(fitting ? contact : null);

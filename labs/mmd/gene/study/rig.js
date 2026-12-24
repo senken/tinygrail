@@ -590,6 +590,7 @@ export function animateBody(root, params, binding) {
     }
     return {
       chestQ,
+      reuseDrape: playing && vmd && sameLegs,
       capsules: p.hairMotion && p.hairCollision ? hairCapsules(joints, head, chest, limbs) : [],
     };
   };
