@@ -217,11 +217,32 @@ function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
   const shin = thigh.clone().multiply(rotateAbout(knee, kneeRotation));
   const lateral = new V(1, 0, 0).transformDirection(thigh);
   const bendGain = smoothstep(kneeRotation.angleTo(new Q()), 0, 1.15);
+  // The crease points towards the kneecap, halfway between the two bones.
+  const crease = new V(0, 0, 1)
+    .applyQuaternion(new Q().slerp(kneeRotation, 0.5))
+    .transformDirection(thigh);
+  crease
+    .addScaledVector(lateral, -crease.dot(lateral))
+    .normalize()
+    .multiplyScalar(0.016 * bendGain);
   const foot = shin.clone().multiply(rotateAbout(ankle, blend(rot("足首"), strength)));
   const shift = knee.clone().applyMatrix4(thigh).sub(knee);
   const sweep = elbowSweep(a, humerus, forearm);
   const flex = kneeSweep(a, thigh, shin);
-  return { humerus, forearm, sweep, hand, thigh, shin, flex, foot, shift, lateral, bendGain };
+  return {
+    humerus,
+    forearm,
+    sweep,
+    hand,
+    thigh,
+    shin,
+    flex,
+    foot,
+    shift,
+    lateral,
+    bendGain,
+    crease,
+  };
 }
 
 function weights(mesh, joints) {
@@ -349,7 +370,17 @@ export function kneeFairing(g, weights, joints) {
       const a = joints.sides[w.side];
       const back = a.knee.z - point.z * 500;
       const gain = smoothstep(back, 0, 26) * (1 - smoothstep(Math.abs(w.kneeDistance), 25, 105));
-      byPosition.set(key, { i, ids: [], neighbours: new Set(), gain, side: w.side, next: new V() });
+      // A pointed profile at the joint that fades out tangentially on both sides.
+      const fold = gain * Math.max(0, 1 - Math.abs(w.kneeDistance) / 28) ** 2;
+      byPosition.set(key, {
+        i,
+        ids: [],
+        neighbours: new Set(),
+        gain,
+        fold,
+        side: w.side,
+        next: new V(),
+      });
     }
     const node = byPosition.get(key);
     node.ids.push(i);
@@ -372,7 +403,8 @@ export function kneeFairing(g, weights, joints) {
   // from freshly skinned positions, so holding a pose cannot shrink it.
   return (limbs) => {
     if (!limbs.some((l) => l.bendGain)) return;
-    for (let pass = 0; pass < 5; pass++) {
+    const passes = 5;
+    for (let pass = 0; pass < passes; pass++) {
       for (const n of nodes) {
         const { next, i, neighbours, gain, side } = n;
         next.set(0, 0, 0);
@@ -383,6 +415,8 @@ export function kneeFairing(g, weights, joints) {
         const axis = limbs[side].lateral;
         next.addScaledVector(axis, center.dot(axis) - next.dot(axis));
         next.lerp(center, 1 - gain * 0.49 * limbs[side].bendGain);
+        // Apply once after fairing so the two flanks meet at a distinct fold.
+        if (pass === passes - 1) next.addScaledVector(limbs[side].crease, n.fold);
       }
       for (const { next, ids } of nodes) for (const i of ids) p.setXYZ(i, next.x, next.y, next.z);
     }

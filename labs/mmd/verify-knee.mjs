@@ -50,6 +50,8 @@ const rest = [
   [10, 25, -28],
   [-10, -25, -28],
   [10, -25, -28],
+  [-10, 25, 30],
+  [10, 25, 30],
   [0, 0, 26],
 ];
 const positions = new Float32BufferAttribute(
@@ -57,7 +59,8 @@ const positions = new Float32BufferAttribute(
   3
 );
 mesh.setAttribute("position", positions);
-mesh.setIndex([0, 2, 3, 1, 5, 4, 6, 3, 2]);
+// Front faces must not connect directly through the leg to the back strip.
+mesh.setIndex([0, 2, 3, 1, 5, 4, 6, 7, 8]);
 const fair = kneeFairing(
   mesh,
   rest.map(([, y]) => ({ leg: true, side: 0, kneeDistance: -y })),
@@ -69,9 +72,13 @@ positions.setZ(1, -0.08);
 const original = positions.array.slice();
 fair([{ lateral, bendGain: 0 }]);
 assert.deepEqual(positions.array, original);
-fair([{ lateral, bendGain: 1 }]);
+fair([{ lateral, bendGain: 1, crease: new Vector3() }]);
 const point = (i) => new Vector3().fromBufferAttribute(positions, i);
-assert.ok(point(0).z > original[2], "crease was not relaxed");
+const rounded = point(0).z;
+positions.array.set(original);
+fair([{ lateral, bendGain: 1, crease: new Vector3(0, 0, 0.016) }]);
+assert.ok(Math.abs(point(0).z - rounded - 0.016) < 1e-6, "fold depth changed");
+assert.ok(point(0).z > Math.max(point(2).z, point(4).z), "fold lost between thigh and calf");
 assert.deepEqual(point(0), point(1), "seam opened");
 assert.deepEqual(positions.array.slice(-3), original.slice(-3), "front moved");
 for (let i = 0; i < rest.length; i++) assert.equal(point(i).x, original[3 * i], "width changed");
