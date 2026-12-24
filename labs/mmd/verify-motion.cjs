@@ -33,19 +33,57 @@ async function verify(p) {
   // Check actual retargeted joints at 60 Hz, including the sub-second
   // entry/exit motions that coarse outfit snapshots used to miss.
   const steps = await p.evaluate(async () => {
+    const { loadGene } = await import("/gene/study/gene-source.js");
+    const { geneFitter } = await import("/gene/study/gene-ik.js");
+    const { fingers } = await import("/gene/study/preset-body.js");
     const { motionLibrary } = await import("/gene/study/motion.js");
     const { anchors, solvePose } = await import("/gene/study/rig.js");
     const lib = await motionLibrary(),
       joints = anchors({});
+    const source = await loadGene(lib);
+    lib.fit = geneFitter(source, lib, {}, await fingers());
     const stats = {};
     for (const [pose, clip] of lib.clips) {
-      let previous,
+      let baseline = 0,
+        fitted = 0,
+        previous,
         elbow = 0,
         wrist = 0;
       const count = Math.round(clip.duration * 60);
       for (let i = 0; i <= count; i++) {
         const p = { pose, strength: 100, phase: (100 * i) / count };
+        const raw = solvePose(joints, p, lib.sample(p));
+        const ref = source.landmarks(pose, i / 60);
+        const inverse = ref.chest.invert();
+        p.geneIK = 100;
         const { chest, limbs } = solvePose(joints, p, lib.sample(p));
+        joints.sides.forEach((a, j) => {
+          const { shoulder, elbow, wrist } = ref.sides[j];
+          const e = elbow
+            .clone()
+            .sub(shoulder)
+            .applyQuaternion(inverse)
+            .setLength(a.arm.distanceTo(a.elbow))
+            .add(a.arm);
+          const w = wrist
+            .clone()
+            .sub(elbow)
+            .applyQuaternion(inverse)
+            .setLength(a.elbow.distanceTo(a.wrist))
+            .add(e);
+          function error(arm) {
+            const mid = a.elbow.clone().applyMatrix4(arm.humerus),
+              end = a.wrist.clone().applyMatrix4(arm.forearm);
+            if (
+              Math.abs(mid.distanceTo(end) - a.elbow.distanceTo(a.wrist)) > 0.001 ||
+              Math.abs(a.arm.distanceTo(mid) - a.arm.distanceTo(a.elbow)) > 0.001
+            )
+              throw new Error("stretched arm");
+            return e.distanceToSquared(mid) + w.distanceToSquared(end);
+          }
+          baseline += error(raw.limbs[j]);
+          fitted += error(limbs[j]);
+        });
         const frame = joints.sides.map((a, j) => ({
           elbow: a.elbow.clone().applyMatrix4(limbs[j].humerus).applyMatrix4(chest),
           wrist: a.wrist.clone().applyMatrix4(limbs[j].forearm).applyMatrix4(chest),
@@ -57,16 +95,18 @@ async function verify(p) {
           });
         previous = frame;
       }
-      stats[pose] = [elbow, wrist];
+      const rms = (x) => Math.sqrt(x / (4 * (count + 1)));
+      stats[pose] = [elbow, wrist, rms(baseline), rms(fitted)].map((x) => +x.toFixed(3));
     }
     return stats;
   });
   assert.equal(Object.keys(steps).length, 9);
-  for (const [name, [elbow, wrist]] of Object.entries(steps)) {
+  for (const [name, [elbow, wrist, before, after]] of Object.entries(steps)) {
+    assert.ok(after < before, name + " IK error " + [before, after]);
     // In the standard pattern the upper arm is about 132 units long.
     assert.ok(elbow < 20 && wrist < 20, name + " jumped " + [elbow, wrist]);
   }
-  console.log("Peak joint displacement per 1/60 s", steps);
+  console.log("Peak elbow/wrist step at 60Hz, RMS before/after IK", steps);
   assert.match(await p.innerText("#parts"), /已载入整套/);
   await p.click('[data-shot="face"]');
   const base = await image();
@@ -124,6 +164,29 @@ async function verify(p) {
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   );
   assert.equal(await p.inputValue("#phase"), paused);
+  // Verify seekability and that changing the IK weight or overlay leaves
+  // the original PMX at the same frame, including after a switch.
+  const gene = () => p.locator("#geneCanvas").evaluate((e) => e.toDataURL());
+  assert.ok(await p.isVisible("#geneCanvas"));
+  await p.click('[data-shot="bust"]');
+  await change("phase", 30);
+  const ref = await gene(),
+    fitted = await image();
+  await change("geneIK", 0);
+  assert.ok((await image()) !== fitted && (await gene()) === ref);
+  await change("geneIK", 100);
+  assert.ok((await image()) === fitted);
+  await change("phase", 60);
+  assert.ok((await gene()) !== ref);
+  await change("phase", 30);
+  assert.ok((await gene()) === ref);
+  await p.click("#compareGene");
+  assert.ok(await p.isHidden("#geneCanvas"));
+  await p.click("#compareGene");
+  await p.click('[data-angle="90"]');
+  assert.ok((await gene()) !== ref);
+  await p.click('[data-angle="0"]');
+  assert.ok((await gene()) === ref);
   await p.click('[data-clip="道歉"]');
   await p.waitForFunction(() => document.getElementById("pose").value === "待机");
   await playing("待机");
@@ -145,12 +208,14 @@ async function verify(p) {
       document.getElementById("play").innerText === "循环预览"
   );
   await p.selectOption("#pose", "思考");
+  await change("geneIK", 78);
   await change("mouthSmile", 63);
   await p.selectOption("#expression", "half");
   await change("faceWeight", 71);
   await change("phase", 32.5);
   await p.click('[data-angle="45"]');
-  const before = await image();
+  const before = await image(),
+    beforeGene = await gene();
   await save();
   const [file] = await Promise.all([p.waitForEvent("download"), p.click("#modelStep")]);
   const glb = await fs.readFile(await file.path());
@@ -163,6 +228,8 @@ async function verify(p) {
   assert.equal(await p.inputValue("#pose"), "思考");
   assert.equal(await p.inputValue("#phase"), "32.5");
   assert.equal(await p.innerText("#play"), "循环预览");
+  assert.equal(await p.inputValue("#geneIK"), "78");
+  assert.ok((await gene()) === beforeGene, "Gene reference changed on reload");
   assert.equal(await p.inputValue("#mouthSmile"), "63");
   assert.equal(await p.inputValue("#expression"), "half");
   assert.equal(await p.inputValue("#faceWeight"), "71");

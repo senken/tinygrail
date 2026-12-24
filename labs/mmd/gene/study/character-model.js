@@ -265,7 +265,7 @@ export function viewer(canvas) {
         ? footwearShot()
         : {
             full: [3100, -1010],
-            bust: [target.userData.action ? 2130 : 1600, -375],
+            bust: [target.userData.action && !canvas.closest(".paired") ? 2130 : 1600, -375],
             face: [660, 25],
             hair: [1480, -245],
             neck: [620, -178],

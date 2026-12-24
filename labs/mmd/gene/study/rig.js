@@ -191,7 +191,7 @@ function hingeSweep(start, pivot, endPoint, upper, lower, size, knee = false) {
   };
 }
 
-function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
+function limb(a, q, strength, legacy, amount, chest, head, vmd, squat, correction, gain) {
   const { arm, elbow, wrist, hip, knee, ankle, s, name } = a;
   const rot = (key) => q[name + key] ?? new Q();
   const upper = rot("肩").clone().multiply(rot("腕"));
@@ -220,6 +220,15 @@ function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
   const humerus = rotateAbout(arm, legacy ? lift : blend(lift, strength));
   const forearm = humerus.clone().multiply(rotateAbout(elbow, blend(bend, strength)));
   if (!legacy) clearWrist(a, humerus, forearm, chest, head, vmd, strength);
+  if (correction && gain) {
+    // Apply chest-space deltas about the actual pivots. Translate the
+    // forearm with its parent so both endpoints remain exactly attached.
+    const old = elbow.clone().applyMatrix4(humerus);
+    humerus.premultiply(rotateAbout(arm, blend(correction.upper, gain)));
+    const moved = elbow.clone().applyMatrix4(humerus).sub(old);
+    forearm.premultiply(rotateAbout(old, blend(correction.lower, gain)));
+    forearm.setPosition(new V().setFromMatrixPosition(forearm).add(moved));
+  }
   const hand = forearm
     .clone()
     .multiply(
@@ -227,6 +236,10 @@ function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
         wrist,
         blend(rot("手捩").clone().multiply(rot("手首")), strength * (vmd ? 0.5 : 1))
       )
+    );
+  if (correction && gain)
+    hand.premultiply(
+      rotateAbout(wrist.clone().applyMatrix4(forearm), blend(correction.hand, gain))
     );
   const thigh = rotateAbout(hip, blend(rot("足"), strength));
   const kneeRotation = blend(rot("ひざ"), strength);
@@ -455,7 +468,7 @@ export function kneeFairing(g, weights, joints) {
   };
 }
 
-export function solvePose(joints, p, { q, legacy, vmd, breath = 0 }, gaze = new T.Vector2()) {
+export function solvePose(joints, p, { q, legacy, vmd, breath = 0, ik }, gaze = new T.Vector2()) {
   const f = p.strength / 100,
     t = f * (1 - Math.cos((p.phase * Math.PI) / 50)) * 0.5;
   const chestQ = blend((q.上半身 ?? new Q()).clone().multiply(q.上半身2 ?? new Q()), f);
@@ -467,10 +480,12 @@ export function solvePose(joints, p, { q, legacy, vmd, breath = 0 }, gaze = new 
   const headQ = legacy
     ? zRotation((p.pose === "tilt" ? 0.15 : p.pose === "hello" ? -0.06 : 0) * t)
     : blend((q.首 ?? new Q()).clone().multiply(q.頭 ?? new Q()), f);
+  const gain = (f * (p.geneIK ?? 0)) / 100;
+  if (ik && gain) headQ.premultiply(blend(ik.head, gain));
   headQ.multiply(new Q().setFromEuler(new T.Euler(-gaze.y * 0.13, gaze.x * 0.21, 0)));
   const chest = rotateAbout(joints.waist, upper);
   const head = chest.clone().multiply(rotateAbout(joints.neck, headQ));
-  const limbs = joints.sides.map((a) =>
+  const limbs = joints.sides.map((a, i) =>
     limb(
       a,
       q,
@@ -480,7 +495,9 @@ export function solvePose(joints, p, { q, legacy, vmd, breath = 0 }, gaze = new 
       chest,
       head,
       vmd,
-      p.pose === "深蹲"
+      p.pose === "深蹲",
+      ik?.arms[i],
+      gain
     )
   );
   return { chestQ, chest, head, limbs };

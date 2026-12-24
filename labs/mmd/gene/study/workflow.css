@@ -893,3 +893,53 @@ button:disabled {
   color: #ffba94;
   margin-bottom: 10px;
 }
+
+#actors > div {
+  position: relative;
+  min-width: 0;
+}
+#actors canvas {
+  display: block;
+}
+#actors.paired {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+}
+#actors.paired canvas {
+  height: clamp(300px, min(39vw, calc(100dvh - 342px)), 740px);
+}
+.actor-label {
+  display: none;
+}
+.paired .actor-label {
+  display: block;
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  background: #ffffffca;
+  border: 1px solid #b5cce052;
+  color: #344961;
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+.gene-tools button[aria-pressed="true"] {
+  background: #245f87;
+  color: white;
+  border-color: #3685b8;
+}
+@media (max-width: 780px) {
+  #actors.paired canvas {
+    height: auto;
+    aspect-ratio: 1;
+  }
+  .paired .actor-label {
+    left: 5px;
+    top: 4px;
+    padding: 2px 5px;
+    font-size: 10px;
+  }
+}

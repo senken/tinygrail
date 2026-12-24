@@ -3,6 +3,7 @@ import { garments } from "./cloth-mask.js";
 import { expressions as facial } from "../../poses.js";
 import { motionLibrary, stills, cycles, motions } from "./motion.js";
 import { expressions } from "./emote.js";
+import { geneFitter } from "./gene-ik.js";
 import { animateBody } from "./rig.js";
 import { joinHead } from "./neck.js";
 import { workshop, $, readControls, setControls } from "./workflow.js";
@@ -67,6 +68,12 @@ const panels = {
     .map((n) => '<button data-clip="' + n + '">' + n + "</button>")
     .join("")}</div>
   <small id="motionError"></small>
+  <div class="row gene-tools">
+    <button id="compareGene" aria-pressed="true">原版同步对照</button>
+    <small id="geneStatus">正在载入 Gene…</small>
+  </div>
+  ${range("geneIK", "头部与双臂拟合", 0, 100)}
+  <small>0% 使用原有动作。右窗显示 Gene 原始动作，不叠加左侧的手动调整。</small>
   <div class="row"><button id="play">循环预览</button><button id="once">播放一次</button><span id="motionTime"></span><button id="startFrame">回到起点</button></div>
   ${range("phase", "动作进度", 0, 100, 50)}
   ${range("strength", "动作幅度", 0, 100)}
@@ -144,7 +151,15 @@ workshop(step, async (ctx) => {
     <div class="row" id="shots"><button data-shot="full">全身</button><button data-shot="bust">半身</button>${step === 2 ? '<button data-shot="neck">颈肩</button><button data-shot="dress">躯干</button><label><input type="checkbox" id="showHead" checked/>参考头模</label><label><input type="checkbox" id="tryOn"/>试穿服装</label>' : '<button data-shot="face">五官</button><button data-shot="dress">衣装</button>'}
     ${step === 6 ? '<button data-shot="hair">发型</button><button data-shot="leftElbow">左肘</button><button data-shot="rightElbow">右肘</button><button data-shot="knee">膝盖</button>' : ""}
     <button data-shot="feet">鞋袜</button><span>拖动旋转</span></div>
+    ${step === 6 ? '<div id="actors"><div>' : ""}
     <canvas width="1024" height="1024" aria-label="角色预览" id="actor"></canvas>
+    ${
+      step === 6
+        ? `<span class="actor-label" id="fitLabel"></span></div>
+      <div id="original" hidden><canvas id="geneCanvas" width="768" height="768" aria-label="Gene 原版同步预览"></canvas><span class="actor-label">Gene 原版</span></div>
+    </div>`
+        : ""
+    }
     <div class="row"><button data-angle="0">正面</button><button data-angle="45">45°</button><button data-angle="90">侧面</button><button data-angle="180">背面</button>
     <label>角度 <input id="angle" aria-label="视角" type="range" min="-180" max="180" value="0"/></label></div>
     ${
@@ -219,14 +234,32 @@ workshop(step, async (ctx) => {
   }
   const gaze = new T.Vector2();
   let visiblePose, fadeFrom, playbackParams;
+  let source,
+    geneViewer,
+    reference,
+    compare = true,
+    referencePose,
+    referenceTime;
   let library, physics, cloth, options, capsules, settling, drag, anim;
   let blinkStart = null,
     repaint;
   if (step === 6) {
     $("phase").step = "0.1";
-    library = await motionLibrary();
     const { fingers } = await import("./preset-body.js");
-    const pose = animateBody(root, records[2]?.params, await fingers()),
+    const [loaded, binding] = await Promise.all([motionLibrary(), fingers()]);
+    library = loaded;
+    try {
+      const gene = await import("./gene-source.js");
+      geneViewer = gene.geneViewer;
+      source = await gene.loadGene(library);
+      library.fit = geneFitter(source, library, records[2]?.params, binding);
+    } catch (error) {
+      console.warn("Gene PMX", error);
+      $("geneStatus").textContent = "Gene 原模不可用，使用原有动作";
+      $("geneIK").disabled = $("compareGene").disabled = true;
+      $("compareGene").setAttribute("aria-pressed", "false");
+    }
+    const pose = animateBody(root, records[2]?.params, binding),
       paint = await expressions(root.getObjectByName("Face"));
     const [{ hairPhysics }, { clothPhysics }] = await Promise.all([
       import("./hair-physics.js"),
@@ -252,6 +285,8 @@ workshop(step, async (ctx) => {
     update = (p, playing) => {
       const sample = library.sample(p, fadeFrom);
       visiblePose = sample;
+      referencePose = p.pose;
+      referenceTime = ((library.clips.get(p.pose)?.duration ?? 4) * p.phase) / 100;
       if (!p.look) gaze.set(0, 0);
       const frame = pose(p, sample, gaze, playing);
       capsules = frame.capsules;
@@ -360,6 +395,30 @@ workshop(step, async (ctx) => {
     $("resetHair").disabled = !enabled;
     if (moving) requestDraw();
   }
+  function drawGene(angle) {
+    if (!source) return;
+    const available = source.actions.has(referencePose);
+    const visible = available && compare;
+    if ($("original").hidden === visible) $("original").hidden = !visible;
+    $("actors").classList.toggle("paired", visible);
+    const vmd = library.clips.has(referencePose);
+    if ($("geneIK").disabled === vmd) $("geneIK").disabled = !vmd;
+    const label = vmd
+      ? "实验室 · " + (+$("geneIK").value ? "IK " + $("geneIK").value + "%" : "原算法")
+      : "实验室";
+    if ($("fitLabel").textContent !== label) $("fitLabel").textContent = label;
+    const status = !available
+      ? "选择 Gene 动作开启对照"
+      : !vmd
+        ? "共用全身造型"
+        : +$("geneIK").value
+          ? "60 Hz · 时序 IK"
+          : "原有算法";
+    if ($("geneStatus").textContent !== status) $("geneStatus").textContent = status;
+    if (!visible) return;
+    reference ??= geneViewer($("geneCanvas"), source);
+    reference(referencePose, referenceTime, shot, angle);
+  }
   function draw(time = performance.now()) {
     for (const b of panel.querySelectorAll("[data-shot]"))
       b.classList.toggle("active", b.dataset.shot === shot);
@@ -393,6 +452,7 @@ workshop(step, async (ctx) => {
       preview && $("showHead").checked ? joinHead(root.children[0], root.children[1]) : null;
     try {
       const render = () => view.draw(angle, shot, inspect);
+      if (step === 6) drawGene(angle);
       const counts = strain ? cloth.inspect($("strainStats"), render) : render();
       if (step !== 2) {
         const short = (step === 5 ? $("style").value : records[5]?.params.style) === "summer";
@@ -454,34 +514,47 @@ workshop(step, async (ctx) => {
       else draw();
     } else
       change(
-        ["phase", "pose", "skinning", "hairMotion", "clothMotion", "strength"].includes(e.target.id)
+        ["phase", "pose", "geneIK", "skinning", "hairMotion", "clothMotion", "strength"].includes(
+          e.target.id
+        )
       );
   };
+  function bindOrbit(canvas) {
+    canvas.onpointerdown = (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      drag = { start: e.clientX, angle: +$("angle").value, moved: false };
+    };
+    canvas.onlostpointercapture = () => (drag = null);
+    canvas.onpointermove = (e) => {
+      if (!drag && canvas.id === "actor" && step === 6 && $("look").checked) {
+        const rect = canvas.getBoundingClientRect();
+        gaze.set(
+          ((e.clientX - rect.left) * 2) / rect.width - 1,
+          1 - ((e.clientY - rect.top) * 2) / rect.height
+        );
+        if (!anim) change();
+      }
+      if (!drag) return;
+      if (!drag.moved) {
+        dirty();
+        drag.moved = true;
+      }
+      $("angle").value =
+        ((drag.angle + ((drag.start - e.clientX) * 360) / canvas.clientWidth + 1980) % 360) - 180;
+      if (physics || cloth) requestDraw();
+      else draw();
+    };
+  }
   const canvas = $("actor");
-  canvas.onpointerdown = (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    drag = { start: e.clientX, angle: +$("angle").value, moved: false };
-  };
-  canvas.onlostpointercapture = () => (drag = null);
-  canvas.onpointermove = (e) => {
-    if (!drag && step === 6 && $("look").checked) {
-      const rect = canvas.getBoundingClientRect();
-      gaze.set(
-        ((e.clientX - rect.left) * 2) / rect.width - 1,
-        1 - ((e.clientY - rect.top) * 2) / rect.height
-      );
-      if (!anim) change();
-    }
-    if (!drag) return;
-    if (!drag.moved) {
-      dirty();
-      drag.moved = true;
-    }
-    $("angle").value =
-      ((drag.angle + ((drag.start - e.clientX) * 360) / canvas.clientWidth + 1980) % 360) - 180;
-    if (physics || cloth) requestDraw();
-    else draw();
-  };
+  bindOrbit(canvas);
+  if (step === 6) {
+    bindOrbit($("geneCanvas"));
+    $("compareGene").onclick = () => {
+      compare = !compare;
+      $("compareGene").setAttribute("aria-pressed", String(compare));
+      draw();
+    };
+  }
   panel.onclick = (e) => {
     const { angle, shot: next } = e.target.dataset;
     if (angle !== undefined) {

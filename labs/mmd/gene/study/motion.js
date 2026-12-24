@@ -1,4 +1,5 @@
 import * as T from "three";
+import { blendIK } from "./gene-ik.js";
 import { motions, samplePose, stills, cycles } from "../../poses.js";
 
 export { motions, stills, cycles };
@@ -14,7 +15,7 @@ const jointNames = [
 ];
 
 // MMDLoader's interpolants preserve the source VMD Bezier curves. Only
-// the requested rotations need bone names. No PMX or PMX textures loaded.
+// the requested rotations need bone names for the fallback retargeter.
 function readClip(loader, vmd) {
   const fingers = new Set(
     vmd.motions.map((m) => m.boneName).filter((n) => /^[左右][親人中薬小]指[０１２３]$/.test(n))
@@ -60,6 +61,7 @@ function fade(from, to, weight) {
     q,
     face,
     vmd: true,
+    ik: from.ik && to.ik ? blendIK(from.ik, to.ik, weight) : to.ik,
     cuff: T.MathUtils.lerp(from.cuff, to.cuff, weight),
     breath: T.MathUtils.lerp(from.breath, to.breath, weight),
   };
@@ -93,17 +95,20 @@ export async function motionLibrary() {
         ?.motions.filter((m) => !m.frameNum)
         .map((m) => [m.boneName, m.rotation])
     );
-    for (const key of files.get("思考")?.motions ?? []) {
+    // Keep the original keyframes intact for PMX playback and IK targets.
+    const thinking = files.get("思考");
+    const corrected = thinking?.motions.map((key) => {
       if (
         key.frameNum === 0 &&
         /^[左右](腕|ひじ|手首)$/.test(key.boneName) &&
         rest.has(key.boneName)
       )
-        key.rotation = rest.get(key.boneName).slice();
-    }
+        return { ...key, rotation: rest.get(key.boneName).slice() };
+      return key;
+    });
     for (const [name, vmd] of files) {
       try {
-        clips.set(name, readClip(loader, vmd));
+        clips.set(name, readClip(loader, vmd === thinking ? { ...vmd, motions: corrected } : vmd));
       } catch {
         missing.push(name);
       }
@@ -114,6 +119,7 @@ export async function motionLibrary() {
   const stand = clips.get("待机")?.sample(0).q ?? {};
   return {
     clips,
+    files,
     missing,
     sample(p, previous) {
       const name = p.pose,
@@ -125,6 +131,7 @@ export async function motionLibrary() {
         const target = {
           q: ["开心", "生气"].includes(name) ? stand : { ...stand, ...q },
           face,
+          ik: +p.geneIK ? this.fit?.(name, time) : undefined,
           vmd: true,
           cuff: name === "思考" ? 1 : 0,
           // Keep the subtle torso motion on expression-only clips too.
