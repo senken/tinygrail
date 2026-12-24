@@ -6,7 +6,7 @@ import { animateBody } from "./rig.js";
 import { hairPhysics } from "./hair-physics.js";
 import { clothPhysics } from "./cloth-physics.js";
 import { fitCapture } from "./mocap-fit.js";
-import { loadVideo, detectVideo, region } from "./mocap-detect.js";
+import { loadVideo, detectVideo, region, matchHands } from "./mocap-detect.js";
 
 const message = (s, error = false) => {
   $("status").textContent = s;
@@ -52,16 +52,32 @@ function bones(ctx, pts, overlay) {
     ctx.fill();
   }
 }
-function matchedPalms(row, w, h) {
-  if (!row.body) return [];
-  return row.palms.filter((hand) =>
-    [15, 16].some(
-      (k) =>
-        Math.hypot(((hand[0][0] - row.body[k][0]) * w) / h, hand[0][1] - row.body[k][1]) < 0.075
-    )
-  );
+const handSide = () => ["rightWrist", "leftWrist"].indexOf($("shot").value);
+const handColors = ["#ffe082", "#ff9786", "#8deaff", "#9bffba", "#bbafff"];
+function handBones(ctx, pts, detail) {
+  for (let j = 0; j < 5; j++) {
+    const first = 1 + j * 4;
+    ctx.strokeStyle = ctx.fillStyle = handColors[j];
+    ctx.lineWidth = detail ? 5 : 1.8;
+    ctx.beginPath();
+    ctx.moveTo(...pts[0]);
+    for (let n = 0; n < 4; n++) ctx.lineTo(...pts[first + n]);
+    ctx.stroke();
+    if (detail)
+      for (let n = 0; n < 4; n++) {
+        ctx.beginPath();
+        ctx.arc(...pts[first + n], n === 3 ? 7 : 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+  }
+  if (detail) {
+    ctx.fillStyle = "white";
+    ctx.beginPath();
+    ctx.arc(...pts[0], 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
-function sourceView(source, rect, row) {
+function sourceView(source, rect, row, matched) {
   const c = $("videoFrame"),
     ctx = c.getContext("2d");
   ctx.clearRect(0, 0, c.width, c.height);
@@ -72,24 +88,21 @@ function sourceView(source, rect, row) {
     ctx.fillText("已载入动作数据 · 无原视频", 300, 360);
     return;
   }
-  const k = Math.min(c.width / rect[2], c.height / rect[3]),
+  const j = handSide();
+  const hands = matched ?? (row?.body ? matchHands(row.body, row.palms, rect[2], rect[3]) : []);
+  const focus = j >= 0 && row?.body && (hands[j]?.[9] ?? row.body[16 - j]);
+  const k = focus ? c.width / (rect[3] * 0.215) : Math.min(c.width / rect[2], c.height / rect[3]),
     w = k * rect[2],
     h = k * rect[3],
-    x = (c.width - w) / 2,
-    y = (c.height - h) / 2;
+    x = c.width / 2 - (focus ? focus[0] : 0.5) * w,
+    y = c.height / 2 - (focus ? focus[1] : 0.5) * h;
   ctx.drawImage(source, ...rect, x, y, w, h);
   if (!$("overlay").checked || !row?.body) return;
   const xy = (p) => [x + p[0] * w, y + p[1] * h];
-  bones(ctx, row.body.map(xy), true);
-  ctx.strokeStyle = "#ffee90";
-  ctx.lineWidth = 1.8;
-  for (const palm of matchedPalms(row, w, h))
-    for (const i of [1, 5, 9, 13, 17]) {
-      ctx.beginPath();
-      ctx.moveTo(...xy(palm[0]));
-      for (let j = 0; j < 4; j++) ctx.lineTo(...xy(palm[i + j]));
-      ctx.stroke();
-    }
+  if (!focus || !hands[j]) bones(ctx, row.body.map(xy), true);
+  hands.forEach((p, i) => {
+    if (p && (j < 0 || j === i)) handBones(ctx, p.map(xy), false);
+  });
 }
 function skeleton(frame, angle) {
   const ctx = $("skeleton").getContext("2d"),
@@ -104,6 +117,25 @@ function skeleton(frame, angle) {
     ctx.moveTo(0, i);
     ctx.lineTo(600, i);
     ctx.stroke();
+  }
+  const side = handSide();
+  const measured = frame.matched?.[side];
+  $("handStatus").textContent = frame.handStatus
+    .map((t, j) => (j ? "左手" : "右手") + " · " + ($("digits").checked ? t : "关闭"))
+    .join("　");
+  if (side >= 0 && measured) {
+    const pts = measured.map((p) => [
+      (p[4] - measured[9][4]) * Math.cos(rad) + (p[6] - measured[9][6]) * Math.sin(rad),
+      p[5] - measured[9][5],
+    ]);
+    const scale = 275 / Math.max(0.075, ...pts.flat().map(Math.abs));
+    handBones(
+      ctx,
+      pts.map(([x, y]) => [300 + scale * x, 360 + scale * y]),
+      true
+    );
+    $("feet").textContent = (side ? "左手" : "右手") + " · 21 点";
+    return;
   }
   const pts = frame.points.map((p) => [
     300 + 326 * (p.x * Math.cos(rad) - p.z * Math.sin(rad)),
@@ -129,12 +161,15 @@ function skeleton(frame, angle) {
       ctx.stroke();
     }
   }
-  $("feet").textContent = frame.legs
-    .map((l, i) => {
-      const label = l.phase ?? (l.lock > 0.5 ? "锁定" : "自由");
-      return (i ? "左 · " : "右 · ") + label;
-    })
-    .join("　");
+  $("feet").textContent =
+    side >= 0
+      ? "未检出手部 · 全身参考"
+      : frame.legs
+          .map((l, i) => {
+            const label = l.phase ?? (l.lock > 0.5 ? "锁定" : "自由");
+            return (i ? "左 · " : "右 · ") + label;
+          })
+          .join("　");
 }
 async function character() {
   const ctx = await motionContext(),
@@ -241,7 +276,7 @@ async function character() {
             .join(" · ") || "骨骼跟随";
         last = sample.index;
       }
-      view.draw(angle, "dance");
+      view.draw(angle, $("shot").value);
     },
   };
 }
@@ -324,6 +359,7 @@ async function start() {
     depth: +$("depth").value / 100,
     lock: $("lock").checked,
     fast: $("fast").checked,
+    digits: $("digits").checked,
     roll: $("roll").checked,
     joint: $("joint").checked,
     hairMotion: $("hairMotion").checked,
@@ -335,6 +371,7 @@ async function start() {
       if (e.id !== "cancel") e.disabled = on;
     if (!on) {
       model.availability();
+      $("nextHand").disabled = !fit || !fit.frames.some((f) => f.matched.some(Boolean));
       $("roll").disabled = !$("lock").checked;
       $("detect").disabled = !video;
       $("crop").disabled = $("fps").disabled = $("hands").disabled = !video;
@@ -352,7 +389,12 @@ async function start() {
     const angle = +$("angle").value;
     $("seek").value = time;
     $("time").textContent = time.toFixed(2) + " / " + data.duration.toFixed(2) + " s";
-    sourceView(video, video && region(video, data.crop), data.frames[sample.index]);
+    sourceView(
+      video,
+      video && region(video, data.crop),
+      data.frames[sample.index],
+      sample.frame.matched
+    );
     skeleton(sample.frame, angle);
     model.draw(sample, angle, playing, data.fps);
   }
@@ -445,7 +487,7 @@ async function start() {
         $(id + "Val").textContent = $(id).value + "%";
       }
       for (const id of ["lock", "travel", "fast"]) $(id).checked = !!settings[id];
-      for (const id of ["roll", "joint", "hairMotion", "clothMotion"])
+      for (const id of ["roll", "joint", "hairMotion", "clothMotion", "digits"])
         $(id).checked = settings[id] !== false;
       model.availability();
     }
@@ -458,6 +500,9 @@ async function start() {
     $("fps").value = data.fps;
     $("crop").value = data.crop;
     $("credit").hidden = !source || !name.startsWith("舞蹈 · 右侧全身 30s");
+    $("dancer").style.visibility = "";
+    refit();
+    const counts = fit.frames.map((f) => f.matched.filter(Boolean).length);
     $("info").textContent =
       data.width +
       " × " +
@@ -469,10 +514,10 @@ async function start() {
       " / " +
       data.frames.length +
       " 帧　/　手部与腕点匹配 " +
-      data.frames.filter((f) => matchedPalms(f, data.width, data.height).length).length +
+      counts.filter(Boolean).length +
+      " 帧　/　双手 " +
+      counts.filter((n) => n === 2).length +
       " 帧";
-    $("dancer").style.visibility = "";
-    refit();
     seek(0);
     message("已就绪 · " + name);
   }
@@ -484,9 +529,12 @@ async function start() {
     busy(true);
     message("读取本机样片…");
     try {
-      const [a, b] = await Promise.all(
-        ["mp4", "json"].map((ext) => fetch("gene/mocap/" + filename + "." + ext))
-      );
+      const [a, b] = await Promise.all([
+        fetch("gene/mocap/" + filename + ".mp4"),
+        fetch("gene/mocap/" + filename + "-detail.json").then((r) =>
+          r.ok ? r : fetch("gene/mocap/" + filename + ".json")
+        ),
+      ]);
       if (!a.ok || !b.ok) throw Error("本机没有预置样片，请导入视频或动作 JSON");
       activate(
         await b.json(),
@@ -522,7 +570,7 @@ async function start() {
       $("detect").textContent = "开始识别";
       $("skeleton").getContext("2d").clearRect(0, 0, 600, 720);
       $("dancer").style.visibility = "hidden";
-      $("feet").textContent = "";
+      $("feet").textContent = $("handStatus").textContent = "";
       sourceView(video, region(video, $("crop").value));
       message(file.name);
     } catch (e) {
@@ -571,13 +619,39 @@ async function start() {
     }
   };
   $("cancel").onclick = () => controller?.abort();
-  $("overlay").onchange = () => show(time, true);
+  $("overlay").onchange = $("shot").onchange = () => show(time, true);
+  $("nextHand").onclick = () => {
+    if (!fit) return;
+    const j = handSide(),
+      { frames } = fit;
+    const visible = (i) => (j < 0 ? frames[i].matched.some(Boolean) : !!frames[i].matched[j]);
+    // Prefer the middle of a sustained detection over a single noisy tip.
+    const runs = [];
+    for (let i = 0; i < frames.length; ) {
+      if (!visible(i)) {
+        i++;
+        continue;
+      }
+      const from = i;
+      while (i < frames.length && visible(i)) i++;
+      runs.push({ length: i - from, index: Math.floor((from + i - 1) / 2) });
+    }
+    if (runs.length) {
+      const good = runs.filter((r) => r.length >= Math.max(2, Math.round(data.fps * 0.12)));
+      const list = good.length ? good : runs;
+      const t = (list.find((r) => r.index > previous) ?? list[0]).index / data.fps;
+      seek(t);
+      message("手势定位 · " + t.toFixed(2) + " s");
+      return;
+    }
+    message("当前侧未检出手部，请切换左右手或重新识别");
+  };
   $("refit").onclick = refit;
   for (const id of ["smooth", "depth"]) {
     $(id).oninput = () => ($(id + "Val").textContent = $(id).value + "%");
     $(id).onchange = refit;
   }
-  for (const id of ["lock", "travel", "fast", "roll", "joint"]) $(id).onchange = refit;
+  for (const id of ["lock", "travel", "fast", "roll", "joint", "digits"]) $(id).onchange = refit;
   for (const id of ["hairMotion", "clothMotion"])
     $(id).onchange = () => {
       model.invalidate();
@@ -646,7 +720,12 @@ async function start() {
         file.size > 12000000 ? Promise.reject(Error("动作文件过大")) : file.text().then(JSON.parse)
       );
   };
+  const query = new URLSearchParams(location.search);
+  const shot = query.get("hand");
+  if (shot === "right" || shot === "left") $("shot").value = shot + "Wrist";
   await example(location.hash === "#hd");
+  const at = Number(query.get("t"));
+  if (fit && Number.isFinite(at) && at > 0) seek(at);
   await list();
 }
 start().catch(fail);

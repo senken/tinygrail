@@ -272,6 +272,8 @@ export function viewer(canvas) {
             neck: [620, -178],
             dress: [1600, -960],
             knee: [650, -1500],
+            leftWrist: [390, -500],
+            rightWrist: [390, -500],
             leftElbow: [470, -500],
             rightElbow: [470, -500],
           }[shot];
@@ -281,7 +283,10 @@ export function viewer(canvas) {
     const center = new T.Vector3(0, y, 0);
     if (shot === "face" && focus) center.copy(focus);
     if (shot === "knee" && target.userData.kneeFocus) center.copy(target.userData.kneeFocus);
-    if ((shot === "leftElbow" || shot === "rightElbow") && target.userData[shot])
+    if (
+      ["leftElbow", "rightElbow", "leftWrist", "rightWrist"].includes(shot) &&
+      target.userData[shot]
+    )
       center.copy(target.userData[shot]);
     if (shot === "hair" && focus) center.add(focus);
     camera.position.set(4000 * s, 0, 4000 * c).add(center);

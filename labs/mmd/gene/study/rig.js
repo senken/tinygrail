@@ -615,6 +615,19 @@ export function animateBody(root, params, binding) {
         .applyMatrix4(frame)
         .applyQuaternion(root.quaternion)
         .add(root.position);
+      if (sample.capture) {
+        const name = i ? "leftWrist" : "rightWrist";
+        const hand = (root.userData[name] ??= new V());
+        const a = joints.sides[i];
+        hand
+          .copy(a.wrist)
+          .addScaledVector(direction(a.elbow, a.wrist), 30)
+          .applyMatrix4(limbs[i].hand)
+          .applyMatrix4(chest)
+          .applyMatrix4(frame)
+          .applyQuaternion(root.quaternion)
+          .add(root.position);
+      }
     }
     root.userData.kneeFocus = joints.sides[1].knee
       .clone()

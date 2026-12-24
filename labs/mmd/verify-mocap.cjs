@@ -45,6 +45,18 @@ async function verify(p) {
     assert.equal(await p.inputValue("#seek"), "14.4");
     assert.ok((await pixel()) === mid);
   }
+  for (const shot of ["leftWrist", "rightWrist"]) {
+    await p.selectOption("#shot", shot);
+    await p.click("#nextHand");
+    assert.match(await p.innerText("#feet"), /21 点/);
+    const measured = await pixel();
+    await p.uncheck("#digits");
+    assert.ok((await pixel()) !== measured);
+    await p.check("#digits");
+    assert.ok((await pixel()) === measured);
+  }
+  await p.selectOption("#shot", "dance");
+  await seek(14.4);
   await p.click('[data-view="90"]');
   assert.ok((await pixel()) !== mid);
   await p.click('[data-view="0"]');
@@ -103,7 +115,9 @@ async function verify(p) {
       const { fitCapture } = await import("/gene/study/mocap-fit.js"),
         { fingers } = await import("/gene/study/preset-body.js"),
         { anchors } = await import("/gene/study/rig.js");
-      const raw = await (await fetch("/gene/mocap/" + clip + ".json")).json();
+      const original = await (await fetch("/gene/mocap/" + clip + ".json")).json();
+      const detail = await fetch("/gene/mocap/" + clip + "-detail.json");
+      const raw = detail.ok ? await detail.json() : original;
       const b = await fingers(),
         joints = anchors({});
       const options = { smoothing: 0.58, depth: 0.82, lock: true, travel: true, fast: true };
@@ -112,6 +126,27 @@ async function verify(p) {
       const track = fitCapture(raw, {}, b, options);
       const baseline = fitCapture(raw, {}, b, { ...options, roll: false, joint: false });
       const phases = new Set();
+      const count = (t) => t.frames.filter((f) => f.matched.some(Boolean)).length;
+      const measured = count(track);
+      const initial = count(fitCapture(original, {}, b, options));
+      if (detail.ok && measured <= initial) throw Error("no gain in hand coverage");
+      const digits = Object.keys(track.frames[0].q).filter((k) => k.includes("指"));
+      if (digits.length !== 30) throw Error("missing finger bones");
+      for (const j of [0, 1]) {
+        const id = j ? "左" : "右";
+        let maxCurl = 0;
+        track.frames.forEach((f, i) => {
+          if (f.matched[j] && f.handStatus[j] !== "实测")
+            throw Error("inferred hand marked as measured");
+          if (f.matched[0] && f.matched[0] === f.matched[1]) throw Error("duplicate hand");
+          if (i && f.arms[j].palm.angleTo(track.frames[i - 1].arms[j].palm) > 17 / raw.fps + 1e-6)
+            throw Error("wrist reversal");
+          for (const key of digits)
+            if (key.startsWith(id))
+              maxCurl = Math.max(maxCurl, f.q[key].angleTo(track.frames[0].q[key]));
+        });
+        if (!(maxCurl > 0.1)) throw Error("frozen fingers");
+      }
       const rms = (values) => Math.sqrt(values.reduce((s, v) => s + v * v, 0) / values.length);
       function metrics({ frames }) {
         const slip = [],
@@ -229,6 +264,8 @@ async function verify(p) {
         maxArm,
         locked,
         maxSlide,
+        initial,
+        measured,
         phases: phases.size,
         before: metrics(baseline),
         after: metrics(track),

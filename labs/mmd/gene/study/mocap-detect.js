@@ -42,6 +42,98 @@ const point = ({ x, y, z }) => [round(x), round(y), round(z)];
 const pack = (points, world) =>
   points.map((p, i) => [...point(p), round(p.visibility ?? 1), ...point(world[i])]);
 
+// Match both hands at once. Do not let crossed wrists consume the same
+// detection twice. All distances are fractions of the cropped frame height.
+export function matchHands(body, palms, width, height) {
+  const result = [null, null];
+  if (!body) return result;
+  const distance = (a, b) => Math.hypot(((a[0] - b[0]) * width) / height, a[1] - b[1]);
+  const candidates = [];
+  for (const p of palms) {
+    const size = Math.max(...[5, 9, 17].map((k) => distance(p[k], p[0])));
+    if (size < 0.009 || size > 0.15) continue;
+    for (const j of [0, 1]) {
+      const k = 16 - j,
+        d = distance(p[0], body[k]);
+      if (d > Math.min(0.075, 0.022 + size * 0.98)) continue;
+      const cost = d + 0.28 * distance(p[5], body[k + 4]) + 0.22 * distance(p[17], body[k + 2]);
+      candidates.push({ p, j, cost });
+    }
+  }
+  for (const { p, j } of candidates.sort((a, b) => a.cost - b.cost)) {
+    const other = result[1 - j];
+    if (result[j] || (other && distance(p[0], other[0]) + distance(p[9], other[9]) < 0.035))
+      continue;
+    result[j] = p;
+  }
+  return result;
+}
+
+export async function handCrops(files, HandLandmarker) {
+  // Each moving crop has its own tracker. Reusing one video tracker for
+  // alternating hands would propagate the previous hand into the other ROI.
+  const trackers = [];
+  const close = () => trackers.forEach((t) => t.close());
+  try {
+    for (let i = 0; i < 2; i++)
+      trackers.push(
+        await HandLandmarker.createFromOptions(files, {
+          baseOptions: { modelAssetPath: base + "hand_landmarker.task" },
+          runningMode: "VIDEO",
+          numHands: 1,
+          minHandDetectionConfidence: 0.16,
+          minHandPresenceConfidence: 0.32,
+          minTrackingConfidence: 0.38,
+        })
+      );
+  } catch (e) {
+    close();
+    throw e;
+  }
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 288;
+  const ctx = tile.getContext("2d", { alpha: false, willReadFrequently: true });
+  function detect(video, [x, y, w, h], body, time, fallback = []) {
+    if (!body) return [];
+    const palms = [...fallback];
+    const torso = Math.hypot(
+      ((body[11][0] + body[12][0] - body[23][0] - body[24][0]) * w) / 2,
+      ((body[11][1] + body[12][1] - body[23][1] - body[24][1]) * h) / 2
+    );
+    const span = Math.min(w, h * 0.52, Math.max(h * 0.15, torso * 0.82));
+    for (const [j, tracker] of trackers.entries()) {
+      const k = 16 - j;
+      if (body[k][3] < 0.22) continue;
+      const center = (n) => body[k][n] * 0.24 + (body[k + 2][n] + body[k + 4][n]) * 0.38;
+      const u = Math.max(0, Math.min(w - span, center(0) * w - span / 2));
+      const v = Math.max(0, Math.min(h - span, center(1) * h - span / 2));
+      ctx.drawImage(video, x + u, y + v, span, span, 0, 0, tile.width, tile.height);
+      let r = tracker.detectForVideo(tile, time);
+      // Gloves and strong lighting often hide a palm from the colour
+      // detector. Retry only missing regions with luminance as input.
+      if (!r.landmarks.length && !matchHands(body, palms, w, h)[j]) {
+        const pixels = ctx.getImageData(0, 0, tile.width, tile.height);
+        const a = pixels.data;
+        for (let i = 0; i < a.length; i += 4) {
+          const l = 0.24 * a[i] + 0.67 * a[i + 1] + 0.09 * a[i + 2];
+          a[i] = a[i + 1] = a[i + 2] = l;
+        }
+        ctx.putImageData(pixels, 0, 0);
+        r = tracker.detectForVideo(tile, time + 1);
+      }
+      if (!r.landmarks.length) continue;
+      const pts = r.landmarks[0].map((p) => ({
+        x: (u + p.x * span) / w,
+        y: (v + p.y * span) / h,
+        z: (p.z * span) / w,
+      }));
+      palms.push(pack(pts, r.worldLandmarks[0]));
+    }
+    return matchHands(body, palms, w, h).filter(Boolean);
+  }
+  return { detect, close };
+}
+
 export async function detectVideo(
   video,
   { crop = "full", fps = 25, hands = true, signal, progress = () => {} } = {}
@@ -63,7 +155,7 @@ export async function detectVideo(
   canvas.height = Math.round(rect[3] * scale);
   const frames = [],
     count = Math.ceil(duration * fps - 1e-6);
-  let pose, hand;
+  let pose, hand, crops;
   try {
     pose = await PoseLandmarker.createFromOptions(files, {
       ...options("pose_landmarker_full"),
@@ -71,13 +163,15 @@ export async function detectVideo(
       minPoseDetectionConfidence: 0.4,
       minTrackingConfidence: 0.45,
     });
-    if (hands)
+    if (hands) {
+      crops = await handCrops(files, HandLandmarker);
       hand = await HandLandmarker.createFromOptions(files, {
         ...options("hand_landmarker"),
         numHands: 2,
         minHandDetectionConfidence: 0.35,
         minHandPresenceConfidence: 0.4,
       });
+    }
     for (let i = 0; i < count; i++) {
       signal?.throwIfAborted();
       const t = i / fps;
@@ -91,13 +185,14 @@ export async function detectVideo(
         : null;
       const fingers = hand?.detectForVideo(canvas, t * 1000);
       const palms = fingers?.landmarks.map((pts, j) => pack(pts, fingers.worldLandmarks[j])) ?? [];
-      frames.push({ body, palms });
+      frames.push({ body, palms: crops ? crops.detect(video, rect, body, t * 1000, palms) : [] });
       progress(i + 1, count, canvas, frames[i]);
     }
     if (!frames.some((f) => f.body))
       throw Error("未识别到人体，请检查裁切范围或换用清晰的全身视频");
     return { version: 1, duration, fps, crop, width: rect[2], height: rect[3], frames };
   } finally {
+    crops?.close();
     hand?.close();
     pose?.close();
   }

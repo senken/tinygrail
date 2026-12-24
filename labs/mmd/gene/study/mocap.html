@@ -39,7 +39,7 @@
         <option>15</option>
         <option>10</option></select
       >帧/秒
-      <label><input type="checkbox" id="hands" checked /> 手指识别</label>
+      <label><input type="checkbox" id="hands" checked /> 手部局部识别</label>
       <button id="detect" disabled>重新识别</button><button id="cancel" hidden>取消</button>
       <small>仅在本机处理前 30 秒</small>
     </section>
@@ -107,6 +107,17 @@
         <button id="refit">重新拟合</button>
       </div>
       <div class="bar">
+        <b>手部</b>
+        <select id="shot" aria-label="手部特写">
+          <option value="dance">全身</option>
+          <option value="rightWrist">右手特写</option>
+          <option value="leftWrist">左手特写</option>
+        </select>
+        <label><input type="checkbox" id="digits" checked /> 掌向与指节拟合</label>
+        <button id="nextHand" title="跳到下一段检出手部的画面">下一处手势</button>
+        <small id="handStatus"></small>
+      </div>
+      <div class="bar">
         <b>运动</b>
         <label title="关闭后回到旧版脚踝锁定"
           ><input type="checkbox" id="roll" checked /> 五态足底接触</label
@@ -131,7 +142,8 @@
       </div>
     </section>
     <p>
-      动作库随当前浏览器和访问地址保存，含关键点与拟合设置，不包含视频。重载动作会使用当前角色。手部识别不稳定时自动减弱指节驱动，脚底与前后距离为单机位估计。
+      动作库随当前浏览器和访问地址保存，含关键点与拟合设置，不包含视频。重载动作会使用当前角色。手部识别不稳定时自动减弱指节驱动，脚底与前后距离为单机位估计。手部特写中的实测表示检出
+      21 点，短时漏检会插值，长时遮挡回退到身体腕点和放松手型。
     </p>
   </main>
   <script type="module" src="gene/study/mocap.js"></script>
