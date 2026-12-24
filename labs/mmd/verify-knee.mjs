@@ -1,7 +1,7 @@
 // node verify-knee.mjs
 import assert from "node:assert/strict";
-import { Matrix4, Vector3, MathUtils } from "three";
-import { kneeSweep } from "./gene/study/rig.js";
+import { BufferGeometry, Float32BufferAttribute, Matrix4, Vector3, MathUtils } from "three";
+import { kneeSweep, kneeFairing } from "./gene/study/rig.js";
 
 const thigh = new Matrix4().makeRotationX(-0.75).setPosition(0, 10, 30);
 for (const side of [-1, 1]) {
@@ -40,3 +40,39 @@ for (const side of [-1, 1]) {
   }
 }
 console.log("Verified both knee pivots, patellar radius, crease order and leg endpoints");
+
+// A strip with a crease at the UV seam, plus a front vertex outside the mask.
+const mesh = new BufferGeometry();
+const rest = [
+  [0, 0, -30],
+  [0, 0, -30],
+  [-10, 25, -28],
+  [10, 25, -28],
+  [-10, -25, -28],
+  [10, -25, -28],
+  [0, 0, 26],
+];
+const positions = new Float32BufferAttribute(
+  rest.flat().map((v) => v / 500),
+  3
+);
+mesh.setAttribute("position", positions);
+mesh.setIndex([0, 2, 3, 1, 5, 4, 6, 3, 2]);
+const fair = kneeFairing(
+  mesh,
+  rest.map(([, y]) => ({ leg: true, side: 0, kneeDistance: -y })),
+  { sides: [{ knee: new Vector3() }] }
+);
+const lateral = new Vector3(1, 0, 0);
+positions.setZ(0, -0.08);
+positions.setZ(1, -0.08);
+const original = positions.array.slice();
+fair([{ lateral, bendGain: 0 }]);
+assert.deepEqual(positions.array, original);
+fair([{ lateral, bendGain: 1 }]);
+const point = (i) => new Vector3().fromBufferAttribute(positions, i);
+assert.ok(point(0).z > original[2], "crease was not relaxed");
+assert.deepEqual(point(0), point(1), "seam opened");
+assert.deepEqual(positions.array.slice(-3), original.slice(-3), "front moved");
+for (let i = 0; i < rest.length; i++) assert.equal(point(i).x, original[3 * i], "width changed");
+console.log("Verified knee smoothing, straight pose, seam, front and width");

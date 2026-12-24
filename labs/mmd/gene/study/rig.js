@@ -114,7 +114,7 @@ export function kneeSweep({ hip, knee, ankle }, thigh, shin) {
   // The base mesh has ~29 pattern units of knee depth on either side
   // of the pivot, compared with ~16 at the elbow.
   const size = (hip.distanceTo(knee) + knee.distanceTo(ankle)) / 260;
-  return hingeSweep(hip, knee, ankle, thigh, shin, size, 0.42);
+  return hingeSweep(hip, knee, ankle, thigh, shin, size, 0.3);
 }
 
 // Separate flexion and twist in the proximal bone's frame after IK.
@@ -213,12 +213,15 @@ function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
       )
     );
   const thigh = rotateAbout(hip, blend(rot("足"), strength));
-  const shin = thigh.clone().multiply(rotateAbout(knee, blend(rot("ひざ"), strength)));
+  const kneeRotation = blend(rot("ひざ"), strength);
+  const shin = thigh.clone().multiply(rotateAbout(knee, kneeRotation));
+  const lateral = new V(1, 0, 0).transformDirection(thigh);
+  const bendGain = smoothstep(kneeRotation.angleTo(new Q()), 0, 1.15);
   const foot = shin.clone().multiply(rotateAbout(ankle, blend(rot("足首"), strength)));
   const shift = knee.clone().applyMatrix4(thigh).sub(knee);
   const sweep = elbowSweep(a, humerus, forearm);
   const flex = kneeSweep(a, thigh, shin);
-  return { humerus, forearm, sweep, hand, thigh, shin, flex, foot, shift };
+  return { humerus, forearm, sweep, hand, thigh, shin, flex, foot, shift, lateral, bendGain };
 }
 
 function weights(mesh, joints) {
@@ -330,6 +333,62 @@ function hairCapsules(joints, head, chest, limbs) {
   return capsules;
 }
 
+// Gather the one-ring neighbourhood once in rest space. UV seams have
+// duplicate vertices, so weld only the smoothing stencil, not the mesh.
+export function kneeFairing(g, weights, joints) {
+  const p = g.attributes.position;
+  const byPosition = new Map();
+  const vertices = weights.map((w, i) => {
+    if (!w.leg || Math.abs(w.kneeDistance) > 150) return null;
+    const point = new V().fromBufferAttribute(p, i);
+    const key = point
+      .toArray()
+      .map((v) => Math.round(v * 10000))
+      .join();
+    if (!byPosition.has(key)) {
+      const a = joints.sides[w.side];
+      const back = a.knee.z - point.z * 500;
+      const gain = smoothstep(back, 0, 26) * (1 - smoothstep(Math.abs(w.kneeDistance), 25, 105));
+      byPosition.set(key, { i, ids: [], neighbours: new Set(), gain, side: w.side, next: new V() });
+    }
+    const node = byPosition.get(key);
+    node.ids.push(i);
+    return node;
+  });
+  const index = g.index.array;
+  for (let i = 0; i < index.length; i += 3)
+    for (let j = 0; j < 3; j++) {
+      const a = vertices[index[i + j]],
+        b = vertices[index[i + ((j + 1) % 3)]];
+      if (a && b && a !== b) {
+        a.neighbours.add(b.i);
+        b.neighbours.add(a.i);
+      }
+    }
+  const nodes = [...byPosition.values()].filter((n) => n.gain && n.neighbours.size);
+  const v = new V(),
+    center = new V();
+  // Jacobi passes always read the previous pass. Each frame starts
+  // from freshly skinned positions, so holding a pose cannot shrink it.
+  return (limbs) => {
+    if (!limbs.some((l) => l.bendGain)) return;
+    for (let pass = 0; pass < 5; pass++) {
+      for (const n of nodes) {
+        const { next, i, neighbours, gain, side } = n;
+        next.set(0, 0, 0);
+        for (const j of neighbours) next.add(v.fromBufferAttribute(p, j));
+        next.multiplyScalar(1 / neighbours.size);
+        center.fromBufferAttribute(p, i);
+        // Retain the full transverse width of each posed leg.
+        const axis = limbs[side].lateral;
+        next.addScaledVector(axis, center.dot(axis) - next.dot(axis));
+        next.lerp(center, 1 - gain * 0.49 * limbs[side].bendGain);
+      }
+      for (const { next, ids } of nodes) for (const i of ids) p.setXYZ(i, next.x, next.y, next.z);
+    }
+  };
+}
+
 export function animateBody(root, params, binding) {
   const joints = anchors(params);
   const fingers = fingerRig(binding, joints);
@@ -354,6 +413,7 @@ export function animateBody(root, params, binding) {
       });
   }
   const skin = root.getObjectByName("VRoidBody").geometry;
+  const smoothKnees = kneeFairing(skin, moving.find((m) => m.g === skin).weights, joints);
   const mask = skin.attributes.clothMask;
   // Saved outfits may still have the older, longer coverage mask.
   const opening = skirtOpening(root.getObjectByName("Skirt"));
@@ -455,6 +515,7 @@ export function animateBody(root, params, binding) {
         }
         pos.setXYZ(i, out.x * 0.002, out.y * 0.002, out.z * 0.002);
       }
+      if (g === skin) smoothKnees(limbs);
       pos.needsUpdate = true;
       if (g.attributes.jaw) skinNormals(g);
       else g.computeVertexNormals();
