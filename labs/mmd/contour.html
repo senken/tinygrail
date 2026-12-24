@@ -131,6 +131,18 @@
         </div>
         <fieldset id="tuning" disabled>
           <div class="row"><b>下脸 · 多视角拟合</b><span id="fitState" role="status"></span></div>
+          <div class="row">
+            <label
+              >曲率修正 <input type="range" id="curvature" min="0" max="100" value="100" /><output
+                id="curvatureOut"
+              ></output
+            ></label>
+            <b id="jawMetric"></b>
+            <small
+              >0% 对照修正前，100% 应用八轮拟合结果。下脸偏差取左右视图距头顶 315–391 px
+              的口周至下巴前缘。</small
+            >
+          </div>
           <div id="controls">
             <label
               >口周权重偏移 <output id="mouthOut"></output

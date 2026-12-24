@@ -21,6 +21,43 @@ async function verify(p) {
   const [forehead, back] = await band();
   assert.ok(forehead < 3 && back < 4);
   assert.ok(parseFloat((await p.innerText("#metric")).split("→")[1]) < 4);
+  // Independently intersect the rendered triangles in both directions.
+  // A change in successive tangent turns measures abrupt curvature changes.
+  const jaw = () =>
+    p.evaluate(() => {
+      const g = window.readSkin()[0],
+        pos = g.attributes.position,
+        index = g.index.array;
+      const directions = Array.from(
+        { length: 10 },
+        (_, j) => ((45 + j * 5) * Math.PI) / 180
+      ).flatMap((a) => [1, -1].map((sign) => [sign * Math.cos(a), Math.sin(a)]));
+      const rows = Array.from({ length: 77 }, () => directions.map(() => -Infinity));
+      for (let i = 0; i < index.length; i++) {
+        const a = index[i],
+          b = index[i % 3 === 2 ? i - 2 : i + 1];
+        const lo = 226 - pos.getY(a),
+          hi = 226 - pos.getY(b);
+        for (let y = Math.max(315, Math.ceil(lo)); y < hi && y <= 391; y++) {
+          const t = (y - lo) / (hi - lo);
+          const x = pos.getX(a) * (1 - t) + pos.getX(b) * t;
+          const z = pos.getZ(a) * (1 - t) + pos.getZ(b) * t;
+          const r = rows[y - 315];
+          directions.forEach(([c, s], k) => {
+            r[k] = Math.max(r[k], x * c + z * s);
+          });
+        }
+      }
+      return directions.map((_, k) => {
+        const angle = (i) => Math.atan((rows[i][k] - rows[i - 4][k]) / 4);
+        let total = 0;
+        for (let i = 12; i < rows.length; i++)
+          total += Math.abs(angle(i) - 2 * angle(i - 4) + angle(i - 8));
+        return (total * 180) / Math.PI / (rows.length - 12);
+      });
+    });
+  const jawError = async () =>
+    (await p.innerText("#jawMetric")).match(/[0-9.]+(?= px)/g).map(Number);
   const read = () =>
     p.evaluate(async () => {
       const { Vector3 } = await import("three");
@@ -74,6 +111,25 @@ async function verify(p) {
   };
   console.log({ forehead, back, ...(await read()) });
   assert.equal(await check(), 0);
+  const after = await jaw(),
+    fitError = await jawError();
+  await p.locator("#curvature").press("Home");
+  const before = await jaw(),
+    baseError = await jawError();
+  console.log({ baseError, fitError, before, after });
+  assert.equal(fitError.length, 2);
+  assert.ok(fitError[0] < baseError[0] * 0.8 && fitError[1] < baseError[1] * 0.6);
+  assert.ok(after.every((v, i) => v < before[i]));
+  assert.deepEqual(await band(), [forehead, back]);
+  const fullDelta = await check();
+  assert.ok(fullDelta > 5 && fullDelta < 12);
+  await p.locator("#curvature").evaluate((el) => {
+    el.value = 50;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.ok(Math.abs((await check()) - fullDelta / 2) < 0.001);
+  await p.click("#defaults");
+  assert.equal(await check(), 0);
   await p.evaluate(() => (document.getElementById("sections").open = true));
   for (const [mouth, chin, depth, round] of [
     [100, 100, 7, 100],
@@ -97,12 +153,19 @@ async function verify(p) {
   assert.equal(await check(), 0);
   await p.check("#holdout");
   assert.equal(await p.isDisabled("#mouth"), true);
+  assert.equal(await p.isDisabled("#curvature"), true);
   await p.uncheck("#holdout");
   await p.uncheck("#surface");
   await p.check("#surface");
   assert.equal(await check(), 0);
   await p.locator("#inset").press("End");
   assert.ok((await band())[0] > forehead + 4);
+  await p.locator("#curvature").press("ArrowLeft");
+  await p.click("#saveStep");
+  await p.waitForSelector("#saveStep:enabled");
+  await p.reload();
+  await p.waitForSelector("#saveStep:enabled");
+  assert.equal(await p.inputValue("#curvature"), "99");
   assert.deepEqual(errors, []);
 }
 (async () => {

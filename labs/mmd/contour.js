@@ -1,4 +1,5 @@
 import * as T from "three";
+import { fitJaw } from "./gene/study/jaw-fit.js";
 import {
   refineSkin,
   skullFit,
@@ -518,6 +519,7 @@ function updateTuning() {
     $(id + "Out").value = draft[id] ? signed(draft[id]) + "%" : "自适应";
   $("depthOut").value = signed(draft.depth) + " px";
   $("roundOut").value = draft.round + "%";
+  $("curvatureOut").value = $("curvature").value + "%";
   const pause = $("holdout").checked
     ? "留出验证期间暂停"
     : !$("fair").checked
@@ -608,6 +610,24 @@ function reportCheeks(rows) {
     }
   $("cheekError").textContent = "正面耳前脸线平均偏差 " + (sum / n).toFixed(2) + " px";
 }
+const neutralJaw = { mouth: 0, chin: 0, depth: 0, round: 70 };
+const jawCache = new WeakMap();
+function correctJaw(vertices, source, strength) {
+  // Solve on the neutral mesh. Keep all four hand edits additive so a
+  // second fit never cancels slider motion or accumulates deformations.
+  if (!jawCache.has(source)) {
+    const neutral = roundJaw(source, depthPolicy(views, neutralJaw), neutralJaw);
+    const surface = dome(fitCheeks(neutral, 1), skullFit(views, 2));
+    // Include the lip seam in the silhouette, excluding the extra eyeball vertices.
+    const index = patch.geo.index.array.subarray(0, patch.patchStart);
+    jawCache.set(source, fitJaw(surface, index, head.offset, views));
+  }
+  for (const [i, dz] of jawCache.get(source)) {
+    const [x, y, z] = vertices[i];
+    vertices[i] = [x, y, z + strength * dz];
+  }
+}
+
 function mapHead(settings, mode) {
   const activePolicy = settings.fair && !settings.holdout;
   const current = !settings.fair
@@ -637,6 +657,12 @@ function mapHead(settings, mode) {
     p.paintUV.needsUpdate = true;
   }
   const fitted = settings.features ? mapped : dome(shape(current.base), fit);
+  if (activePolicy && settings.balance && Number(settings.curvature) > 0)
+    correctJaw(
+      fitted,
+      settings.features ? study.legacy.xyz : study.legacy.base,
+      Number(settings.curvature) / 100
+    );
   const t = Number(settings.mix) / 100;
   const xyz = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, fitted[i][k], t)));
 
@@ -712,6 +738,10 @@ function draw() {
     [100, 220],
     [60, 330],
   ].map(([lo, hi]) => ({ lo, hi, sum: 0, count: 0 }));
+  const jawErrors = new Map([
+    [45, []],
+    [90, []],
+  ]);
   let over = 0;
   let beforeCount = 0,
     before = 0,
@@ -733,6 +763,14 @@ function draw() {
           band.count++;
         }
       });
+    const jaw = jawErrors.get(Math.abs(v.angle));
+    if (jaw) {
+      const k = v.s > 0 ? 1 : 0;
+      for (let y = 315; y <= 391; y++) {
+        if (rows[y][k] && Number.isFinite(v.ref[y][k]))
+          jaw.push(Math.abs(rows[y][k].x - v.ref[y][k]));
+      }
+    }
     beforeCount += v.initial.n;
     before += v.initial.sum;
     after += score.sum;
@@ -794,6 +832,16 @@ function draw() {
       }
     }
   }
+  $("jawMetric").textContent =
+    "下脸偏差　" +
+    Array.from(
+      jawErrors,
+      ([angle, a]) =>
+        angle +
+        "° " +
+        (a.length ? (a.reduce((sum, v) => sum + v, 0) / a.length).toFixed(2) : "—") +
+        " px"
+    ).join(" · ");
   const [forehead, back] = sideBands.map((b) => (b.count ? (b.sum / b.count).toFixed(2) : "—"));
   const triangles = parts
     .filter((p) => p.skin)
@@ -912,7 +960,7 @@ function headResult(params) {
 // any of the editor controls, canvases or event listeners.
 export async function defaultHead(url) {
   await initModel(url, false);
-  study = solve(views, { mouth: 0, chin: 0, depth: 0, round: 70 });
+  study = solve(views, neutralJaw);
   const front = frontPaint(views[0].bg, top);
   front.compose(new Set(["brows", "eyes", "mouth", "nose", "blush"]));
   eyeTargets = front.targets;
@@ -921,6 +969,7 @@ export async function defaultHead(url) {
   return headResult({
     fair: true,
     balance: true,
+    curvature: 100,
     cheeks: true,
     cheekAmount: 100,
     skull: true,
@@ -968,6 +1017,7 @@ async function run({ saved, records, urls, dirty, stale }) {
   updateEstimates();
   function refit(reset = false) {
     // Always rebuild from the same unweighted surface, even after repeated edits.
+    if (reset) $("curvature").value = $("curvature").defaultValue;
     study = full = applyDepth(full, views, readTuning(reset));
     updateEstimates();
   }
@@ -1098,6 +1148,7 @@ async function run({ saved, records, urls, dirty, stale }) {
     "radius",
     "fair",
     "balance",
+    "curvature",
     "cheeks",
     "cheekAmount",
     "skull",
