@@ -114,11 +114,11 @@ export function kneeSweep({ hip, knee, ankle }, thigh, shin) {
   // The base mesh has ~29 pattern units of knee depth on either side
   // of the pivot, compared with ~16 at the elbow.
   const size = (hip.distanceTo(knee) + knee.distanceTo(ankle)) / 260;
-  return hingeSweep(hip, knee, ankle, thigh, shin, size, 0.3);
+  return hingeSweep(hip, knee, ankle, thigh, shin, size, true);
 }
 
 // Separate flexion and twist in the proximal bone's frame after IK.
-function hingeSweep(start, pivot, endPoint, upper, lower, size, compression = 0) {
+function hingeSweep(start, pivot, endPoint, upper, lower, size, knee = false) {
   const along = direction(start, endPoint);
   const relative = new Q()
     .setFromRotationMatrix(upper)
@@ -132,7 +132,8 @@ function hingeSweep(start, pivot, endPoint, upper, lower, size, compression = 0)
   const inward = new V().crossVectors(axis, along);
   const twist = new Q().setFromAxisAngle(axis, -angle).multiply(relative);
   const tangent = Math.tan(angle / 2);
-  const squeeze = compression * Math.sin(angle / 2) ** 2;
+  const flexion = knee ? Math.sin(angle / 2) ** 2 : 0;
+  const squeeze = 0.3 * flexion;
   // A rotating compression direction can reverse the fold at deep angles.
   const bisector = inward.clone().applyAxisAngle(axis, angle / 2);
   const limit = 0.66 * Math.min(start.distanceTo(pivot), endPoint.distanceTo(pivot));
@@ -153,7 +154,12 @@ function hingeSweep(start, pivot, endPoint, upper, lower, size, compression = 0)
     const inner = Math.min(limit, 8 * size + Math.max(0, h) * tangent);
     const crease = h > 0 && Math.abs(d) < inner;
     if (crease) folded.copy(out);
-    out.addScaledVector(along, d).applyQuaternion(turn);
+    // The front of the knee was stretched over the entire bend. Keep the
+    // patellar patch compact and give it relief along the outward bisector.
+    const cap = flexion * smoothstep(-h, 0, 12 * size);
+    const travel = d * (1 - 0.92 * cap * (1 - smoothstep(Math.abs(d), 0, span)));
+    out.addScaledVector(along, travel).applyQuaternion(turn);
+    if (cap) out.addScaledVector(bisector, -4 * size * cap * (1 - smoothstep(Math.abs(d), 0, 12 * size)));
     // Inner layers would intersect under pure rotation. Round just those
     // layers into the crook, with more clearance for the sleeve than skin.
     if (crease) {
@@ -370,8 +376,10 @@ export function kneeFairing(g, weights, joints) {
       const a = joints.sides[w.side];
       const back = a.knee.z - point.z * 500;
       const gain = smoothstep(back, 0, 26) * (1 - smoothstep(Math.abs(w.kneeDistance), 25, 105));
-      // A pointed profile at the joint that fades out tangentially on both sides.
-      const fold = gain * Math.max(0, 1 - Math.abs(w.kneeDistance) / 28) ** 2;
+      // On Base Female the shin weight crosses 50% at the joint in front,
+      // but about 14 pattern units above it in back (13 along the leg).
+      const scale = (a.hip.distanceTo(a.knee) + a.knee.distanceTo(a.ankle)) / 460;
+      const fold = gain * Math.max(0, 1 - Math.abs(w.kneeDistance / scale + 13) / 30) ** 2;
       byPosition.set(key, {
         i,
         ids: [],

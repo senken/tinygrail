@@ -22,12 +22,25 @@ for (const side of [-1, 1]) {
       close(flex(hip.clone(), -211 * scale), hip.clone().applyMatrix4(thigh));
       close(flex(ankle.clone(), 249 * scale), ankle.clone().applyMatrix4(shin));
       const front = new Vector3(0, 0, 26 * scale);
-      const tip = front.clone().applyMatrix4(new Matrix4().makeRotationX(angle / 2));
+      const relief = 4 * (460 / 260) * scale * Math.sin(angle / 2) ** 2;
+      const tip = front
+        .clone()
+        .setLength(front.length() + relief)
+        .applyMatrix4(new Matrix4().makeRotationX(angle / 2));
       close(flex(front.add(knee), 0), tip.add(knee).applyMatrix4(thigh));
       // Check that the back of the knee passes through the fold in order.
       const across = new Vector3(0, -1, 0)
         .applyMatrix4(new Matrix4().makeRotationX(angle / 2))
         .transformDirection(thigh);
+      // The front transition must not stretch the cap into a broad arc.
+      const patch = [-7, 7].map((offset) => {
+        const d = offset * scale;
+        return flex(knee.clone().add(new Vector3(0, -d, 26 * scale)), d)
+          .sub(pivot)
+          .dot(across);
+      });
+      assert.ok(patch[0] < 0 && patch[1] > 0, "cap slipped past the pivot");
+      assert.ok(patch[1] - patch[0] < 24 * scale, "cap stretched");
       let last = -Infinity;
       for (let i = -110; i <= 110; i++) {
         const d = i * scale;
@@ -44,8 +57,8 @@ console.log("Verified both knee pivots, patellar radius, crease order and leg en
 // A strip with a crease at the UV seam, plus a front vertex outside the mask.
 const mesh = new BufferGeometry();
 const rest = [
-  [0, 0, -30],
-  [0, 0, -30],
+  [0, 13, -30],
+  [0, 13, -30],
   [-10, 25, -28],
   [10, 25, -28],
   [-10, -25, -28],
@@ -64,7 +77,7 @@ mesh.setIndex([0, 2, 3, 1, 5, 4, 6, 7, 8]);
 const fair = kneeFairing(
   mesh,
   rest.map(([, y]) => ({ leg: true, side: 0, kneeDistance: -y })),
-  { sides: [{ knee: new Vector3() }] }
+  { sides: [{ knee: new Vector3(), hip: new Vector3(0, 211, 0), ankle: new Vector3(0, -249, 0) }] }
 );
 const lateral = new Vector3(1, 0, 0);
 positions.setZ(0, -0.08);
