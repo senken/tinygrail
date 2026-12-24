@@ -1,0 +1,118 @@
+// Run against the local lab with Playwright. Inspect the rendered buffers
+// without adding globals to the editor or opening the user's workspace.
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright");
+
+async function verify(p) {
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  await p.route("**/contour.js", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body:
+        (await response.text()) +
+        "\nwindow.readSkin=()=>parts.filter(p=>p.face||p.scalp).map(p=>p.mesh.geometry);",
+    });
+  });
+  await p.goto("http://127.0.0.1:4178/contour.html");
+  await p.waitForSelector("#saveStep:enabled");
+  const band = async () => (await p.innerText("#sideMetric")).match(/[\d.]+/g).map(Number);
+  const [forehead, back] = await band();
+  assert.ok(forehead < 3 && back < 4);
+  assert.ok(parseFloat((await p.innerText("#metric")).split("→")[1]) < 4);
+  const read = () =>
+    p.evaluate(async () => {
+      const { Vector3 } = await import("three");
+      let count = 0,
+        maxAngle = 0,
+        central = 0;
+      const face = window.readSkin()[0].attributes.position.array;
+      window.initial ??= face.slice();
+      let delta = 0;
+      for (let i = 0; i < face.length; i++)
+        delta = Math.max(delta, Math.abs(face[i] - window.initial[i]));
+      for (const g of window.readSkin()) {
+        const { position, normal, uv } = g.attributes;
+        if (
+          ![position, normal, uv].every(
+            (a) => a.count === position.count && a.array.every(Number.isFinite)
+          )
+        )
+          throw Error("invalid surface");
+        const edges = new Map(),
+          tri = g.index.array;
+        count += tri.length / 3;
+        for (let i = 0; i < tri.length; i += 3) {
+          const [a, b, c] = Array.from(tri.subarray(i, i + 3), (j) =>
+            new Vector3().fromBufferAttribute(position, j)
+          );
+          const n = b.sub(a).cross(c.sub(a)).normalize();
+          if (!n.lengthSq()) throw Error("collapsed triangle");
+          for (let j = 0; j < 3; j++) {
+            const u = tri[i + j],
+              v = tri[i + ((j + 1) % 3)];
+            const key = Math.min(u, v) * position.count + Math.max(u, v);
+            if (edges.has(key)) {
+              const angle = (edges.get(key).angleTo(n) * 180) / Math.PI;
+              maxAngle = Math.max(maxAngle, angle);
+              if (Math.abs(position.getX(u)) < 28 && position.getZ(u) > 110)
+                central = Math.max(central, angle);
+            } else edges.set(key, n);
+          }
+        }
+      }
+      return { count, maxAngle, central, delta };
+    });
+  const check = async () => {
+    const stats = await read();
+    assert.ok(
+      stats.count > 20000 && stats.maxAngle < 90 && stats.central < 30,
+      JSON.stringify(stats)
+    );
+    return stats.delta;
+  };
+  console.log({ forehead, back, ...(await read()) });
+  assert.equal(await check(), 0);
+  await p.evaluate(() => (document.getElementById("sections").open = true));
+  for (const [mouth, chin, depth, round] of [
+    [100, 100, 7, 100],
+    [-100, -100, -7, 0],
+    [-100, 100, 7, 100],
+    [100, -100, -7, 100],
+    [1, -1, 0, 70],
+  ]) {
+    await p.evaluate(
+      (values) => {
+        for (const [id, x] of Object.entries(values)) document.getElementById(id).value = x;
+        document.getElementById("mouth").dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      { mouth, chin, depth, round }
+    );
+    await p.waitForFunction(() => document.getElementById("fitState").textContent === "已拟合");
+    const delta = await check();
+    assert.ok(mouth === 1 ? delta > 0 && delta < 0.3 : delta > 4);
+  }
+  await p.click("#defaults");
+  assert.equal(await check(), 0);
+  await p.check("#holdout");
+  assert.equal(await p.isDisabled("#mouth"), true);
+  await p.uncheck("#holdout");
+  await p.uncheck("#surface");
+  await p.check("#surface");
+  assert.equal(await check(), 0);
+  await p.locator("#inset").press("End");
+  assert.ok((await band())[0] > forehead + 4);
+  assert.deepEqual(errors, []);
+}
+(async () => {
+  const browser = await chromium.launch({ channel: process.env.HEAD_BROWSER || "msedge" });
+  try {
+    await verify(await browser.newPage());
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

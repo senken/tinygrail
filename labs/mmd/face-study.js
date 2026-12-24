@@ -345,9 +345,34 @@ function seal(filled, ring) {
   const pivot = ring[0][0];
   for (const [a, b] of ring) if (a !== pivot && b !== pivot) filled.push(pivot, b, a);
 }
+// The mouth slit is long and almost closed. A single triangle fan
+// spans the curvature and folds across the opposite lip. Stitch pairs
+// at corresponding stations on the two directed half-rings instead.
+function sealLips(tri, ring, points, offset) {
+  const next = new Map(ring);
+  const left = ring.reduce(
+    (a, [b]) => (points[offset + b][0] < points[offset + a][0] ? b : a),
+    ring[0][0]
+  );
+  const ids = [left];
+  while (ids.length < ring.length) ids.push(next.get(ids.at(-1)));
+  const mid = ids.length / 2;
+  if (!Number.isInteger(mid) || next.get(ids.at(-1)) !== left) throw Error("唇线边界不匹配");
+  for (let i = 1; i <= mid; i++) {
+    const a = ids[i - 1],
+      b = ids.at(1 - i),
+      c = ids[i],
+      d = ids.at(-i);
+    if (i > 1) tri.push(a, b, c);
+    if (i < mid) tri.push(c, b, d);
+  }
+}
 export function paintedIndex(geo, xyz, offset) {
   const filled = Array.from(geo.index.array);
-  for (const ring of openings(geo, xyz, offset)) seal(filled, ring);
+  const [left, mouth, right] = openings(geo, xyz, offset);
+  seal(filled, left);
+  sealLips(filled, mouth, xyz, offset);
+  seal(filled, right);
   return new T.Uint16BufferAttribute(filled, 1);
 }
 // Blue-pixel centroids measured on rendered pixels rather than vertex proxies.
@@ -438,7 +463,7 @@ export function eyeSurface(part, points) {
     return ids;
   });
   const triangles = Array.from(mesh.geometry.index.array);
-  seal(triangles, mouth);
+  sealLips(triangles, mouth, points, offset);
   const nodes = [];
   const patchStart = triangles.length;
   for (const [eye, loop] of loops.entries()) {
@@ -502,6 +527,7 @@ export function eyeSurface(part, points) {
     update,
     patchStart,
     loops,
-    fit: (vertices, targets) => fitOpening(vertices, points, offset, n, loops, targets),
+    fit: (vertices, targets) =>
+      fitOpening(vertices, points, offset, part.originalCount ?? n, loops, targets),
   };
 }

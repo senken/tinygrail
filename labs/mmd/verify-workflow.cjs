@@ -4,6 +4,8 @@ const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 
+const scalpIndices = 3466 * 3; // two subdivision passes, open neck rim retained
+
 function readGlb(glb) {
   assert.equal(glb.readUInt32LE(0), 0x46546c67);
   assert.equal(glb.readUInt32LE(8), glb.length);
@@ -164,7 +166,7 @@ async function verify(browser, direct = false) {
       assert.equal(bare("Sleeves"), 0);
       assert.equal(bare("VRoidFeet"), 2532);
       assert.equal(bare("VRoidHands"), 6906);
-      assert.equal(bare("Scalp"), 2172);
+      assert.equal(bare("Scalp"), scalpIndices);
       assert.ok(bare("VRoidBody") > dressed("VRoidBody") && bare("VRoidBody") < 13080);
     }
     await jump(5);
@@ -382,11 +384,11 @@ async function verify(browser, direct = false) {
       assert.equal(preview.indices("VRoidFeet"), 0);
       assert.ok(preview.indices("VRoidBody") > 0 && preview.indices("VRoidBody") < 13080);
     } else assert.ok(images);
-    if (i === 3) assert.equal(indices("Scalp"), 2172);
+    if (i === 3) assert.equal(indices("Scalp"), scalpIndices);
     if (i === 5 || i === 6) {
       assert.ok(indices("VRoidBody") > 0 && indices("VRoidBody") < 13080);
       assert.equal(indices("VRoidHands"), 6906);
-      assert.ok(indices("Scalp") > 0 && indices("Scalp") < 2172);
+      assert.ok(indices("Scalp") > 0 && indices("Scalp") < scalpIndices);
       assert.equal(indices("VRoidFeet"), 0);
       assert.ok(indices("ShoesAndSocks") && indices("Sleeves"));
     }

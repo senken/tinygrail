@@ -1241,9 +1241,12 @@ export function hairStudy(sheet) {
       cap.computeVertexNormals();
       cap.computeBoundingSphere();
     }
-    const sx = fit ? (fit.rx + 25) / 185 : 1,
-      sy = fit ? (fit.ry + 32) / 205 : 1,
-      sz = fit ? (fit.rz + 30) / 202 : 1;
+    // The extended occipital fit already fills part of the clearance
+    // included in the original hair guides. Preserve legacy saved heads.
+    const [px, py, pz] = fit?.lower ? [19.5, 29, 24.5] : [25, 32, 30];
+    const sx = fit ? (fit.rx + px) / 185 : 1,
+      sy = fit ? (fit.ry + py) / 205 : 1,
+      sz = fit ? (fit.rz + pz) / 202 : 1;
     for (const [id, g] of Object.entries(groups)) {
       if (id === "stand") continue;
       g.scale.set(sx, sy, sz);

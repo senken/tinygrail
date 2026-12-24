@@ -117,12 +117,17 @@
           ><small>勾选「参考边缘」查看正面耳前脸线，紫色为标注，青色为模型。</small>
         </div>
         <div class="row">
-          <label><input type="checkbox" id="skull" checked /> 颅顶内接椭球</label
+          <label><input type="checkbox" id="skull" checked /> 颅顶与后脑弧线拟合</label
           ><label
-            >预留发隙 <input type="range" id="inset" min="1" max="10" value="4" /><output
+            >预留发隙 <input type="range" id="inset" min="0" max="10" value="2" /><output
               id="insetValue"
             ></output></label
-          ><b id="over"></b><small>按距头顶 4–220 px 的水平外缘统计，额头向眉眼平滑过渡。</small>
+          ><b id="over"></b><small id="meshCount"></small>
+          <b id="sideMetric"></b>
+          <small
+            >距头顶 4–220 px 统计颅顶越界。左右侧视分别取 100–220 px 的额头和 60–330 px
+            的后脑，计算水平距离。</small
+          >
         </div>
         <fieldset id="tuning" disabled>
           <div class="row"><b>下脸 · 多视角拟合</b><span id="fitState" role="status"></span></div>
@@ -145,7 +150,9 @@
             /></label>
           </div>
           <div class="row">
-            <small>0 为自适应，向左偏重 45°，向右偏重 90°。尖端正值向前。</small>
+            <small
+              >拖动即时拟合。权重为 0 时自适应，向左偏重 45°，向右偏重 90°。尖端正值向前。</small
+            >
             <div>
               <button id="defaults">恢复默认</button>
               <button class="active" id="refit">重新拟合</button>

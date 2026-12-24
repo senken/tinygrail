@@ -1,4 +1,13 @@
 import * as T from "three";
+import {
+  refineSkin,
+  skullFit,
+  vault,
+  vaultNormals,
+  blur,
+  sample,
+  bridgeProfile,
+} from "./gene/study/head-surface.js";
 import { workshop, readControls, setControls } from "./gene/study/workflow.js";
 import { packModel } from "./gene/study/model-store.js";
 import { yaw, referencePaint, applySkin } from "./gene/study/head-paint.js";
@@ -96,71 +105,12 @@ const points = [],
   parts = [];
 // Merge normals across duplicated UV seam vertices without merging UVs.
 const seams = [];
-// Subdivide long crown edges once. Keep the original edges for the
-// displacement solver so turning the dome off reproduces the old fit.
-const splits = [],
-  coarseEdges = [];
-function refineCrown() {
+const coarseEdges = [];
+let subdivision;
+function refineHead() {
   coarseEdges.push(...edges);
   edges.length = 0;
-  for (const p of parts) {
-    if (!p.face && !p.scalp) continue;
-    const { offset, uv, index, mesh } = p,
-      geo = mesh.geometry;
-    const added = [],
-      tex = Array.from(uv.array),
-      cache = new Map(),
-      tri = [];
-    const midpoint = (a, b) => {
-      const key = Math.min(a, b) * uv.count + Math.max(a, b);
-      if (cache.has(key)) return cache.get(key);
-      const u = points[offset + a],
-        v = points[offset + b];
-      if (Math.max(u[1], v[1]) > 230 || Math.hypot(...u.map((q, k) => q - v[k])) < 20) return -1;
-      const id = uv.count + added.length;
-      added.push(u.map((q, k) => (q + v[k]) / 2));
-      splits.push([offset + id, offset + a, offset + b]);
-      tex.push((uv.getX(a) + uv.getX(b)) / 2, (uv.getY(a) + uv.getY(b)) / 2);
-      cache.set(key, id);
-      return id;
-    };
-    for (let j = 0; j < index.count; j += 3) {
-      const ids = Array.from(index.array.slice(j, j + 3));
-      const m = ids.map((a, i) => midpoint(a, ids[(i + 1) % 3]));
-      const n = m.filter((k) => k >= 0).length;
-      if (!n) {
-        tri.push(...ids);
-        continue;
-      }
-      while (m[0] < 0 || (n === 2 && m[1] < 0)) {
-        ids.push(ids.shift());
-        m.push(m.shift());
-      }
-      const [a, b, c] = ids,
-        [u, v, w] = m;
-      if (n === 1) tri.push(a, u, c, u, b, c);
-      if (n === 2) tri.push(a, u, c, u, v, c, u, b, v);
-      if (n === 3) tri.push(a, u, w, u, b, v, w, v, c, u, v, w);
-    }
-    const end = offset + uv.count;
-    points.splice(end, 0, ...added);
-    for (const q of parts) if (q.offset >= end) q.offset += added.length;
-    for (const [id, i] of faceIds) if (i >= end) faceIds.set(id, i + added.length);
-    for (const e of coarseEdges)
-      if (e[0] >= end) {
-        e[0] += added.length;
-        e[1] += added.length;
-      }
-    geo.setIndex(tri);
-    geo.setAttribute("uv", new T.Float32BufferAttribute(tex, 2));
-    geo.setAttribute(
-      "position",
-      new T.Float32BufferAttribute(new Float32Array((tex.length / 2) * 3), 3)
-    );
-    p.index = geo.index;
-    p.uv = geo.attributes.uv;
-    p.originalCount = uv.count;
-  }
+  subdivision = refineSkin(parts, points, faceIds, coarseEdges);
   for (const p of parts) if (p.skin) addEdges(p.index.array, p.offset, p.uv.count);
 }
 function addEdges(tri, offset, count) {
@@ -173,55 +123,34 @@ function addEdges(tri, offset, count) {
     seen.add(key);
   }
 }
-// Fit one axis-aligned ellipsoid to the registered upper silhouettes.
-// At each scanline the 45° support radius is sqrt((rx²+rz²)/2).
-function skullFit(training, clearance) {
-  let best;
-  for (let cy = 166; cy <= 182; cy++) {
-    const ry = cy - clearance;
-    let rx = Infinity,
-      rz = Infinity,
-      diag = Infinity;
-    for (const v of training) {
-      let limit = Infinity;
-      for (let y = Math.max(4, clearance + 1); y <= 220; y++) {
-        const [l, r] = v.ref[y];
-        const f = Math.sqrt(1 - ((y - cy) / ry) ** 2);
-        // Reference edges are pixel centers. Reserve half a pixel for rounding.
-        limit = Math.min(limit, (Math.min(-l, r) - clearance - 0.5) / f);
-      }
-      if (Math.abs(v.angle) === 45) diag = Math.min(diag, limit);
-      else if (Math.abs(v.angle) === 90) rz = Math.min(rz, limit);
-      else rx = Math.min(rx, limit);
-    }
-    const scale = Math.min(1, (diag * Math.SQRT2) / Math.hypot(rx, rz));
-    rx *= scale;
-    rz *= scale;
-    // Maximize the horizontal section without rewarding a lower crown center.
-    const area = rx * rz;
-    if (!best || area > best.area) best = { rx, ry, rz, cy, area };
-  }
-  return best;
-}
+let profile;
 function dome(vertices, fit) {
-  const out = vertices.slice();
-  for (const [id, a, b] of splits) out[id] = out[a].map((p, k) => (p + out[b][k]) / 2);
+  const out = subdivision.evaluate(vertices);
   if (!fit) return out;
-  const { rx, ry, rz, cy } = fit;
-  const ease = T.MathUtils.smoothstep;
-  for (const part of parts) {
-    if (!part.face && !part.scalp) continue;
-    for (let i = part.offset; i < part.offset + part.uv.count; i++) {
-      const [x, y, z] = out[i];
-      const face = ease(z, 72, 132);
-      // Blend out above the sockets. Keep the projecting central forehead
-      // constrained longer than the brow at either side.
-      const brow = face * (1 - ease(z, 144, 164));
-      const w = 1 - ease(y, 220 - 27 * face - 40 * brow, 246 - 43 * brow);
-      if (!w) continue;
-      const s = T.MathUtils.lerp(1, 1 / Math.hypot(x / rx, (y - cy) / ry, z / rz), w);
-      out[i] = [x * s, cy + (y - cy) * s, z * s];
-    }
+  for (const p of parts) {
+    if (!p.face && !p.scalp) continue;
+    for (let i = p.offset; i < p.offset + p.uv.count; i++) out[i] = vault(out[i], fit);
+  }
+  // Recover the bridge along the actual subdivided silhouette. Distribute
+  // its residual across the forehead, narrowing before the eye sockets.
+  const { lerp, smoothstep: ease, clamp } = T.MathUtils;
+  const rows = outline(out, views[2]);
+  const corrections = rows.map(([edge], y) => {
+    if (y < 125 || y > 330 || !edge || profile[y] === null) return 0;
+    const gap = (fit.cy - fit.ry + 1) * (1 - ease(y, 156, 243));
+    return clamp(profile[y] - gap + edge.x, -9, 9);
+  });
+  const field = corrections.map((_, y) => blur(corrections, y, lerp(6, 2.6, ease(y, 235, 283))));
+  for (let i = head.offset; i < head.offset + head.uv.count; i++) {
+    const [x, y, z] = out[i];
+    if (y <= 145 || y >= 330 || z < 100) continue;
+    const width = lerp(85, 23, ease(y, 170, 260));
+    const weight =
+      ease(y, 145, 202) *
+      (1 - ease(y, 300, 330)) *
+      ease(z, 100, 150) *
+      Math.exp(-((x / width) ** 2));
+    out[i] = [x, y, z + weight * sample(field, y)];
   }
   return out;
 }
@@ -377,7 +306,8 @@ function fit(training) {
   ]);
   for (const size of [100, 55, 32, 19]) {
     const nodes = new Map();
-    const weights = points.map(([x, y, z]) => {
+    const weights = points.map(([x, y, z], i) => {
+      if (subdivision.inserted.has(i)) return null;
       const q = [Math.abs(x), y, z].map((n) => n / size);
       const links = [];
       for (let mask = 0; mask < 8; mask++) {
@@ -410,6 +340,7 @@ function fit(training) {
           add(j, t);
         });
       weights.forEach((links, i) => {
+        if (!links) return;
         for (const [a, w] of links) {
           const step = (w * 1.15) / (a.mass + 3);
           if (!a.axis) xyz[i][0] += step * Math.sign(points[i][0]) * a.dx;
@@ -430,14 +361,17 @@ function stroke(v, rows, color, dashed = false) {
   ctx.setLineDash(dashed ? [7, 5] : []);
   ctx.beginPath();
   for (let k = 0; k < 2; k++) {
-    let start = true;
+    let start = true,
+      previous;
     for (let y = 0; y <= v.limit[k]; y++) {
       const x = rows === v.ref ? rows[y][k] : rows[y][k]?.x;
       if (!Number.isFinite(x)) {
         start = true;
         continue;
       }
+      if (y > 310 && Math.abs(previous - x) > 16) start = true;
       ctx[start ? "moveTo" : "lineTo"](mid + x, top + y);
+      previous = x;
       start = false;
     }
   }
@@ -595,7 +529,7 @@ function updateTuning() {
   $("fitState").textContent =
     pause ||
     (tuningIds.some((id) => draft[id] !== study.settings[id])
-      ? "参数已改动，等待重新拟合"
+      ? "正在更新…"
       : Number($("mix").value) === 0
         ? "已拟合，形变为 0%"
         : "已拟合");
@@ -623,13 +557,13 @@ const cheekTarget = sequence(H).map((y) => {
     x: sign * T.MathUtils.lerp(a[i + 1], b[i + 1], (y - a[0]) / (b[0] - a[0] || 1)),
   }));
 });
-let cheekEdges;
-function cheekOutline(vertices) {
-  cheekEdges ??= coarseEdges.filter(([i]) => i >= head.offset && i < head.offset + head.uv.count);
-  return outline(vertices, views[0], cheekEdges);
+let cheekEdges, refinedCheekEdges;
+function faceEdge([i]) {
+  return i >= head.offset && i < head.offset + head.uv.count;
 }
 function fitCheeks(vertices, strength) {
-  const rows = cheekOutline(vertices);
+  cheekEdges ??= coarseEdges.filter(faceEdge);
+  const rows = outline(vertices, views[0], cheekEdges);
   const ease = T.MathUtils.smoothstep;
   // Symmetric, smoothed width residual. Extend through the temple and
   // fade out below the jaw; never use the ear rim as a cheek landmark.
@@ -686,12 +620,13 @@ function mapHead(settings, mode) {
   const fit = settings.skull
     ? skullFit(settings.holdout ? views.filter((v) => Math.abs(v.angle) !== 45) : views, inset)
     : null;
-  const shape = (v) => dome(settings.cheeks ? fitCheeks(v, strength) : v, fit);
+  const shape = (v) => (settings.cheeks ? fitCheeks(v, strength) : v);
   let mapped = shape(current.xyz);
   const painted = mode === 4;
   const active = settings.surface && mode !== 2 && mode !== 3;
   if (active && eyeTargets && settings.features && settings.fitEyes)
     mapped = patch.fit(mapped, eyeTargets);
+  mapped = dome(mapped, fit);
   const radius = Number(settings.radius);
   if (painted && !active) {
     const p = parts.find((p) => p.face);
@@ -701,7 +636,7 @@ function mapHead(settings, mode) {
     }
     p.paintUV.needsUpdate = true;
   }
-  const fitted = settings.features ? mapped : shape(current.base);
+  const fitted = settings.features ? mapped : dome(shape(current.base), fit);
   const t = Number(settings.mix) / 100;
   const xyz = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, fitted[i][k], t)));
 
@@ -733,6 +668,9 @@ function mapHead(settings, mode) {
       attr.needsUpdate = true;
       mesh.geometry.computeVertexNormals();
     }
+    if (fit)
+      for (const p of parts)
+        if (p.face || p.scalp) vaultNormals(p.mesh.geometry, fit, t, mid - top);
     smoothSeams();
   }
 
@@ -758,17 +696,22 @@ function draw() {
   if ($("atlasPanel").open) inspectRim(active);
   const section = () => {
     if (!$("sections").open) return;
-    const old = $("features").checked ? study.legacy.xyz : study.legacy.base;
+    const old = subdivision.evaluate($("features").checked ? study.legacy.xyz : study.legacy.base);
     const baseline = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, old[i][k], t)));
     plotSection(xyz, baseline, current === study ? study.policy : null);
   };
   $("sections").ontoggle = $("slice").oninput = section;
   section();
   $("grid").classList.toggle("pair", painted && $("pair").checked);
-  const cheeks = cheekOutline(xyz);
+  refinedCheekEdges ??= edges.filter(faceEdge);
+  const cheeks = outline(xyz, views[0], refinedCheekEdges);
   reportCheeks(cheeks);
   const errors = [],
     irisErrors = [];
+  const sideBands = [
+    [100, 220],
+    [60, 330],
+  ].map(([lo, hi]) => ({ lo, hi, sum: 0, count: 0 }));
   let over = 0;
   let beforeCount = 0,
     before = 0,
@@ -781,6 +724,15 @@ function draw() {
       const [a, b] = rows[y];
       if (a && b) over = Math.max(over, v.ref[y][0] - a.x, b.x - v.ref[y][1]);
     }
+    if (Math.abs(v.angle) === 90)
+      sideBands.forEach((band, i) => {
+        const k = v.s < 0 ? i : 1 - i;
+        for (let y = band.lo; y <= band.hi; y++) {
+          if (!rows[y][k] || !Number.isFinite(v.ref[y][k])) continue;
+          band.sum += Math.abs(rows[y][k].x - v.ref[y][k]);
+          band.count++;
+        }
+      });
     beforeCount += v.initial.n;
     before += v.initial.sum;
     after += score.sum;
@@ -842,6 +794,15 @@ function draw() {
       }
     }
   }
+  const [forehead, back] = sideBands.map((b) => (b.count ? (b.sum / b.count).toFixed(2) : "—"));
+  const triangles = parts
+    .filter((p) => p.skin)
+    .reduce((total, p) => {
+      const index = p.face ? (active ? patch.geo.index : painted ? p.closed : p.index) : p.index;
+      return total + index.count / 3;
+    }, 0);
+  $("sideMetric").textContent = `侧面平均偏差　额头 ${forehead} px · 后脑 ${back} px`;
+  $("meshCount").textContent = `头部皮肤 ${triangles.toLocaleString("zh-CN")} 个三角面`;
   $("over").textContent = "六视图颅顶最大越界 " + over.toFixed(2) + " px";
   $("irisMetric").textContent =
     painted && irisErrors.length === 8 && irisErrors.every(Number.isFinite)
@@ -880,13 +841,14 @@ async function initModel(url, editor) {
   ]);
   if (sheet.naturalWidth !== 1536 || sheet.naturalHeight !== 1024) throw Error("设定图尺寸不符");
   model(data);
-  refineCrown();
+  refineHead();
   collectSeams();
   for (const v of views) {
     reference(v, editor);
     v.base = outline(points, v, coarseEdges);
     v.initial = residuals(v.base, v);
   }
+  profile = bridgeProfile(views);
 }
 function solve(training, tuning) {
   const base = fit(training);
@@ -962,7 +924,7 @@ export async function defaultHead(url) {
     cheeks: true,
     cheekAmount: 100,
     skull: true,
-    inset: 4,
+    inset: 2,
     features: true,
     surface: true,
     fitEyes: true,
@@ -1009,7 +971,17 @@ async function run({ saved, records, urls, dirty, stale }) {
     study = full = applyDepth(full, views, readTuning(reset));
     updateEstimates();
   }
-  $("controls").oninput = updateTuning;
+  let frame;
+  $("controls").oninput = () => {
+    updateTuning();
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      if (!$("holdout").checked) {
+        refit();
+        draw();
+      }
+    });
+  };
   $("refit").onclick = () => {
     refit();
     draw();
@@ -1150,7 +1122,7 @@ async function run({ saved, records, urls, dirty, stale }) {
     $("cheeks").checked = true;
     $("cheekAmount").value = 100;
     $("skull").checked = true;
-    $("inset").value = 4;
+    $("inset").value = 2;
     $("slice").value = 360;
     $("overlay").checked = false;
     $("angle").value = 0;
@@ -1291,52 +1263,57 @@ function depthPolicy(training, settings) {
       0.36 + 0.39 * confidence,
       T.MathUtils.smoothstep(y, 296, 325)
     );
-    // A signed bias interpolates towards the chosen view, preserving the
-    // per-row confidence at zero. Feather both transitions to avoid seams.
+    // The two handles crossfade over the whole lower face. A quadratic
+    // bias has matching derivatives at zero, even when confidence changes.
     const bias =
-      (T.MathUtils.smoothstep(y, 304, 325) *
-        T.MathUtils.lerp(settings.mouth, settings.chin, T.MathUtils.smoothstep(y, 348, 368))) /
+      (T.MathUtils.smoothstep(y, 297, 333) *
+        T.MathUtils.lerp(settings.mouth, settings.chin, T.MathUtils.smoothstep(y, 332, 382))) /
       100;
-    const sideWeight = T.MathUtils.lerp(adaptive, bias > 0 ? 1 : 0, Math.abs(bias));
-    const correction = sideWeight * side + (1 - sideWeight) * oblique;
+    const sideWeight = adaptive + 0.5 * bias + (0.5 - adaptive) * bias * bias;
+    const raw = sideWeight * side + (1 - sideWeight) * oblique;
+    const correction = 13 * Math.tanh(raw / 13);
     const mid = (views[4].base[y][1]?.x - views[2].base[y][0]?.x) / 2;
-    if (!Number.isFinite(mid)) return null;
-    return { sideWeight, correction: T.MathUtils.clamp(correction, -10, 12), gap, mid };
+    return Number.isFinite(mid) ? { sideWeight, correction, gap, center: mid + correction } : null;
   });
-  return rows.map((_, y) => {
-    if (y < 290) return null;
-    const samples = rows.slice(y - 9, y + 10).filter(Boolean);
-    if (!samples.length) return null;
-    const avg = (k) => samples.reduce((sum, r) => sum + r[k], 0) / samples.length;
-    return {
-      center: avg("mid") + avg("correction"),
-      sideWeight: avg("sideWeight"),
-      correction: avg("correction"),
-      gap: avg("gap"),
-    };
-  });
+  const fields = {};
+  for (const key of ["sideWeight", "correction", "gap", "center"]) {
+    const data = rows.map((r) => r?.[key]);
+    fields[key] = rows.map((_, i) => (i < 278 ? null : blur(data, i, 8)));
+  }
+  return rows.map((_, i) =>
+    fields.center[i] === null
+      ? null
+      : Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v[i]]))
+  );
 }
 function roundJaw(vertices, policy, settings) {
-  const ease = T.MathUtils.smoothstep;
+  const { smoothstep: ease, lerp } = T.MathUtils;
+  const curves = ["center", "correction", "gap"].map((key) => policy.map((row) => row?.[key]));
   return vertices.map(([x, y, z], i) => {
-    const row = policy[Math.min(H - 1, Math.round(y))];
-    if (!row) return vertices[i];
     const [, Y, Z] = points[i];
-    const w =
-      ease(Y, 298, 320) * (1 - ease(Math.abs(x), 14, 50)) * ease(Z, 102, 136) * ease(row.gap, 2, 9);
-    // Constrain the centre tangent to zero, blend back into the cheek laterally.
-    const target = row.center - (0.016 + 0.004 * ease(y, 356, 387)) * x * x;
-    const lip = (1 - ease(Math.abs(y - 341), 4, 13)) * 0.3;
-    const relief = Math.max(lip, ease(Y, 369, 390), 1 - ease(Z, 110, 136));
-    const depth = T.MathUtils.lerp(z, T.MathUtils.lerp(target, Z + row.correction, relief), w);
-    // Carry the underside with the front edge. Roll the last few rows
-    // back into the chin instead of moving a single centre vertex.
-    const tip = ease(Y, 365, 393) * (1 - ease(Math.abs(x), 8, 36)) * ease(Z, 80, 115);
+    if (
+      subdivision.inserted.has(i) ||
+      Y < 297 ||
+      Z < 74 ||
+      y < 290 ||
+      !policy[Math.min(H - 1, Math.floor(y))]
+    )
+      return vertices[i];
+    const [center, correction, gap] = curves.map((a) => sample(a, y));
+    const lateral = Math.exp(-((x / 43) ** 2));
+    const w = ease(Y, 297, 327) * lateral * ease(Z, 96, 131) * ease(gap, 0, 8);
+    // Use one broad section and smoothly restore the original relief as
+    // it rolls under the chin. Let the miniature mouth opening follow it.
+    const arc = center - (0.009 + 0.003 * ease(y, 350, 389)) * x * x;
+    const under = ease(Y, 365, 390);
+    const target = lerp(arc, Z + correction, under);
+    const depth = lerp(z, target, w);
+    const tip = ease(Y, 342, 391) * Math.exp(-((x / 42) ** 2)) * ease(Z, 76, 121);
     const roll = (tip * settings.round) / 100;
     return [
       x,
-      y - 1.8 * roll * ease(Y, 388, 396) * ease(Z, 122, 131),
-      depth + settings.depth * tip - 4 * roll * ease(Y, 384, 396),
+      y - 2.1 * roll * ease(Y, 377, 396) * ease(Z, 113, 134),
+      depth + settings.depth * tip - 5 * roll * ease(Y, 371, 396),
     ];
   });
 }
