@@ -1,4 +1,5 @@
 import * as T from "three";
+import { bindVRoid } from "./vroid-rig.js";
 import { skirtOpening } from "./cloth-mask.js";
 import { proportions, skinNormals, height, scale } from "./neck.js";
 
@@ -244,6 +245,7 @@ function limb(a, q, strength, legacy, amount, chest, head, vmd, squat) {
   const sweep = elbowSweep(a, humerus, forearm);
   const flex = kneeSweep(a, thigh, shin);
   return {
+    cuffEase: smoothstep(rot("ひじ").angleTo(new Q()) * strength, 0, 1.4),
     humerus,
     forearm,
     sweep,
@@ -265,6 +267,8 @@ function weights(mesh, joints) {
   const sleeve = mesh.name === "Sleeves",
     foot = ["VRoidFeet", "ShoesAndSocks"].includes(mesh.name);
   const top = mesh.name === "Bodice";
+  // Saved short sleeves retain the 17 rings of 24 vertices per arm.
+  const short = sleeve && position.count === 2 * 17 * 24;
   const v = new V();
   return Array.from({ length: position.count }, (_, i) => {
     v.fromBufferAttribute(position, i).multiplyScalar(500);
@@ -275,6 +279,16 @@ function weights(mesh, joints) {
     const arm = sleeve || hands ? 1 : (armWeight?.getX(i) ?? 0);
     const along = (origin, end) => v.clone().sub(origin).dot(direction(origin, end));
     if (arm > 0) {
+      let hem;
+      if (short) {
+        const axis = direction(a.arm, a.elbow);
+        hem = v.clone().sub(a.arm);
+        hem
+          .addScaledVector(axis, -hem.dot(axis))
+          .multiplyScalar(
+            0.12 * smoothstep(along(a.arm, a.elbow) / a.arm.distanceTo(a.elbow), 0.36, 0.62)
+          );
+      }
       const cuff = sleeve ? smoothstep(along(a.wrist, a.elbow), -28, 40) : 1;
       const radial =
         cuff < 1
@@ -287,6 +301,7 @@ function weights(mesh, joints) {
       return {
         side,
         arm,
+        hem,
         radial,
         elbowDistance: v.clone().sub(a.elbow).dot(direction(a.arm, a.wrist)),
         wrist: sleeve ? 0 : 1 - smoothstep(along(a.wrist, a.elbow), -24, 0),
@@ -299,6 +314,8 @@ function weights(mesh, joints) {
         side,
         leg: true,
         hip: foot ? 1 : smoothstep(a.hip.y - v.y, -20, 58),
+        // The VRM ankle already contributes 1–6% along the gathered sock.
+        sock: foot ? 0.065 * smoothstep(a.ankle.y - v.y, -110, -24) : 0,
         kneeDistance: foot ? Infinity : v.clone().sub(a.knee).dot(direction(a.hip, a.ankle)),
         ankle: smoothstep(a.ankle.y - v.y, -42, 12),
       };
@@ -467,6 +484,7 @@ export function solvePose(joints, p, { q, legacy, vmd, breath = 0 }, gaze = new 
 export function animateBody(root, params, binding) {
   const joints = anchors(params);
   const fingers = fingerRig(binding, joints);
+  const native = bindVRoid(binding, joints);
   const pivot = new T.Group();
   root.userData.action = true;
   root.add(pivot);
@@ -485,6 +503,7 @@ export function animateBody(root, params, binding) {
       (group === "outfit" && ["Sleeves", "Bodice", "ShoesAndSocks"].includes(m.name))
     )
       moving.push({
+        source: native.meshes.get(m.name),
         hands: m.name === "VRoidHands",
         feet: m.name === "VRoidFeet" || m.name === "ShoesAndSocks",
         bodice: m.name === "Bodice",
@@ -504,6 +523,7 @@ export function animateBody(root, params, binding) {
   mask.needsUpdate = true;
   const original = mask.array.slice();
   let bent = false,
+    previousMode,
     previousLegs,
     previousChest;
   const v = new V(),
@@ -512,7 +532,10 @@ export function animateBody(root, params, binding) {
   return (p, sample, gaze, playing) => {
     const { q, legacy, vmd, cuff = 0 } = sample;
     const f = p.strength / 100;
-    const { chestQ, chest, head, limbs } = solvePose(joints, p, sample, gaze);
+    const solved = solvePose(joints, p, sample, gaze);
+    const { chestQ, chest, head, limbs } = solved;
+    const mode = p.skinning ?? "legs";
+    if (mode !== "custom") native.update(solved, vmd ? q : null, f);
     frame
       .clone()
       .multiply(head)
@@ -538,6 +561,12 @@ export function animateBody(root, params, binding) {
     const delta = new V(0, support.y - foot.y, support.z - foot.z);
     if (spin) delta.add(foot.clone().sub(foot.applyQuaternion(root.quaternion)));
     root.position.copy(delta).multiplyScalar(scale);
+    root.userData.kneeFocus = joints.sides[1].knee
+      .clone()
+      .applyMatrix4(limbs[1].thigh)
+      .applyMatrix4(frame)
+      .applyQuaternion(root.quaternion)
+      .add(root.position);
     root.userData.focus = joints.neck
       .clone()
       .add(new V(0, 103, 0))
@@ -545,15 +574,17 @@ export function animateBody(root, params, binding) {
       .applyMatrix4(frame)
       .applyQuaternion(root.quaternion)
       .add(root.position);
-    if (vmd) fingers.update(q, f);
+    if (vmd && mode !== "native") fingers.update(q, f);
     // Most VMDs keep both feet planted. Reuse exactly matching transforms
     // even on a seek, but invalidate them when switching body poses.
     const legs = limbs.flatMap((l) => [l.thigh, l.shin, l.foot]);
-    const sameLegs = previousLegs && legs.every((m, i) => m.equals(previousLegs[i]));
+    const sameLegs =
+      previousMode === mode && previousLegs && legs.every((m, i) => m.equals(previousLegs[i]));
+    previousMode = mode;
     const sameChest = previousChest && chest.equals(previousChest);
     previousLegs = legs;
     previousChest = chest;
-    for (const { g, rest, weights, hands, feet, bodice, unlit } of moving) {
+    for (const { g, rest, weights, hands, feet, bodice, unlit, source } of moving) {
       if (feet && sameLegs) continue;
       if (bodice && sameChest && playing) continue;
       const pos = g.attributes.position;
@@ -561,13 +592,21 @@ export function animateBody(root, params, binding) {
         const w = weights[i],
           l = limbs[w.side];
         v.fromArray(rest, i * 3).multiplyScalar(500);
+        if (source && (mode === "native" || (mode === "legs" && source[i].leg))) {
+          native.skin(out, v, source[i]);
+          pos.setXYZ(i, out.x * 0.002, out.y * 0.002, out.z * 0.002);
+          continue;
+        }
         if (hands && vmd) fingers.skin(v, i);
-        if (w.radial && vmd) v.addScaledVector(w.radial, f * (0.45 + 0.55 * cuff));
+        if (w.hem && mode === "native") v.addScaledVector(w.hem, l.cuffEase);
+        if (w.radial && vmd)
+          v.addScaledVector(w.radial, f * (0.45 + (mode === "native" ? 1.2 : 0.55) * cuff));
         out.copy(v);
         if (w.leg) {
           if (l.flex) l.flex(out, w.kneeDistance);
           else out.applyMatrix4(w.kneeDistance > 0 ? l.shin : l.thigh);
-          if (w.ankle) out.lerp(temp.copy(v).applyMatrix4(l.foot), w.ankle);
+          const ankle = mode === "custom" ? w.ankle : Math.max(w.ankle, w.sock);
+          if (ankle) out.lerp(temp.copy(v).applyMatrix4(l.foot), ankle);
           if (w.hip < 1) out.lerp(v, 1 - w.hip);
         } else if (w.arm) {
           if (l.sweep) l.sweep(out, w.elbowDistance);
@@ -581,7 +620,7 @@ export function animateBody(root, params, binding) {
         }
         pos.setXYZ(i, out.x * 0.002, out.y * 0.002, out.z * 0.002);
       }
-      if (g === skin) smoothKnees(limbs);
+      if (g === skin && mode === "custom") smoothKnees(limbs);
       pos.needsUpdate = true;
       if (g.attributes.jaw) skinNormals(g);
       // Unlit fabric does not read normals. Refresh them for stills and export.

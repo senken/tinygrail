@@ -58,6 +58,7 @@ const panels = {
   ${range("length", "裙长", 90, 118)}${range("flare", "裙摆宽度", 90, 115)}${range("fit", "衣身松量", 98, 110)}
   <p>切换衣片或调整尺寸后，自动计算衣下遮挡。可用「查看遮挡」检查袖口与裙摆。</p>`,
   6: `<h2>动作与表情</h2>
+  ${select("skinning", "素体蒙皮", { legs: "VRoid 原生 · 仅腿部", native: "VRoid 原生 · 全身", custom: "实验室 · 关节修正" })}
   ${select("pose", "当前动作", { rest: "自然站立", open: "张开双臂", hello: "抬手致意", tilt: "侧头", ...Object.fromEntries([...stills, ...cycles, ...Object.keys(motions)].map((n) => [n, n])) })}
   <div class="motion-label">全身造型</div>
   <div class="motion-grid">${[...stills, ...cycles].map((n) => '<button data-clip="' + n + '">' + (cycles.includes(n) ? "▶ " : "") + n + "</button>").join("")}</div>
@@ -138,7 +139,7 @@ workshop(step, async (ctx) => {
   panel.className = "workspace";
   panel.innerHTML = `<div class="stage">
     <div class="row" id="shots"><button data-shot="full">全身</button><button data-shot="bust">半身</button>${step === 2 ? '<button data-shot="neck">颈肩</button><button data-shot="dress">躯干</button><label><input type="checkbox" id="showHead" checked/>参考头模</label><label><input type="checkbox" id="tryOn"/>试穿服装</label>' : '<button data-shot="face">五官</button><button data-shot="dress">衣装</button>'}
-    ${step === 6 ? '<button data-shot="hair">发型</button>' : ""}
+    ${step === 6 ? '<button data-shot="hair">发型</button><button data-shot="knee">膝盖</button>' : ""}
     <button data-shot="feet">鞋袜</button><span>拖动旋转</span></div>
     <canvas width="1024" height="1024" aria-label="角色预览" id="actor"></canvas>
     <div class="row"><button data-angle="0">正面</button><button data-angle="45">45°</button><button data-angle="90">侧面</button><button data-angle="180">背面</button>
@@ -424,7 +425,7 @@ workshop(step, async (ctx) => {
       stop();
       const name = $("pose").value;
       $("phase").value = library.clips.has(name) ? 0 : cycles.includes(name) ? 25 : 50;
-      if (shot !== "hair" && shot !== "dress") {
+      if (shot !== "hair" && shot !== "dress" && shot !== "knee") {
         if (stills.includes(name) || cycles.includes(name)) shot = "full";
         if (library.clips.has(name) && shot !== "face") shot = "bust";
       }
@@ -442,7 +443,10 @@ workshop(step, async (ctx) => {
     if (e.target.id === "angle") {
       if (physics || cloth) requestDraw();
       else draw();
-    } else change(["phase", "pose", "hairMotion", "clothMotion", "strength"].includes(e.target.id));
+    } else
+      change(
+        ["phase", "pose", "skinning", "hairMotion", "clothMotion", "strength"].includes(e.target.id)
+      );
   };
   const canvas = $("actor");
   canvas.onpointerdown = (e) => {

@@ -149,6 +149,7 @@ async function verify(p) {
     await p.click("#applyStep");
     await p.waitForURL(site + "action.html");
     await ready();
+    if (process.argv[3]) await p.selectOption("#skinning", process.argv[3]);
     assert.deepEqual(await counts(), expected);
     assert.equal(await p.getAttribute("#maskView", "aria-pressed"), "false");
     for (const pose of ["open", "hello", "tilt"]) {

@@ -2,6 +2,7 @@ import * as T from "three";
 import { jawLookup } from "./neck.js";
 import { dress, keepTriangles } from "../../sheet-uv.js";
 import { tailor } from "./tailor.js";
+import { readSkeleton } from "./vroid-rig.js";
 
 const { smoothstep: ease } = T.MathUtils;
 // One similarity transform from VRM metres into the lab's sheet space.
@@ -39,7 +40,7 @@ function readHandBinding(mesh, joint) {
       labels[digit] +
       "指" +
       "０１２３"[n - (digit === "Thumb" ? 1 : 0)];
-    return { id, origin: joint(name), sign: side === "L" ? 1 : -1, level: +n };
+    return { id, name: b.name, origin: joint(name), sign: side === "L" ? 1 : -1, level: +n };
   });
   const influences = [...new Set(mesh.geometry.index.array)].map((i) => {
     const entries = [];
@@ -56,7 +57,7 @@ export async function fingers() {
   if (!handBinding) {
     const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
     const { scene } = await new GLTFLoader().loadAsync("bases/base-female.vrm");
-    const { joint } = frame(scene);
+    const { joint, project } = frame(scene);
     scene.traverse((m) => {
       if (
         m.isSkinnedMesh &&
@@ -65,6 +66,7 @@ export async function fingers() {
       )
         handBinding = readHandBinding(m, joint);
     });
+    handBinding.native = readSkeleton(scene, project);
   }
   return handBinding;
 }
@@ -129,6 +131,7 @@ function nativeBody(base, root) {
     parts.delete(index.count);
   });
   if (parts.size) throw Error("预制素体缺少 " + Array.from(parts.values()).join("、"));
+  handBinding.native = readSkeleton(base, project);
   return joint;
 }
 
