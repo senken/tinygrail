@@ -51,15 +51,15 @@ async function verify(p) {
         };
         window.measure=()=>pieces.map(changed);
         const capture=solver.capture;
-        solver.capture=q=>{
-          capture(q);
+        solver.capture=(...args)=>{
+          capture(...args);
           pieces.forEach((m,i)=>base[i].set(pos(m)));
         };
         const advance=solver.advance;
-        window.gustTest=([direction,start])=>{
+        window.gustTest=([direction,start,bend=1])=>{
           if(start===0)solver.reset(0);
           for(let frame=start+1;frame<=start+3;frame++)
-            advance(frame*1000/60,0,{wind:1,gust:1,direction,fabric:1,fabricDrag:.95});
+            advance(frame*1000/60,0,{wind:1,gust:1,direction,bend,fabric:1,fabricDrag:.95});
           return strain().map(r=>r.peak);
         };
         solver.advance=(...args)=>{
@@ -116,6 +116,45 @@ async function verify(p) {
       if (!first) first = result;
       else if (name === "平衡") assert.deepEqual(result, first);
     }
+    // Compare the same material samples on both sides of the lifted
+    // knee with the supporting hoop. Heights are in pattern units.
+    const hem = async (gravity, bend, fold) =>
+      p.evaluate(
+        ([gravity, bend, fold]) => {
+          const el = (id) => document.getElementById(id);
+          el("gravity").value = gravity;
+          el("bend").value = bend;
+          el("fold").value = fold;
+          el("gravity").dispatchEvent(new Event("input", { bubbles: true }));
+          const m = demo.getObjectByName("Skirt").geometry.attributes.position;
+          return [-30, 10, 50].map((angle) => 500 * m.getY(181 * 40 + ((180 + angle / 2) % 180)));
+        },
+        [gravity, bend, fold]
+      );
+    const hoop = await hem(0, 100, 100);
+    const soft = await hem(100, 20, 100);
+    const stiff = await hem(100, 180, 100);
+    assert.ok(stiff[2] > soft[2] + 2);
+    const flat = await hem(100, 100, 0);
+    const normal = await hem(100, 100, 100);
+    assert.notDeepEqual(flat, normal);
+    const drop = hoop.map((y, i) => y - normal[i]);
+    console.log(
+      style,
+      "hem drop",
+      drop.map((v) => v.toFixed(1))
+    );
+    assert.ok(drop[0] > 8 && drop[2] > 8 && drop[1] < Math.min(drop[0], drop[2]) - 4);
+    assert.deepEqual(await p.evaluate(() => strain()), first);
+    await hem(140, 20, 150);
+    await check([style, "softest"]);
+    // Blow the hem into the knee. Check the inner lining as well as
+    // the outer cloth after length and pleat constraints have run.
+    for (let frame = 0; frame < 60; frame += 3) {
+      await p.evaluate((start) => gustTest([90, start, 0.2]), frame);
+      if (frame % 6 === 3) await check([style, "softest", frame + 3]);
+    }
+    await hem(100, 100, 100);
     if (style === "summer") {
       for (const direction of [180, 0, 90, -90]) {
         const peaks = [0, 0];
@@ -172,6 +211,9 @@ async function verify(p) {
     }
     await p.click("#clothSettings summary");
     await p.locator("#fabric").fill("76");
+    await p.locator("#bend").fill("82");
+    await p.locator("#fold").fill("115");
+    await p.locator("#gravity").fill("94");
     await p.check("#wind");
     await p.waitForFunction(() => motion[0] > 3);
     await p.click("#saveStep");
@@ -180,8 +222,12 @@ async function verify(p) {
     await p.reload();
     await ready();
     assert.equal(await p.inputValue("#fabric"), "76");
+    assert.equal(await p.inputValue("#bend"), "82");
+    assert.equal(await p.inputValue("#fold"), "115");
+    assert.equal(await p.inputValue("#gravity"), "94");
     assert.ok(await p.isChecked("#wind"));
     await p.click("#resetHair");
+    await hem(100, 100, 100);
     await p.click("#saveStep");
     await ready();
     console.log(style, checks, "samples so far", JSON.stringify(failures));

@@ -8,6 +8,9 @@ import { strainView } from "./cloth-strain.js";
 const V = T.Vector3;
 const { clamp, smoothstep, degToRad } = T.MathUtils;
 const dt = 1 / 120;
+// Leave room for the inner lace and the last redistribution of width
+// after wind displaces the skirt. Static support uses the actual leg.
+const windClearance = 12;
 const tmp = new V(),
   delta = new V(),
   other = new V();
@@ -50,11 +53,13 @@ function obstacles(root) {
         tmp.fromBufferAttribute(hands, i).multiplyScalar(500)
       );
   }
-  function restrict(base, point) {
+  function restrict(base, point, padding = 0) {
     // Preserve the tailored clearance around fingers near the side seams.
     const space = Math.min(palms[0].distanceToPoint(base), palms[1].distanceToPoint(base));
     if (space < 55) point.lerp(base, 1 - smoothstep(space, 4, 55));
-    for (const { center, radius } of legs) {
+    for (const leg of legs) {
+      const { center } = leg;
+      const radius = leg.radius + padding;
       if (center.distanceToSquared(point) >= radius * radius) continue;
       // Project onto the outward side of the leg. Do not expand cloth
       // already fitted against a masked part of the thigh.
@@ -64,7 +69,12 @@ function obstacles(root) {
       if (push > 0) point.addScaledVector(delta, push / d);
     }
   }
-  return { update, restrict };
+  function space(point) {
+    let gap = Infinity;
+    for (const { center, radius } of legs) gap = Math.min(gap, point.distanceTo(center) - radius);
+    return gap;
+  }
+  return { update, restrict, space };
 }
 
 // One periodic grid for the skirt and an open grid for the apron. The first
@@ -107,7 +117,35 @@ function sheet(mesh, closed) {
       .fromBufferAttribute(mesh.geometry.attributes.position, n.id)
       .multiplyScalar(500);
   for (const l of links) l.length = l.a.rest.distanceTo(l.b.rest);
-  function fit(contact) {
+  function tension() {
+    for (const { a, b, k, length } of links) {
+      delta.subVectors(b.p, a.p);
+      const d = delta.length();
+      if (d <= length) continue;
+      const correction = (k * (1 - length / d)) / (a.weight + b.weight);
+      a.p.addScaledVector(delta, correction * a.weight);
+      b.p.addScaledVector(delta, -correction * b.weight);
+    }
+  }
+  // Second differences of displacement relative to the supporting
+  // surface. Periodic around the skirt, free at the bottom edge.
+  function bendGrid(input, output, gain) {
+    for (let j = 1; j < height; j++)
+      for (let i = 0; i < width; i++) {
+        const n = nodes[index(i, j)];
+        delta
+          .copy(nodes[index(i - 1, j)][input])
+          .add(nodes[index(i + 1, j)][input])
+          .addScaledVector(n[input], -2);
+        if (j < height - 1)
+          delta
+            .add(nodes[index(i, j - 1)][input])
+            .add(nodes[index(i, j + 1)][input])
+            .addScaledVector(n[input], -2);
+        n[output].addScaledVector(delta, gain);
+      }
+  }
+  function fit(contact, contacts, settings) {
     for (const [i, n] of nodes.entries()) {
       contact.place(n, i % width);
       n.predicted.copy(n.p);
@@ -115,20 +153,53 @@ function sheet(mesh, closed) {
     // Let panels slide around the raised thigh. Resolve tension across
     // the gores while keeping the front outside the support envelope.
     for (let pass = 0; pass < 10; pass++) {
-      for (const { a, b, k, length } of links) {
-        delta.subVectors(b.p, a.p);
-        const d = delta.length();
-        if (d <= length) continue;
-        const correction = (k * (1 - length / d)) / (a.weight + b.weight);
-        a.p.addScaledVector(delta, correction * a.weight);
-        b.p.addScaledVector(delta, -correction * b.weight);
-      }
+      tension();
       for (const n of nodes) {
         const loss = delta.subVectors(n.predicted, n.p).dot(contact.axis);
         if (loss > 0) n.p.addScaledVector(contact.axis, loss);
       }
     }
+    settle(contact, contacts, settings);
     for (const n of nodes) n.smooth.subVectors(n.p, n.rest);
+  }
+  function settle(contact, contacts, { gravity = 1, bend = 1, fold = 1 }) {
+    for (const n of nodes) n.gather = 0;
+    if (!gravity) return;
+    for (const n of nodes) n.predicted.copy(n.p);
+    // Project gravity into the tangent space of each inextensible
+    // vertical edge. Neighbouring chains share load through bending.
+    for (let i = 0; i < width; i++) {
+      const load = (contact.load(i) * gravity) / (0.6 + 0.4 * bend);
+      for (let j = 1; j < height; j++) {
+        const n = nodes[index(i, j)],
+          above = nodes[index(i, j - 1)];
+        const free = smoothstep(contacts.space(n.predicted), 3, 68);
+        const force = load * free * (0.22 + (0.72 * j) / (height - 1));
+        delta.subVectors(n.predicted, above.predicted);
+        const length = delta.length();
+        delta.y -= force * length;
+        n.p.copy(above.p).add(delta.setLength(length));
+        contacts.restrict(n.predicted, n.p);
+      }
+    }
+    for (let pass = 0; pass < 6; pass++) {
+      for (const n of nodes) n.smooth.subVectors(n.p, n.predicted);
+      bendGrid("smooth", "p", 0.1 * bend);
+      tension();
+      for (const n of nodes) if (n.weight) contacts.restrict(n.predicted, n.p);
+    }
+    // A shortened chord leaves width to fold. Convert that slack to
+    // fold depth instead of flattening it into the print.
+    for (let j = 1; j < height; j++)
+      for (let i = 0; i < width; i++) {
+        const n = nodes[index(i, j)],
+          l = nodes[index(i - 1, j)],
+          r = nodes[index(i + 1, j)];
+        const span = l.predicted.distanceTo(r.predicted),
+          chord = l.p.distanceTo(r.p);
+        const slack = Math.sqrt(Math.max(0, span * span - chord * chord));
+        n.gather = fold * Math.min(5, 0.14 * slack) * smoothstep(contacts.space(n.p), 6, 60);
+      }
   }
   function capture() {
     for (const n of nodes)
@@ -153,6 +224,9 @@ function sheet(mesh, closed) {
   }
   function solve(options, wind, contacts) {
     const spring = (closed ? 110 : 165) * options.fabric;
+    // Dampen short waves by restoring the curvature of the fitted pose.
+    // Read last step's offsets so this stays independent of sweep order.
+    if (closed) bendGrid("offset", "v", dt * 180 * (options.bend ?? 1));
     const damping = Math.exp(-dt * Math.sqrt(spring) * options.fabricDrag);
     for (const n of nodes) {
       n.p.copy(n.base);
@@ -188,7 +262,7 @@ function sheet(mesh, closed) {
           d.z = Math.max(0, d.z);
         }
         n.p.copy(n.base).add(d);
-        if (closed) contacts.restrict(n.base, n.p);
+        if (closed) contacts.restrict(n.base, n.p, windClearance);
       }
     }
     let energy = 0;
@@ -239,6 +313,19 @@ function surface(mesh, skirt, apron, hem, cut) {
   const base = original.slice();
   const main = mesh.name === "Skirt",
     bib = mesh.name === "Apron";
+  // The original hem gives the sign of each valley and ridge. Keep
+  // that phase up the panel so moving the knee cannot flip a crease.
+  const pleats = main
+    ? Array.from({ length: 180 }, (_, i) => {
+        const radius = (k) => {
+          const j = 181 * 40 + ((k + 180) % 180);
+          return Math.hypot(pos.getX(j), pos.getZ(j) - 0.024) * 500;
+        };
+        const depth = radius(i) - 0.5 * (radius(i - 4) + radius(i + 4));
+        const angle = (i * Math.PI) / 90;
+        return new V(Math.sin(angle), 0, Math.cos(angle)).multiplyScalar(clamp(depth / 10, -1, 1));
+      })
+    : null;
   const refs = Array.from({ length: pos.count }, (_, i) => {
     const x = pos.getX(i) * 500,
       y = pos.getY(i) * 500,
@@ -261,11 +348,20 @@ function surface(mesh, skirt, apron, hem, cut) {
     for (let i = 0; i < refs.length; i++) {
       const { ref, weight, free } = refs[i];
       const point = interpolate(tmp, ref).multiplyScalar(weight);
+      if (fitting && main) {
+        const { a, b, c, d, tx, ty } = ref;
+        const depth = T.MathUtils.lerp(
+          T.MathUtils.lerp(a.gather, b.gather, tx),
+          T.MathUtils.lerp(c.gather, d.gather, tx),
+          ty
+        );
+        point.addScaledVector(pleats[i % 180], depth);
+      }
       if (free) point.add(interpolate(delta, free));
       const origin = originPoint.fromArray(source, 3 * i).multiplyScalar(500);
       if (fitting && bib) fitting.lift(point.copy(origin), cut);
       else point.add(origin);
-      contacts?.restrict(origin, point);
+      contacts?.restrict(origin, point, main ? windClearance : 0);
       pos.setXYZ(i, point.x * 0.002, point.y * 0.002, point.z * 0.002);
     }
     cut?.limit(contacts ? base : null);
@@ -330,7 +426,7 @@ export function clothPhysics(root) {
     lastTime;
   const torso = new T.Quaternion(),
     belt = new V(0, waist, 0);
-  function capture(chest, reuseDrape = false) {
+  function capture(chest, reuseDrape = false, settings = {}) {
     // Feed a fraction of torso movement into inertia around the belt,
     // even in gestures with stationary feet. Keep the actual belt pinned.
     torso.identity().slerp(chest, 0.34);
@@ -338,8 +434,8 @@ export function clothPhysics(root) {
     // VMD gestures often move only the upper body. Keep updating hand
     // contacts and inertia, but refit the skirt only when the legs move.
     if (reuseDrape) return;
-    const fitting = contact.update();
-    if (fitting) main.fit(contact);
+    const fitting = contact.update(settings);
+    if (fitting) main.fit(contact, contacts, settings);
     for (const s of surfaces) s.capture(fitting ? contact : null);
     for (const g of grids) g.capture();
     lineHem(root);

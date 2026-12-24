@@ -106,12 +106,50 @@ export function pattern(mesh, width) {
       for (let i = 0; i < base.length; i++)
         pos.array[i] = base[i] + (pos.array[i] - base[i]) * gain;
   }
+  // Redistributing width can introduce local strain between two
+  // neighbouring rows, especially where a valley ends at the lace.
+  // Relax those edges in both directions with a shared seam vertex.
+  function easeCreases() {
+    function ease(i, k, max, pin) {
+      next.fromBufferAttribute(pos, i);
+      above.fromBufferAttribute(pos, k);
+      edge.subVectors(next, above);
+      const d = edge.length();
+      // Preserve a minimum edge length, even on the inside of a
+      // sharp fold. Otherwise a crest can collapse onto its neighbour.
+      const target = clamp(d, 0.85 * max, max);
+      if (d === target || d < 1e-9) return;
+      edge.multiplyScalar((1 - target / d) * (pin ? 1 : 0.5));
+      next.sub(edge);
+      pos.setXYZ(i, next.x, next.y, next.z);
+      if (!pin) {
+        above.add(edge);
+        pos.setXYZ(k, above.x, above.y, above.z);
+      }
+    }
+    for (let pass = 0; pass < 5; pass++) {
+      for (let j = width; j < pos.count; j += width) {
+        for (let i = j; i < j + width - 1; i++) {
+          ease(i, i - width, edges[i] * 1.022, j === width);
+          ease(
+            i,
+            i === j ? j + width - 2 : i - 1,
+            across[i === j ? j + width - 1 : i] * 1.03,
+            false
+          );
+        }
+      }
+    }
+    for (let j = width; j < pos.count; j += width)
+      pos.setXYZ(j + width - 1, pos.getX(j), pos.getY(j), pos.getZ(j));
+  }
   function limit(base) {
     longitudinal();
     if (mesh.name === "Skirt") {
       relaxRings();
       longitudinal();
       relaxRings();
+      easeCreases();
     }
     if (mesh.name === "Apron") {
       for (let i = 0; i < 3; i++) {
@@ -151,8 +189,10 @@ export function support(root, cut) {
     return { x, z, origin: 500 * (rest[start] * x + rest[start + 2] * z), slope, rotation: 0 };
   });
   const axis = new V();
-  let tilt = 0;
-  function update() {
+  let tilt = 0,
+    fall = 0;
+  function update({ gravity = 1, bend = 1 } = {}) {
+    fall = gravity / (0.6 + 0.4 * bend);
     tilt = 0;
     axis.setScalar(0);
     for (const p of planes) {
@@ -175,7 +215,11 @@ export function support(root, cut) {
     axis.normalize();
     // Share the swing across the hem, allowing the far side to trail.
     // Moving only the contacted sector stretches the adjoining panels.
-    for (const p of planes) p.rotation = tilt * (0.8 + 0.2 * (axis.x * p.x + axis.z * p.z));
+    for (const p of planes) {
+      const facing = axis.x * p.x + axis.z * p.z;
+      p.load = T.MathUtils.smoothstep(tilt, 0, 0.33) * T.MathUtils.smoothstep(facing, -0.2, 0.85);
+      p.rotation = tilt * (0.8 + 0.2 * facing);
+    }
     return true;
   }
   function place(node, col) {
@@ -202,7 +246,7 @@ export function support(root, cut) {
     const h = cut.rest[1] * 500 - point.y,
       mid = 3 * Math.floor(cut.width / 2);
     const radial = point.dot(axis) - 500 * (axis.x * cut.rest[mid] + axis.z * cut.rest[mid + 2]);
-    const a = tilt * (0.8 + 0.2 * axis.z),
+    const a = tilt * (0.8 + 0.2 * axis.z) * (1 - 0.32 * fall),
       c = Math.cos(a),
       s = Math.sin(a);
     const fade = T.MathUtils.smoothstep(h, 0, 100);
@@ -210,7 +254,7 @@ export function support(root, cut) {
     point.y += h * (1 - c) + radial * s * fade;
   }
   update();
-  return { update, place, lift, axis };
+  return { update, place, lift, axis, load: (col) => planes[col].load };
 }
 
 // Project front skirt triangles onto the apron in pattern space. Use a

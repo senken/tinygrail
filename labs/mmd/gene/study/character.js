@@ -90,7 +90,10 @@ const panels = {
     <summary>裙摆与围裙参数</summary>
     ${range("fabric", "布料挺度", 40, 180, 100)}
     ${range("fabricDrag", "布料阻尼", 40, 180, 95)}
-    <p>腰部固定，抬腿会撑起裙摆和围裙。关闭物理可单看动作贴合，保存时清除惯性和风力造成的摆动。</p>
+    ${range("bend", "裙摆弯曲刚度", 20, 180)}
+    ${range("fold", "褶皱深度", 0, 150)}
+    ${range("gravity", "局部下垂", 0, 140)}
+    <p>试试“平衡”动作。将局部下垂调到 0% 可对照整圈抬起的效果。弯曲刚度越低，膝盖两侧越柔软。关闭裙摆物理可暂停风力和惯性，保留姿势贴合。</p>
   </details>
   <details class="hair-settings" id="hairSettings">
     <summary>发束物理参数</summary>
@@ -252,13 +255,19 @@ workshop(step, async (ctx) => {
       if (!p.look) gaze.set(0, 0);
       const frame = pose(p, sample, gaze, playing);
       capsules = frame.capsules;
-      cloth?.capture(frame.chestQ, frame.reuseDrape);
+      const bend = p.bend / 100;
+      cloth?.capture(frame.chestQ, frame.reuseDrape, {
+        bend,
+        gravity: p.gravity / 100,
+        fold: p.fold / 100,
+      });
       options = {
         inertia: p.inertia / 100,
         stiffness: p.stiffness / 100,
         drag: p.drag / 100,
         collisions: p.hairCollision,
         wind: p.wind ? p.windPower / 100 : 0,
+        bend,
         fabric: p.fabric / 100,
         fabricDrag: p.fabricDrag / 100,
         direction: +p.windDirection,
