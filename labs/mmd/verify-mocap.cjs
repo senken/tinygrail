@@ -27,6 +27,24 @@ async function verify(p) {
   const first = await pixel();
   const mid = await change(14.4);
   assert.ok(mid !== first);
+  if (process.argv.includes("--hd")) {
+    await p.click("#exampleHD");
+    await p.waitForFunction(
+      () =>
+        document.querySelector("#info").textContent.includes("1600 × 2160") &&
+        !document.querySelector("#play").disabled
+    );
+    assert.equal(await p.inputValue("#seek"), "14.4");
+    assert.ok((await pixel()) !== mid);
+    await p.click("#example");
+    await p.waitForFunction(
+      () =>
+        document.querySelector("#status").textContent.includes("480p") &&
+        !document.querySelector("#play").disabled
+    );
+    assert.equal(await p.inputValue("#seek"), "14.4");
+    assert.ok((await pixel()) === mid);
+  }
   await p.click('[data-view="90"]');
   assert.ok((await pixel()) !== mid);
   await p.click('[data-view="0"]');
@@ -55,69 +73,86 @@ async function verify(p) {
   await p.setInputFiles("#import", path);
   await p.waitForFunction(() => +document.querySelector("#seek").value === 0);
   assert.ok((await pixel()) === first);
-  const stats = await p.evaluate(async () => {
-    const { fitCapture } = await import("/gene/study/mocap-fit.js"),
-      { fingers } = await import("/gene/study/preset-body.js"),
-      { anchors } = await import("/gene/study/rig.js");
-    const raw = await (await fetch("/gene/mocap/kz30.json")).json();
-    const b = await fingers(),
-      joints = anchors({});
-    const options = { smoothing: 0.58, depth: 0.82, lock: true, travel: true };
-    const track = fitCapture(raw, {}, b, options);
-    let peak = 0,
-      maxSlide = 0,
-      locked = 0;
-    const prev = [];
-    for (const [i, f] of track.frames.entries()) {
-      const s = track.sample(i / raw.fps);
-      for (const q of Object.values(s.q))
-        if (Math.abs(q.length() - 1) > 1e-4 || !Number.isFinite(q.length()))
-          throw Error("bad quaternion " + i);
-      if (i)
-        peak = Math.max(peak, (f.rotation.angleTo(track.frames[i - 1].rotation) * 180) / Math.PI);
-      const limbs = [{}, {}];
-      s.capture.arms({ limbs });
-      joints.sides.forEach((a, j) => {
-        const l = limbs[j];
-        const elbow = a.elbow.clone().applyMatrix4(l.humerus),
-          wrist = a.wrist.clone().applyMatrix4(l.forearm);
-        if (
-          !(
-            elbow.distanceTo(a.elbow.clone().applyMatrix4(l.forearm)) < 1e-4 &&
-            wrist.distanceTo(a.wrist.clone().applyMatrix4(l.hand)) < 1e-4
+  for (const clip of process.argv.includes("--hd") ? ["kz30", "kz30-hd"] : ["kz30"]) {
+    const stats = await p.evaluate(async (clip) => {
+      const { fitCapture } = await import("/gene/study/mocap-fit.js"),
+        { fingers } = await import("/gene/study/preset-body.js"),
+        { anchors } = await import("/gene/study/rig.js");
+      const raw = await (await fetch("/gene/mocap/" + clip + ".json")).json();
+      const b = await fingers(),
+        joints = anchors({});
+      const options = { smoothing: 0.58, depth: 0.82, lock: true, travel: true, fast: true };
+      const track = fitCapture(raw, {}, b, options);
+      let peak = 0,
+        maxArm = 0,
+        maxSlide = 0,
+        locked = 0;
+      const prev = [];
+      for (const [i, f] of track.frames.entries()) {
+        const s = track.sample(i / raw.fps);
+        for (const q of Object.values(s.q))
+          if (Math.abs(q.length() - 1) > 1e-4 || !Number.isFinite(q.length()))
+            throw Error("bad quaternion " + i);
+        if (i)
+          peak = Math.max(peak, (f.rotation.angleTo(track.frames[i - 1].rotation) * 180) / Math.PI);
+        if (i)
+          for (const j of [0, 1])
+            maxArm = Math.max(
+              maxArm,
+              (f.arms[j].fore.angleTo(track.frames[i - 1].arms[j].fore) * 180) / Math.PI
+            );
+        const limbs = [{}, {}];
+        s.capture.arms({ limbs });
+        joints.sides.forEach((a, j) => {
+          const l = limbs[j];
+          const elbow = a.elbow.clone().applyMatrix4(l.humerus),
+            wrist = a.wrist.clone().applyMatrix4(l.forearm);
+          if (
+            !(
+              elbow.distanceTo(a.elbow.clone().applyMatrix4(l.forearm)) < 1e-4 &&
+              wrist.distanceTo(a.wrist.clone().applyMatrix4(l.hand)) < 1e-4
+            )
           )
-        )
-          throw Error("detached arm");
-        const thigh = s.q[a.name + "足"],
-          shin = thigh.clone().multiply(s.q[a.name + "ひざ"]);
-        const ankle = a.knee
-          .clone()
-          .sub(a.hip)
-          .applyQuaternion(thigh)
-          .add(a.hip)
-          .add(a.ankle.clone().sub(a.knee).applyQuaternion(shin))
-          .sub(f.pivot)
-          .applyQuaternion(f.rotation)
-          .add(f.pivot)
-          .add(f.offset);
-        if (f.legs[j].lock === 1) {
-          if (prev[j]) {
-            maxSlide = Math.max(maxSlide, prev[j].distanceTo(ankle));
-            locked++;
-          }
-          prev[j] = ankle;
-        } else prev[j] = null;
-      });
-    }
-    const hole = structuredClone(raw);
-    for (let i = 21; i < 28; i++) hole.frames[i].body = null;
-    const recovered = fitCapture(hole, {}, b, options).sample(1);
-    if (!Number.isFinite(recovered.capture.rotation.w)) throw Error("missing frame");
-    return { peak, locked, maxSlide };
-  });
-  console.log(stats);
-  assert.ok(stats.peak < 45 && stats.locked > 50 && stats.maxSlide < 1);
-  if (process.argv[3]) {
+            throw Error("detached arm");
+          const thigh = s.q[a.name + "足"],
+            shin = thigh.clone().multiply(s.q[a.name + "ひざ"]);
+          const ankle = a.knee
+            .clone()
+            .sub(a.hip)
+            .applyQuaternion(thigh)
+            .add(a.hip)
+            .add(a.ankle.clone().sub(a.knee).applyQuaternion(shin))
+            .sub(f.pivot)
+            .applyQuaternion(f.rotation)
+            .add(f.pivot)
+            .add(f.offset);
+          if (f.legs[j].lock === 1) {
+            const foot = f.rotation
+              .clone()
+              .multiply(shin)
+              .multiply(s.q[a.name + "足首"]);
+            const sole = [-35, 75].map((z) =>
+              ankle.clone().set(0, -65, z).applyQuaternion(foot).add(ankle)
+            );
+            sole.push(ankle);
+            if (prev[j]) {
+              maxSlide = Math.max(maxSlide, ...sole.map((v, k) => v.distanceTo(prev[j][k])));
+              locked++;
+            }
+            prev[j] = sole;
+          } else prev[j] = null;
+        });
+      }
+      const hole = structuredClone(raw);
+      for (let i = 21; i < 28; i++) hole.frames[i].body = null;
+      const recovered = fitCapture(hole, {}, b, options).sample(1);
+      if (!Number.isFinite(recovered.capture.rotation.w)) throw Error("missing frame");
+      return { clip, peak, maxArm, locked, maxSlide };
+    }, clip);
+    console.log(stats);
+    assert.ok(stats.peak < 45 && stats.maxArm < 90 && stats.locked > 50 && stats.maxSlide < 1e-4);
+  }
+  if (process.argv[3] && process.argv[3] !== "--hd") {
     await p.setInputFiles("#source", process.argv[3]);
     await p.waitForSelector("#detect:enabled");
     await p.selectOption("#crop", "split");

@@ -63,6 +63,14 @@ function landmarks(data, smoothing, depth) {
         b = f.body[k + 1];
       const span = Math.hypot(a[4] - b[4], a[6] - b[6]);
       if (i >= 11 && span < (k === 23 ? 0.115 : 0.17)) return null;
+      // A collapsed forearm has no trustworthy direction. Normalizing it
+      // magnifies a few pixels of wrist noise into a full elbow reversal.
+      if (i >= 15 && i <= 22) {
+        const wrist = 15 + (i % 2 === 0 ? 1 : 0);
+        const u = f.body[wrist],
+          v = f.body[wrist - 2];
+        if (Math.hypot(u[4] - v[4], u[5] - v[5], u[6] - v[6]) < 0.12) return null;
+      }
       return f.body[i];
     });
     if (!visible.some(Boolean)) frames.forEach((f, k) => (visible[k] = f.body?.[i]));
@@ -219,7 +227,13 @@ function applyArm(a, l, pose) {
   l.cuffEase = 1;
 }
 
-// Identify runs of stationary heels near the floor and blend in a fixed
+function footHeading(frame, leg) {
+  const toe = leg.toe.clone().applyQuaternion(frame.rotation.clone().invert());
+  const heading = clamp(Math.atan2(toe.x, Math.max(0.04, toe.z)), -0.85, 0.85);
+  return new Q().setFromAxisAngle(Y, heading * 0.75);
+}
+
+// Identify runs of stationary ankles near the floor and blend in a fixed
 // world-space target. Do not lock a foot during swing or a jump.
 function contacts(frames, j, fps, floor) {
   const r = Math.max(1, Math.round(0.065 * fps));
@@ -238,14 +252,30 @@ function contacts(frames, j, fps, floor) {
     const start = i;
     while (stable[i]) i++;
     if (i - start < r + 1) continue;
-    const target = new V();
-    for (let k = start; k < i; k++) target.add(frames[k].legs[j].goal);
+    // The ankle alone can stay fixed while the shoe slides through an arc.
+    // Average the foot heading in world space. Split when the dancer pivots.
+    const target = new V(),
+      facing = new Q();
+    for (let k = start; k < i; k++) {
+      const f = frames[k],
+        leg = f.legs[j];
+      const forward = Z.clone().applyQuaternion(footHeading(f, leg)).applyQuaternion(f.rotation);
+      const heading = new Q().setFromAxisAngle(Y, Math.atan2(forward.x, forward.z));
+      if (k > start && facing.angleTo(heading) > Math.PI / 4) {
+        i = k;
+        break;
+      }
+      target.add(leg.goal);
+      facing.slerp(heading, 1 / (k - start + 1));
+    }
+    if (i - start < r + 1) continue;
     target.divideScalar(i - start);
     target.y = 0;
     for (let k = start; k < i; k++) {
       const leg = frames[k].legs[j];
       leg.lock = smoothstep(Math.min(k - start + 1, i - k), 0, r + 1);
       leg.goal.lerp(target, leg.lock);
+      leg.planted = facing;
     }
   }
 }
@@ -262,9 +292,8 @@ function legPose(a, leg, frame, q) {
     .multiply(thigh);
   q[a.name + "足"] = thigh;
   q[a.name + "ひざ"] = thigh.clone().invert().multiply(shin);
-  const toe = leg.toe.clone().applyQuaternion(inverse);
-  const heading = clamp(Math.atan2(toe.x, Math.max(0.04, toe.z)), -0.85, 0.85);
-  const foot = new Q().setFromAxisAngle(Y, heading * 0.75).slerp(shin, 0.24 * (1 - leg.lock));
+  const foot = footHeading(frame, leg).slerp(shin, 0.24 * (1 - leg.lock));
+  if (leg.planted) foot.slerp(inverse.multiply(leg.planted), leg.lock);
   q[a.name + "足首"] = shin.invert().multiply(foot);
 }
 export function fitCapture(data, params, binding, options) {
@@ -374,20 +403,33 @@ export function fitCapture(data, params, binding, options) {
   // Smooth reconstructed arm rotations as well as the input markers.
   // In a folded arm even a tiny wrist error can change the twist axis.
   const radius = Math.round(data.fps * options.smoothing * 0.135);
-  function soften(get) {
+  // Only reduce the second smoothing pass on fast, visible reaches.
+  // Low-confidence or occluded wrists retain the full denoising window.
+  function soften(get, side) {
     const track = frames.map((f) => get(f).clone());
     frames.forEach((f, i) => {
       const result = get(f);
       let total = 0;
+      let detail = 0;
+      if (options.fast && side !== undefined && i && i + 1 < frames.length) {
+        const k = indices[side] + 4;
+        const wrist = data.frames[i].body?.[k];
+        const p = frames[i - 1].points[k],
+          n = frames[i + 1].points[k];
+        const speed = (Math.hypot(n.x - p.x, n.y - p.y) * data.fps) / 2;
+        detail = 0.72 * smoothstep(speed, 0.85, 2.8) * smoothstep(wrist?.[3] ?? 0, 0.58, 0.92);
+      }
       for (let k = Math.max(0, i - radius); k <= Math.min(frames.length - 1, i + radius); k++) {
         const weight = radius + 1 - Math.abs(i - k);
         total += weight;
         result.slerp(track[k], weight / total);
       }
+      result.slerp(track[i], detail);
     });
   }
   if (radius) {
-    for (const j of [0, 1]) for (const key of ["up", "fore", "palm"]) soften((f) => f.arms[j][key]);
+    for (const j of [0, 1])
+      for (const key of ["up", "fore", "palm"]) soften((f) => f.arms[j][key], j);
     soften((f) => f.q.頭);
   }
   const mix = (a, b, t) =>

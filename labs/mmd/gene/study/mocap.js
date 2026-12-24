@@ -247,6 +247,7 @@ async function start() {
     smoothing: +$("smooth").value / 100,
     depth: +$("depth").value / 100,
     lock: $("lock").checked,
+    fast: $("fast").checked,
     travel: $("travel").checked,
   });
   function busy(on) {
@@ -334,6 +335,7 @@ async function start() {
       video.onseeked = null;
       URL.revokeObjectURL(video.src);
     }
+    sampleName = null;
     video = next;
     if (video)
       video.onseeked = () => {
@@ -356,7 +358,7 @@ async function start() {
         $(id).value = settings[key] * 100;
         $(id + "Val").textContent = $(id).value + "%";
       }
-      for (const id of ["lock", "travel"]) $(id).checked = !!settings[id];
+      for (const id of ["lock", "travel", "fast"]) $(id).checked = !!settings[id];
     }
     replaceVideo(source);
     data = raw;
@@ -366,7 +368,7 @@ async function start() {
     $("seek").max = data.duration;
     $("fps").value = data.fps;
     $("crop").value = data.crop;
-    $("credit").hidden = !source || name !== "舞蹈 · 右侧全身 30s";
+    $("credit").hidden = !source || !name.startsWith("舞蹈 · 右侧全身 30s");
     $("info").textContent =
       data.width +
       " × " +
@@ -385,27 +387,33 @@ async function start() {
     seek(0);
     message("已就绪 · " + name);
   }
-  async function example() {
+  let sampleName;
+  async function example(hd = false) {
+    const previousTime = sampleName && video ? time : 0;
+    const filename = hd ? "kz30-hd" : "kz30";
     stop();
     busy(true);
     message("读取本机样片…");
     try {
       const [a, b] = await Promise.all(
-        ["mp4", "json"].map((ext) => fetch("gene/mocap/kz30." + ext))
+        ["mp4", "json"].map((ext) => fetch("gene/mocap/" + filename + "." + ext))
       );
       if (!a.ok || !b.ok) throw Error("本机没有预置样片，请导入视频或动作 JSON");
       activate(
         await b.json(),
-        "舞蹈 · 右侧全身 30s",
+        "舞蹈 · 右侧全身 30s" + (hd ? " · 4K 源" : " · 480p"),
         await loadVideo(new Blob([await a.arrayBuffer()], { type: "video/mp4" }))
       );
+      sampleName = filename;
+      if (previousTime) seek(previousTime);
     } catch (e) {
       fail(e);
     } finally {
       busy(false);
     }
   }
-  $("example").onclick = example;
+  $("example").onclick = () => example();
+  $("exampleHD").onclick = () => example(true);
   $("source").onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -480,7 +488,7 @@ async function start() {
     $(id).oninput = () => ($(id + "Val").textContent = $(id).value + "%");
     $(id).onchange = refit;
   }
-  for (const id of ["lock", "travel"]) $(id).onchange = refit;
+  for (const id of ["lock", "travel", "fast"]) $(id).onchange = refit;
   const angle = (value) => {
     $("angle").value = value;
     $("degrees").textContent = $("angle").value + "°";
@@ -544,7 +552,7 @@ async function start() {
         file.size > 12000000 ? Promise.reject(Error("动作文件过大")) : file.text().then(JSON.parse)
       );
   };
-  await example();
+  await example(location.hash === "#hd");
   await list();
 }
 start().catch(fail);

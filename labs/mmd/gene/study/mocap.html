@@ -25,7 +25,8 @@
       <span id="status" role="status">正在装配角色…</span>
     </div>
     <section class="bar">
-      <button id="example">舞蹈样片</button>
+      <button id="example">480p 样片</button>
+      <button id="exampleHD" title="4K 原片右侧裁切，保留 1600 × 2160">4K 源样片</button>
       <label class="file">导入视频<input type="file" id="source" accept="video/*" /></label>
       <select id="crop" aria-label="裁切">
         <option value="full">完整画面</option>
@@ -102,6 +103,7 @@
         >
         <label><input type="checkbox" checked id="lock" /> 支撑脚锁定</label
         ><label><input type="checkbox" checked id="travel" /> 跟随位移</label>
+        <label><input type="checkbox" id="fast" checked /> 保留快速动作</label>
         <button id="refit">重新拟合</button>
       </div>
       <div class="bar">
