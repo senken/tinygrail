@@ -265,6 +265,7 @@ export function viewer(canvas) {
         ? footwearShot()
         : {
             full: [3100, -1010],
+            dance: [3260, -945],
             bust: [target.userData.action && !canvas.closest(".paired") ? 2130 : 1600, -375],
             face: [660, 25],
             hair: [1480, -245],
@@ -305,6 +306,23 @@ export function viewer(canvas) {
   }
   return { mount, draw };
 }
+export async function assemble(ctx, body, dressed) {
+  const { root: head, skull } = await getHead(ctx);
+  const group = new T.Group();
+  group.add(body, head);
+  let hairParams = ctx.records[4]?.params;
+  if (dressed) {
+    joinHead(body, head);
+    if (ctx.records[4]) group.add(await unpackModel(ctx.records[4].model));
+    else {
+      const { defaultHair, hairDefaults } = await import("./hair-model.js");
+      group.add(await defaultHair(ctx.urls, head, skull));
+      hairParams = hairDefaults;
+    }
+  }
+  return { root: group, hairParams };
+}
+
 export async function showAssembly(ctx, canvas) {
   const body = await getBody(ctx);
   const v = viewer(canvas);

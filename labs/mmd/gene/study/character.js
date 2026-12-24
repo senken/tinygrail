@@ -10,7 +10,7 @@ import { workshop, $, readControls, setControls } from "./workflow.js";
 import { packModel, unpackModel } from "./model-store.js";
 import {
   getBody,
-  getHead,
+  assemble,
   fitBody,
   nativeRecord,
   bodyPreview,
@@ -59,6 +59,7 @@ const panels = {
   ${range("length", "裙长", 90, 118)}${range("flare", "裙摆宽度", 90, 115)}${range("fit", "衣身松量", 98, 110)}
   <p>切换衣片或调整尺寸后，自动计算衣下遮挡。可用「查看遮挡」检查袖口与裙摆。</p>`,
   6: `<h2>动作与表情</h2>
+  <a href="gene/study/mocap.html" style="display:block;font-weight:600;padding:10px 0">视频动捕 · 导入视频与动作回放 →</a>
   ${select("skinning", "素体蒙皮", { native: "VRoid 原生 · 全身", legs: "VRoid 原生 · 仅腿部", custom: "实验室 · 关节修正" })}
   ${select("pose", "当前动作", { rest: "自然站立", open: "张开双臂", hello: "抬手致意", tilt: "侧头", ...Object.fromEntries([...stills, ...cycles, ...Object.keys(motions)].map((n) => [n, n])) })}
   <div class="motion-label">全身造型</div>
@@ -127,23 +128,6 @@ const panels = {
   <small>动作改编自 CG-CA Gene © 2023 Nagoya Institute of Technology / Moonshot R&amp;D Goal 1 Avatar Symbiotic Society · <a href="https://github.com/mmdagent-ex/gene" target="_blank">来源</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a> · <a href="index.html">原版对照</a></small>`,
 };
 
-async function assemble(ctx, body) {
-  const { root: head, skull } = await getHead(ctx);
-  const group = new T.Group();
-  group.add(body, head);
-  let hairParams = ctx.records[4]?.params;
-  if (step !== 2) {
-    joinHead(body, head);
-    if (ctx.records[4]) group.add(await unpackModel(ctx.records[4].model));
-    else {
-      const { defaultHair, hairDefaults } = await import("./hair-model.js");
-      group.add(await defaultHair(ctx.urls, head, skull));
-      hairParams = hairDefaults;
-    }
-  }
-  return { root: group, hairParams };
-}
-
 workshop(step, async (ctx) => {
   const { records, urls, saved, stale, dirty } = ctx;
   const panel = document.createElement("section");
@@ -203,7 +187,7 @@ workshop(step, async (ctx) => {
     root = await unpackModel(records[5].model);
   } else {
     const body = await getBody(ctx, step === 2);
-    ({ root, hairParams } = await assemble(ctx, body));
+    ({ root, hairParams } = await assemble(ctx, body, step !== 2));
     if (step === 2) {
       update = fitBody(body);
       preview = bodyPreview(root);

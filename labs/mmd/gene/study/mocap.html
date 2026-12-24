@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>视频动捕 · 角色实验室</title
+  ><link rel="icon" href="data:," />
+  <base href="../../" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.min.js",
+        "three/addons/": "./node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="gene/study/workflow.css" /><link
+    rel="stylesheet"
+    href="gene/study/mocap.css"
+  />
+  <main>
+    <header>
+      <a href="gene/study/action.html">← 06　动作表情预设测试</a><span>ASTRA　/　动作实验室</span>
+    </header>
+    <div class="row">
+      <h1>视频动捕 <small>单人 · 全身 IK</small></h1>
+      <span id="status" role="status">正在装配角色…</span>
+    </div>
+    <section class="bar">
+      <button id="example">舞蹈样片</button>
+      <label class="file">导入视频<input type="file" id="source" accept="video/*" /></label>
+      <select id="crop" aria-label="裁切">
+        <option value="full">完整画面</option>
+        <option value="right">右半画面</option>
+        <option value="split">右侧机位 · 58% 起</option>
+      </select>
+      <select id="fps" aria-label="采样频率">
+        <option>25</option>
+        <option>30</option>
+        <option>15</option>
+        <option>10</option></select
+      >帧/秒
+      <label><input type="checkbox" id="hands" checked /> 手指识别</label>
+      <button id="detect" disabled>重新识别</button><button id="cancel" hidden>取消</button>
+      <small>仅在本机处理前 30 秒</small>
+    </section>
+    <progress id="progress" hidden></progress>
+    <div id="panes">
+      <article>
+        <div>
+          <b>01</b> 视频参考<label><input id="overlay" type="checkbox" checked /> 关键点</label>
+        </div>
+        <canvas id="videoFrame" width="600" height="720"></canvas>
+      </article>
+      <article>
+        <div><b>02</b> 三维骨架<span id="feet"></span></div>
+        <canvas id="skeleton" width="600" height="720"></canvas>
+      </article>
+      <article>
+        <div><b>03</b> 动作迁移<span id="modelName"></span></div>
+        <canvas id="dancer" width="600" height="720"></canvas>
+      </article>
+    </div>
+    <div class="bar" id="player">
+      <button id="play" class="primary">播放</button><button id="prev" title="上一帧">−1 帧</button
+      ><button id="next" title="下一帧">+1 帧</button>
+      <input id="seek" aria-label="进度" type="range" min="0" max="30" step=".001" value="0" />
+      <output id="time">0.00 / 30.00 s</output>
+      <select id="speed" aria-label="速度">
+        <option value=".25">0.25×</option>
+        <option value=".5">0.5×</option>
+        <option value="1" selected>1×</option>
+      </select>
+      <label><input type="checkbox" id="loop" checked /> 循环</label>
+    </div>
+    <div class="row meta">
+      <span id="info">选择单人全身视频进行识别</span
+      ><a
+        href="https://www.bilibili.com/video/BV1KzUDzbEiu/"
+        target="_blank"
+        rel="noreferrer"
+        id="credit"
+        >样片来源 · BV1KzUDzbEiu ↗</a
+      >
+    </div>
+    <section id="tuning">
+      <div class="bar">
+        <b>视角</b><button data-view="0">正面</button><button data-view="45">45°</button
+        ><button data-view="90">侧面</button><button data-view="180">背面</button>
+        <input id="angle" type="range" aria-label="视角" value="0" min="-180" max="180" /><output
+          id="degrees"
+          >0°</output
+        ><small>拖动骨架或角色可旋转</small>
+      </div>
+      <div class="bar">
+        <b>拟合</b
+        ><label
+          >时序平滑 <input type="range" min="0" max="100" value="58" id="smooth" />
+          <output id="smoothVal">58%</output></label
+        >
+        <label
+          >纵深 <input type="range" min="0" max="130" value="82" id="depth" />
+          <output id="depthVal">82%</output></label
+        >
+        <label><input type="checkbox" checked id="lock" /> 支撑脚锁定</label
+        ><label><input type="checkbox" checked id="travel" /> 跟随位移</label>
+        <button id="refit">重新拟合</button>
+      </div>
+      <div class="bar">
+        <b>动作库</b
+        ><input id="clipName" aria-label="动作名" maxlength="60" placeholder="动作名称" /><button
+          id="store"
+        >
+          保存动作
+        </button>
+        <select id="saved" aria-label="已保存动作">
+          <option value="">本机动作库</option>
+        </select>
+        <button id="export">导出动作 JSON</button
+        ><label class="file">载入 JSON<input type="file" id="import" accept=".json" /></label>
+      </div>
+    </section>
+    <p>
+      动作库随当前浏览器和访问地址保存，含关键点与拟合设置，不包含视频。重载动作会使用当前角色。手部识别不稳定时自动减弱指节驱动，脚底与前后距离为单机位估计。
+    </p>
+  </main>
+  <script type="module" src="gene/study/mocap.js"></script>
+</html>

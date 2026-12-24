@@ -1,0 +1,550 @@
+import { motionContext, $, download } from "./workflow.js";
+import { assemble, getBody, fitOutfit, viewer, nativeRecord } from "./character-model.js";
+import { unpackModel } from "./model-store.js";
+import { fingers } from "./preset-body.js";
+import { animateBody } from "./rig.js";
+import { clothPhysics } from "./cloth-physics.js";
+import { fitCapture } from "./mocap-fit.js";
+import { loadVideo, detectVideo, region } from "./mocap-detect.js";
+
+const message = (s, error = false) => {
+  $("status").textContent = s;
+  $("status").classList.toggle("error", error);
+};
+const fail = (e) => message(e.message || String(e), true);
+const connections = [
+  [7, 5],
+  [5, 0],
+  [0, 2],
+  [2, 8],
+  [11, 12],
+  [11, 23],
+  [12, 24],
+  [23, 24],
+  ...[11, 12].flatMap((i) => [
+    [i, i + 2],
+    [i + 2, i + 4],
+    [i + 4, i + 8],
+    [i + 4, i + 6],
+    [i + 6, i + 8],
+    [i + 12, i + 14],
+    [i + 14, i + 16],
+    [i + 16, i + 18],
+    [i + 18, i + 20],
+    [i + 16, i + 20],
+  ]),
+];
+function bones(ctx, pts, overlay) {
+  ctx.lineCap = "round";
+  ctx.lineWidth = overlay ? 3 : 7;
+  for (const [a, b] of connections) {
+    ctx.strokeStyle = a % 2 ? "#54ecd0" : "#ffa765";
+    ctx.beginPath();
+    ctx.moveTo(...pts[a]);
+    ctx.lineTo(...pts[b]);
+    ctx.stroke();
+  }
+  for (const i of new Set(connections.flat())) {
+    ctx.beginPath();
+    ctx.fillStyle = "#ecf6ff";
+    ctx.arc(...pts[i], overlay ? 3 : 5, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+}
+function matchedPalms(row, w, h) {
+  if (!row.body) return [];
+  return row.palms.filter((hand) =>
+    [15, 16].some(
+      (k) =>
+        Math.hypot(((hand[0][0] - row.body[k][0]) * w) / h, hand[0][1] - row.body[k][1]) < 0.075
+    )
+  );
+}
+function sourceView(source, rect, row) {
+  const c = $("videoFrame"),
+    ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (!source) {
+    ctx.font = "24px system-ui";
+    ctx.fillStyle = "#b3c7e9";
+    ctx.textAlign = "center";
+    ctx.fillText("已载入动作数据 · 无原视频", 300, 360);
+    return;
+  }
+  const k = Math.min(c.width / rect[2], c.height / rect[3]),
+    w = k * rect[2],
+    h = k * rect[3],
+    x = (c.width - w) / 2,
+    y = (c.height - h) / 2;
+  ctx.drawImage(source, ...rect, x, y, w, h);
+  if (!$("overlay").checked || !row?.body) return;
+  const xy = (p) => [x + p[0] * w, y + p[1] * h];
+  bones(ctx, row.body.map(xy), true);
+  ctx.strokeStyle = "#ffee90";
+  ctx.lineWidth = 1.8;
+  for (const palm of matchedPalms(row, w, h))
+    for (const i of [1, 5, 9, 13, 17]) {
+      ctx.beginPath();
+      ctx.moveTo(...xy(palm[0]));
+      for (let j = 0; j < 4; j++) ctx.lineTo(...xy(palm[i + j]));
+      ctx.stroke();
+    }
+}
+function skeleton(frame, angle) {
+  const ctx = $("skeleton").getContext("2d"),
+    rad = (angle * Math.PI) / 180;
+  ctx.clearRect(0, 0, 600, 720);
+  ctx.strokeStyle = "#233959";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 720; i += 60) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 720);
+    ctx.moveTo(0, i);
+    ctx.lineTo(600, i);
+    ctx.stroke();
+  }
+  const pts = frame.points.map((p) => [
+    300 + 326 * (p.x * Math.cos(rad) - p.z * Math.sin(rad)),
+    365 - 326 * p.y,
+  ]);
+  const center = (a, b) => [(pts[a][0] + pts[b][0]) / 2, (pts[a][1] + pts[b][1]) / 2];
+  ctx.strokeStyle = "#7796c6";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(...center(7, 8));
+  ctx.lineTo(...center(11, 12));
+  ctx.lineTo(...center(23, 24));
+  ctx.stroke();
+  bones(ctx, pts, false);
+  $("feet").textContent = frame.legs
+    .map((l, i) => (l.lock > 0.5 ? (i ? "左脚锁定" : "右脚锁定") : ""))
+    .filter(Boolean)
+    .join(" · ");
+}
+async function character() {
+  const ctx = await motionContext(),
+    { records: r } = ctx;
+  let root,
+    hairParams = r[4]?.params;
+  if (ctx.ready && nativeRecord(r[5]) && r[4] && r[5].draftId === ctx.draftId)
+    root = await unpackModel(r[5].model);
+  else {
+    const body = await getBody(ctx);
+    ({ root, hairParams } = await assemble(ctx, body, true));
+    fitOutfit(
+      body,
+      root
+    )(
+      r[5]?.params ?? {
+        style: "whale",
+        apron: true,
+        tail: true,
+        length: 100,
+        flare: 100,
+        fit: 100,
+        dye: "#ffffff",
+      }
+    );
+  }
+  const view = viewer($("dancer")),
+    binding = await fingers(),
+    params = r[2]?.params;
+  const pose = animateBody(root, params, binding),
+    cloth = clothPhysics(root);
+  view.mount(root, r[3]?.params, hairParams);
+  $("modelName").textContent = r[1]?.params.name || "鲸蓝";
+  return {
+    params,
+    binding,
+    draw(sample, angle, playing) {
+      const state = pose(
+        { pose: "capture", strength: 100, phase: 0, skinning: "native" },
+        sample,
+        undefined,
+        playing
+      );
+      cloth?.capture(state.chestQ, state.reuseDrape, { bend: 0.45, gravity: 1, fold: 0.5 });
+      view.draw(angle, "dance");
+    },
+  };
+}
+function dbAction(mode, run) {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("astra-motion", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("captures", { autoIncrement: true });
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result,
+        tx = db.transaction("captures", mode);
+      const result = run(tx.objectStore("captures"));
+      tx.oncomplete = () => {
+        db.close();
+        resolve(result.result);
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error);
+      };
+    };
+  });
+}
+async function list() {
+  const select = $("saved");
+  select.length = 1;
+  await dbAction("readonly", (store) => {
+    const req = store.openCursor(null, "prev");
+    req.onsuccess = () => {
+      const c = req.result;
+      if (c) {
+        select.add(new Option(c.value.name, c.key));
+        c.continue();
+      }
+    };
+    return req;
+  });
+}
+function validate(data) {
+  const valid = (list, n) =>
+    Array.isArray(list) &&
+    list.length === n &&
+    list.every(
+      (p) =>
+        Array.isArray(p) &&
+        p.length === 7 &&
+        p.every((v) => Number.isFinite(v) && Math.abs(v) < 100)
+    );
+  if (
+    data?.version !== 1 ||
+    ![10, 15, 25, 30].includes(data.fps) ||
+    !(data.duration > 0 && data.duration <= 30) ||
+    ![data.width, data.height].every((x) => Number.isInteger(x) && x > 0 && x <= 16384) ||
+    !Array.isArray(data.frames) ||
+    data.frames.length !== Math.ceil(data.duration * data.fps - 1e-6) ||
+    !data.frames.some((f) => f.body) ||
+    !data.frames.every(
+      (f) =>
+        (!f.body || valid(f.body, 33)) &&
+        Array.isArray(f.palms) &&
+        f.palms.length <= 2 &&
+        f.palms.every((p) => valid(p, 21))
+    )
+  )
+    throw Error("动作文件格式无效");
+}
+async function start() {
+  const model = await character();
+  let video,
+    data,
+    fit,
+    playing = false,
+    raf,
+    time = 0,
+    controller,
+    clock = 0,
+    previous = -1;
+  const options = () => ({
+    smoothing: +$("smooth").value / 100,
+    depth: +$("depth").value / 100,
+    lock: $("lock").checked,
+    travel: $("travel").checked,
+  });
+  function busy(on) {
+    for (const e of document.querySelectorAll("button,select,input"))
+      if (e.id !== "cancel") e.disabled = on;
+    if (!on) {
+      $("detect").disabled = !video;
+      $("crop").disabled = $("fps").disabled = $("hands").disabled = !video;
+      for (const id of ["play", "prev", "next", "seek", "refit", "store", "export"])
+        $(id).disabled = !fit;
+    }
+  }
+  function show(t, force = false) {
+    if (!fit) return;
+    time = Math.max(0, Math.min(data.duration, t));
+    const sample = fit.sample(time);
+    if (!force && previous === sample.index && time < data.duration) return;
+    previous = sample.index;
+    const angle = +$("angle").value;
+    $("seek").value = time;
+    $("time").textContent = time.toFixed(2) + " / " + data.duration.toFixed(2) + " s";
+    sourceView(video, video && region(video, data.crop), data.frames[sample.index]);
+    skeleton(sample.frame, angle);
+    model.draw(sample, angle, playing);
+  }
+  function stop() {
+    playing = false;
+    video?.pause();
+    cancelAnimationFrame(raf);
+    $("play").textContent = "播放";
+  }
+  function seek(t) {
+    stop();
+    if (!fit) return;
+    const target = Math.max(0, Math.min(t, data.duration));
+    if (video) video.currentTime = Math.min(target + 0.0001, video.duration - 0.0001);
+    show(target, true);
+  }
+  function tick(now) {
+    if (!playing) return;
+    const t = video ? video.currentTime : time + (now - clock) * 0.001 * +$("speed").value;
+    clock = now;
+    if (t >= data.duration || video?.ended) {
+      if (!$("loop").checked) {
+        seek(data.duration);
+        return;
+      }
+      if (video) {
+        video.currentTime = 0;
+        video.play().catch(fail);
+      }
+      show(0, true);
+    } else show(t);
+    raf = requestAnimationFrame(tick);
+  }
+  $("play").onclick = async () => {
+    if (playing) {
+      stop();
+      return;
+    }
+    if (time >= data.duration - 0.002) seek(0);
+    try {
+      if (video) {
+        video.playbackRate = +$("speed").value;
+        await video.play();
+      }
+      playing = true;
+      clock = performance.now();
+      $("play").textContent = "暂停";
+      raf = requestAnimationFrame(tick);
+    } catch (e) {
+      stop();
+      fail(e);
+    }
+  };
+  $("speed").onchange = () => {
+    if (video) video.playbackRate = +$("speed").value;
+  };
+  $("seek").oninput = (e) => seek(+e.target.value);
+  $("prev").onclick = () => seek((Math.round(time * data.fps) - 1) / data.fps);
+  $("next").onclick = () => seek((Math.round(time * data.fps) + 1) / data.fps);
+  function replaceVideo(next) {
+    stop();
+    if (video && video !== next) {
+      video.onseeked = null;
+      URL.revokeObjectURL(video.src);
+    }
+    video = next;
+    if (video)
+      video.onseeked = () => {
+        if (!playing && !controller && fit) show(time, true);
+      };
+  }
+  function refit() {
+    if (!data) return;
+    stop();
+    fit = fitCapture(data, model.params, model.binding, options());
+    show(time, true);
+  }
+  function activate(raw, name, source, settings) {
+    validate(raw);
+    if (settings) {
+      for (const [id, key] of [
+        ["smooth", "smoothing"],
+        ["depth", "depth"],
+      ]) {
+        $(id).value = settings[key] * 100;
+        $(id + "Val").textContent = $(id).value + "%";
+      }
+      for (const id of ["lock", "travel"]) $(id).checked = !!settings[id];
+    }
+    replaceVideo(source);
+    data = raw;
+    time = 0;
+    $("detect").textContent = "重新识别";
+    $("clipName").value = name;
+    $("seek").max = data.duration;
+    $("fps").value = data.fps;
+    $("crop").value = data.crop;
+    $("credit").hidden = !source || name !== "舞蹈 · 右侧全身 30s";
+    $("info").textContent =
+      data.width +
+      " × " +
+      data.height +
+      "　/　" +
+      data.fps +
+      " fps　/　身体 " +
+      data.frames.filter((f) => f.body).length +
+      " / " +
+      data.frames.length +
+      " 帧　/　手部与腕点匹配 " +
+      data.frames.filter((f) => matchedPalms(f, data.width, data.height).length).length +
+      " 帧";
+    $("dancer").style.visibility = "";
+    refit();
+    seek(0);
+    message("已就绪 · " + name);
+  }
+  async function example() {
+    stop();
+    busy(true);
+    message("读取本机样片…");
+    try {
+      const [a, b] = await Promise.all(
+        ["mp4", "json"].map((ext) => fetch("gene/mocap/kz30." + ext))
+      );
+      if (!a.ok || !b.ok) throw Error("本机没有预置样片，请导入视频或动作 JSON");
+      activate(
+        await b.json(),
+        "舞蹈 · 右侧全身 30s",
+        await loadVideo(new Blob([await a.arrayBuffer()], { type: "video/mp4" }))
+      );
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy(false);
+    }
+  }
+  $("example").onclick = example;
+  $("source").onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    stop();
+    busy(true);
+    try {
+      replaceVideo(await loadVideo(file));
+      data = fit = null;
+      time = 0;
+      $("credit").hidden = true;
+      $("clipName").value = file.name.slice(0, 60);
+      $("crop").value = "full";
+      $("info").textContent =
+        "选择裁切范围并开始识别 · " + video.videoWidth + " × " + video.videoHeight;
+      $("seek").value = 0;
+      $("time").textContent = "0.00 s";
+      $("detect").textContent = "开始识别";
+      $("skeleton").getContext("2d").clearRect(0, 0, 600, 720);
+      $("dancer").style.visibility = "hidden";
+      $("feet").textContent = "";
+      sourceView(video, region(video, $("crop").value));
+      message(file.name);
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy(false);
+      e.target.value = "";
+    }
+  };
+  $("crop").onchange = () => {
+    if (video) {
+      stop();
+      sourceView(video, region(video, $("crop").value));
+      message("裁切预览 · 重新识别后生效");
+    }
+  };
+  $("detect").onclick = async () => {
+    stop();
+    busy(true);
+    controller = new AbortController();
+    $("cancel").hidden = $("progress").hidden = false;
+    $("progress").value = 0;
+    message("加载本地识别模型…");
+    try {
+      const raw = await detectVideo(video, {
+        crop: $("crop").value,
+        fps: +$("fps").value,
+        hands: $("hands").checked,
+        signal: controller.signal,
+        progress: (i, n, c, row) => {
+          $("progress").value = i / n;
+          message("正在识别 " + i + " / " + n + " 帧");
+          sourceView(c, [0, 0, c.width, c.height], row);
+        },
+      });
+      activate(raw, $("clipName").value, video);
+      $("detect").textContent = "重新识别";
+    } catch (e) {
+      if (fit) seek(time);
+      if (e.name === "AbortError") message("已取消识别");
+      else fail(e);
+    } finally {
+      controller = null;
+      $("cancel").hidden = $("progress").hidden = true;
+      busy(false);
+    }
+  };
+  $("cancel").onclick = () => controller?.abort();
+  $("overlay").onchange = () => show(time, true);
+  $("refit").onclick = refit;
+  for (const id of ["smooth", "depth"]) {
+    $(id).oninput = () => ($(id + "Val").textContent = $(id).value + "%");
+    $(id).onchange = refit;
+  }
+  for (const id of ["lock", "travel"]) $(id).onchange = refit;
+  const angle = (value) => {
+    $("angle").value = value;
+    $("degrees").textContent = $("angle").value + "°";
+    show(time, true);
+  };
+  $("angle").oninput = (e) => angle(e.target.value);
+  for (const el of document.querySelectorAll("[data-view]"))
+    el.onclick = () => angle(el.dataset.view);
+  for (const el of [$("skeleton"), $("dancer")]) {
+    let x, a;
+    el.onpointerdown = (e) => {
+      x = e.clientX;
+      a = +$("angle").value;
+      el.setPointerCapture(e.pointerId);
+    };
+    el.onpointermove = (e) => {
+      if (el.hasPointerCapture(e.pointerId)) angle(a + x - e.clientX);
+    };
+  }
+  const record = () => ({
+    name: $("clipName").value.trim() || "未命名动作",
+    settings: options(),
+    data,
+  });
+  $("store").onclick = async () => {
+    try {
+      const r = record();
+      await dbAction("readwrite", (s) => s.add(r));
+      await list();
+      message("已保存到本机动作库 · " + r.name);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  $("export").onclick = () =>
+    download(
+      "astra-motion.json",
+      new Blob([JSON.stringify(record())], { type: "application/json" })
+    );
+  async function restore(promise) {
+    stop();
+    busy(true);
+    try {
+      const r = await promise;
+      activate(r.data, String(r.name), null, r.settings);
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy(false);
+      $("saved").value = "";
+    }
+  }
+  $("saved").onchange = (e) => {
+    if (e.target.value) restore(dbAction("readonly", (s) => s.get(+e.target.value)));
+  };
+  $("import").onchange = (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file)
+      restore(
+        file.size > 12000000 ? Promise.reject(Error("动作文件过大")) : file.text().then(JSON.parse)
+      );
+  };
+  await example();
+  await list();
+}
+start().catch(fail);

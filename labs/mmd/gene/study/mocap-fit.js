@@ -1,0 +1,413 @@
+import { Vector3 as V, Quaternion as Q, Matrix4 as M, MathUtils } from "three";
+import { anchors, elbowSweep } from "./rig.js";
+import { palmFrame } from "./thinking.js";
+const { clamp, smoothstep } = MathUtils,
+  Y = new V(0, 1, 0),
+  Z = new V(0, 0, 1);
+const delta = (a, b) => b.clone().sub(a),
+  mid = (a, b) => a.clone().lerp(b, 0.5);
+const unit = (a, b) => delta(a, b).normalize();
+const limit = (q, angle) => q.rotateTowards(new Q(), Math.max(0, q.angleTo(new Q()) - angle));
+const quantile = (a, f) => a.sort((x, y) => x - y)[Math.floor((a.length - 1) * f)];
+const indices = [12, 11]; // character right, left
+function basis(x, y) {
+  x.normalize();
+  const z = x.clone().cross(y).normalize();
+  if (z.lengthSq() < 0.001) return new Q();
+  return new Q().setFromRotationMatrix(new M().makeBasis(x, z.clone().cross(x), z));
+}
+function place(q, origin, to) {
+  return new M()
+    .makeRotationFromQuaternion(q)
+    .setPosition(to.clone().sub(origin.clone().applyQuaternion(q)));
+}
+// Fill low-confidence intervals between valid observations. A symmetric
+// filter uses both sides of a frame, so scrubbing has no history or phase lag.
+function fill(points) {
+  let prev = -1;
+  for (let i = 0; i < points.length; i++) {
+    if (!points[i]) continue;
+    for (let j = prev + 1; j < i; j++)
+      points[j] =
+        prev < 0 ? points[i] : points[prev].clone().lerp(points[i], (j - prev) / (i - prev));
+    prev = i;
+  }
+  if (prev < 0) throw Error("未识别到可靠的人体关键点");
+  for (let j = prev + 1; j < points.length; j++) points[j] = points[prev];
+  return points;
+}
+function filter(points, sigma) {
+  if (sigma < 0.1) return points;
+  const r = Math.ceil(2 * sigma);
+  return points.map((v, i) => {
+    const out = new V();
+    let total = 0;
+    for (let j = Math.max(0, i - r); j <= Math.min(points.length - 1, i + r); j++) {
+      const k = Math.exp(-0.5 * ((i - j) / sigma) ** 2);
+      out.addScaledVector(points[j], k);
+      total += k;
+    }
+    return out.divideScalar(total);
+  });
+}
+function landmarks(data, smoothing, depth) {
+  const { frames, width, height, fps } = data;
+  const sigma = smoothing * fps * 0.075;
+  const tracks = Array.from({ length: 33 }, (_, i) => {
+    // Mirrored labels occasionally collapse both shoulders or both hips onto
+    // the same point. Test 3D span so a genuine profile view is retained.
+    const visible = frames.map((f) => {
+      if (!f.body) return null;
+      const k = i >= 23 ? 23 : 11;
+      const a = f.body[k],
+        b = f.body[k + 1];
+      const span = Math.hypot(a[4] - b[4], a[6] - b[6]);
+      if (i >= 11 && span < (k === 23 ? 0.115 : 0.17)) return null;
+      return f.body[i];
+    });
+    if (!visible.some(Boolean)) frames.forEach((f, k) => (visible[k] = f.body?.[i]));
+    const threshold = visible.some((v) => v && v[3] > 0.38) ? 0.28 : 0;
+    const read = (fn) =>
+      filter(fill(visible.map((v) => (v && v[3] >= threshold ? fn(v) : null))), sigma);
+    const world = read((v) => new V(v[4], -v[5], -v[6]));
+    const image = read((v) => new V(v[0] * width, -v[1] * height, 0));
+    return { image, world };
+  });
+  // Use projected limb lengths to estimate metres per pixel. Trust the
+  // observed silhouette more than inferred lateral world coordinates.
+  const ratios = [];
+  for (let i = 0; i < frames.length; i++)
+    for (const [a, b] of [
+      [11, 23],
+      [12, 24],
+      [23, 25],
+      [24, 26],
+    ]) {
+      const d = delta(tracks[a].world[i], tracks[b].world[i]);
+      const pixels = tracks[a].image[i].distanceTo(tracks[b].image[i]);
+      if (pixels > 10) ratios.push(Math.hypot(d.x, d.y) / pixels);
+    }
+  const ratio = quantile(ratios, 0.5) || 1.8 / height;
+  return frames.map((frame, i) => {
+    const hip = mid(tracks[23].image[i], tracks[24].image[i]);
+    const points = tracks.map(({ image, world }) => {
+      const v = delta(hip, image[i]).multiplyScalar(ratio).lerp(world[i], 0.22);
+      v.z = world[i].z * depth;
+      return v;
+    });
+    return {
+      points,
+      hip: hip.multiplyScalar(ratio),
+      feet: [28, 27].map((a) => tracks[a].image[i].clone().multiplyScalar(ratio)),
+    };
+  });
+}
+// Match detections by wrist proximity instead of assuming a mirrored webcam.
+function hands(data, joints, binding) {
+  return joints.sides.map((side, j) => {
+    const base = (name) => {
+      const [x, y, z] = binding.bones.find((b) => b.id === side.name + name).origin;
+      return joints.at(x * side.s, y, z);
+    };
+    const inv = palmFrame(side.wrist, base("中指１"), base("人指１"), base("小指１")).invert();
+    const poses = data.frames.map(({ body, palms }) => {
+      if (!body) return null;
+      const dist = (hand, k) =>
+        Math.hypot(((hand[0][0] - body[k][0]) * data.width) / data.height, hand[0][1] - body[k][1]);
+      const wrist = 16 - j;
+      const hand = palms
+        .filter((h) => dist(h, wrist) < 0.075 && dist(h, wrist) < dist(h, 31 - wrist))
+        .sort((a, b) => dist(a, wrist) - dist(b, wrist))[0];
+      if (!hand) return null;
+      const v = hand.map((p) => new V(p[4], -p[5], -p[6]));
+      const q = palmFrame(v[0], v[9], v[5], v[17]).multiply(inv);
+      const bends = [];
+      for (const k of [1, 5, 9, 13, 17])
+        for (let n = k; n < k + 3; n++) {
+          const angle = unit(v[n === k ? 0 : n - 1], v[n]).angleTo(unit(v[n], v[n + 1]));
+          bends.push(clamp(angle - 0.12, 0, k === 1 ? 0.63 : 1.35));
+        }
+      return { q, bends };
+    });
+    // Reduce the influence of brief detections around occlusion boundaries.
+    return poses.map((_, i) => {
+      let weight = 0,
+        total = 0,
+        rotation = new Q();
+      const bend = Array(15).fill(0);
+      const r = Math.max(1, Math.round(data.fps * 0.1));
+      for (let k = Math.max(i - r, 0); k <= Math.min(i + r, poses.length - 1); k++) {
+        const w = r + 1 - Math.abs(k - i);
+        total += w;
+        const h = poses[k];
+        if (!h) continue;
+        weight += w;
+        rotation.slerp(h.q, w / weight);
+        h.bends.forEach((a, n) => (bend[n] += a * w));
+      }
+      const axis = new V(0, 1, 0)
+        .applyQuaternion(inv.clone().invert())
+        .applyAxisAngle(Z, (side.s * 39 * Math.PI) / 180);
+      const q = {};
+      bend.forEach((a, k) => {
+        const f = Math.floor(k / 3),
+          id = side.name + "親人中薬小"[f] + "指" + "０１２３"[(k % 3) + (f ? 1 : 0)];
+        q[id] = new Q().setFromAxisAngle(axis, -side.s * (a / total + 0.12 * (1 - weight / total)));
+      });
+      return { rotation, weight: weight / total, q };
+    });
+  });
+}
+
+// Law of cosines with a pole vector. Preserve the target's bone lengths.
+function chain(start, goal, pole, u, v) {
+  const axis = delta(start, goal),
+    d = clamp(axis.length(), Math.abs(u - v) + 0.01, u + v - 0.05);
+  axis.normalize();
+  const h = (u * u + d * d - v * v) / (2 * d);
+  const cross = delta(start, pole);
+  cross.addScaledVector(axis, -cross.dot(axis));
+  if (cross.lengthSq() < 1e-6) cross.set(0, 0, 1).addScaledVector(axis, -axis.z);
+  return [
+    start
+      .clone()
+      .addScaledVector(axis, h)
+      .addScaledVector(cross.normalize(), Math.sqrt(Math.max(0, u * u - h * h))),
+    start.clone().addScaledVector(axis, d),
+  ];
+}
+function arm(a, body, points, k, hand, q) {
+  const local = body.clone().invert();
+  const upper = unit(points[k], points[k + 2]).applyQuaternion(local);
+  const lower = unit(points[k + 2], points[k + 4]).applyQuaternion(local);
+  const u = a.arm.distanceTo(a.elbow),
+    v = a.elbow.distanceTo(a.wrist);
+  const collar = new Q()
+    .setFromAxisAngle(Z, a.s * (0.06 + 0.28 * upper.y))
+    .multiply(new Q().setFromAxisAngle(Y, -a.s * 0.25 * upper.z));
+  const start = delta(a.collar, a.arm).applyQuaternion(collar).add(a.collar);
+  const pole = start.clone().addScaledVector(upper, u);
+  const goal = pole.clone().addScaledVector(lower, v);
+  // Project hands near the sternum to the front of the fitted bodice.
+  const near = (1 - smoothstep(Math.abs(goal.x), 60, 122)) * smoothstep(goal.z, -125, -25);
+  const clearance = goal.y > a.arm.y ? 106 : 95 + 45 * (1 - smoothstep(goal.y, 450, 610));
+  goal.z += near * Math.max(0, clearance - goal.z);
+  const [elbow, wrist] = chain(start, goal, pole, u, v);
+  const up = new Q().setFromUnitVectors(unit(a.arm, a.elbow), unit(start, elbow));
+  const fore = new Q()
+    .setFromUnitVectors(unit(a.elbow, a.wrist).applyQuaternion(up), unit(elbow, wrist))
+    .multiply(up);
+  // Even without finger detections the body track has index and pinky tips.
+  const tip = unit(points[k + 4], mid(points[k + 6], points[k + 8])).applyQuaternion(local);
+  const along = unit(a.elbow, a.wrist).applyQuaternion(fore);
+  const palm = limit(new Q().setFromUnitVectors(along, tip), 1.12).multiply(fore);
+  const target = local.multiply(hand.rotation);
+  palm.rotateTowards(target, Math.min(1.45, palm.angleTo(target)) * hand.weight);
+  Object.assign(q, hand.q);
+  return { collar, up, fore, palm };
+}
+function applyArm(a, l, pose) {
+  const { collar, up, fore, palm } = pose;
+  const start = delta(a.collar, a.arm).applyQuaternion(collar).add(a.collar);
+  const elbow = delta(a.arm, a.elbow).applyQuaternion(up).add(start);
+  const wrist = delta(a.elbow, a.wrist).applyQuaternion(fore).add(elbow);
+  l.clavicle = collar;
+  l.humerus = place(up, a.arm, start);
+  l.forearm = place(fore, a.elbow, elbow);
+  l.hand = place(palm, a.wrist, wrist);
+  l.sweep = elbowSweep(a, l.humerus, l.forearm);
+  l.cuffEase = 1;
+}
+
+// Identify runs of stationary heels near the floor and blend in a fixed
+// world-space target. Do not lock a foot during swing or a jump.
+function contacts(frames, j, fps, floor) {
+  const r = Math.max(1, Math.round(0.065 * fps));
+  const feet = frames.map((f) => f.feet[j]);
+  const stable = feet.map((v, i) => {
+    const start = Math.max(0, i - r),
+      end = Math.min(feet.length - 1, i + r);
+    const speed = (feet[end].distanceTo(feet[start]) * fps) / Math.max(1, end - start);
+    return speed < 0.42 && v.y - floor < 0.085;
+  });
+  for (let i = 0; i < stable.length; ) {
+    if (!stable[i]) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (stable[i]) i++;
+    if (i - start < r + 1) continue;
+    const target = new V();
+    for (let k = start; k < i; k++) target.add(frames[k].legs[j].goal);
+    target.divideScalar(i - start);
+    target.y = 0;
+    for (let k = start; k < i; k++) {
+      const leg = frames[k].legs[j];
+      leg.lock = smoothstep(Math.min(k - start + 1, i - k), 0, r + 1);
+      leg.goal.lerp(target, leg.lock);
+    }
+  }
+}
+function legPose(a, leg, frame, q) {
+  const inverse = frame.rotation.clone().invert();
+  const goal = leg.goal.clone().sub(frame.offset);
+  goal.y += a.ankle.y;
+  goal.sub(frame.pivot).applyQuaternion(inverse).add(frame.pivot);
+  const knee = leg.knee.clone().sub(frame.pivot).applyQuaternion(inverse).add(frame.pivot);
+  const [mid, end] = chain(a.hip, goal, knee, a.hip.distanceTo(a.knee), a.knee.distanceTo(a.ankle));
+  const thigh = new Q().setFromUnitVectors(unit(a.hip, a.knee), unit(a.hip, mid));
+  const shin = new Q()
+    .setFromUnitVectors(unit(a.knee, a.ankle).applyQuaternion(thigh), unit(mid, end))
+    .multiply(thigh);
+  q[a.name + "足"] = thigh;
+  q[a.name + "ひざ"] = thigh.clone().invert().multiply(shin);
+  const toe = leg.toe.clone().applyQuaternion(inverse);
+  const heading = clamp(Math.atan2(toe.x, Math.max(0.04, toe.z)), -0.85, 0.85);
+  const foot = new Q().setFromAxisAngle(Y, heading * 0.75).slerp(shin, 0.24 * (1 - leg.lock));
+  q[a.name + "足首"] = shin.invert().multiply(foot);
+}
+export function fitCapture(data, params, binding, options) {
+  const joints = anchors(params),
+    sides = joints.sides;
+  const pivot = mid(sides[0].hip, sides[1].hip);
+  const frames = landmarks(data, options.smoothing, options.depth),
+    palms = hands(data, joints, binding);
+  const floor = quantile(
+    frames.flatMap((f) => f.feet.map((v) => v.y)),
+    0.08
+  );
+  const scale =
+    (pivot.y - sides[0].ankle.y) /
+    quantile(
+      frames.map((f) => f.hip.y - Math.min(...f.feet.map((v) => v.y))),
+      0.5
+    );
+  const origin = frames[0].hip.x;
+  // Regularize torso axes separately. A short profile view can make
+  // the projected shoulder span vanish even with high landmark confidence.
+  const axes = frames.map(({ points: p }) =>
+    delta(p[24], p[23]).lerp(delta(p[12], p[11]).multiplyScalar(0.62), 0.43)
+  );
+  const hips = filter(axes, data.fps * options.smoothing * 0.17);
+  const shoulders = filter(
+    frames.map(({ points: p }) => delta(p[12], p[11])),
+    data.fps * options.smoothing * 0.14
+  );
+  // Modest scale change over a long window estimates fore/aft motion
+  // for a fixed camera. Suppress zoom noise from isolated torso tilts.
+  const apparent = filter(
+    frames.map((f) => new V(0, 0, mid(f.points[11], f.points[12]).length())),
+    data.fps * 0.45
+  );
+  frames.forEach((frame, i) => {
+    const { points: p, hip } = frame,
+      q = {};
+    const spine = unit(mid(p[23], p[24]), mid(p[11], p[12]));
+    spine.z *= 0.55;
+    const axis = hips[i];
+    axis.y *= 0.65;
+    const rotation = basis(axis, Y),
+      body = basis(shoulders[i], spine);
+    q.上半身 = limit(rotation.clone().invert().multiply(body), 1.15);
+    const eyes = delta(p[5], p[2]).add(delta(p[8], p[7]));
+    const face = basis(eyes, spine);
+    const nod = clamp((mid(p[7], p[8]).y - p[0].y) * 4, -0.35, 0.42);
+    q.頭 = limit(
+      body
+        .clone()
+        .invert()
+        .multiply(face)
+        .multiply(new Q().setFromAxisAngle(new V(1, 0, 0), nod)),
+      0.95
+    );
+    frame.arms = sides.map((a, j) => arm(a, body, p, indices[j], palms[j][i], q));
+    frame.pivot = pivot;
+    frame.rotation = rotation;
+    frame.q = q;
+    const forward = clamp(apparent[i].z - apparent[0].z, -0.2, 0.2) * scale * 2.5;
+    const offset = options.travel ? new V((hip.x - origin) * scale, 0, forward) : new V();
+    frame.offset = offset;
+    frame.legs = sides.map((a, j) => {
+      const k = 24 - j;
+      const start = delta(pivot, a.hip).applyQuaternion(rotation).add(pivot);
+      const knee = start.clone().addScaledVector(unit(p[k], p[k + 2]), a.hip.distanceTo(a.knee));
+      const goal = knee
+        .clone()
+        .addScaledVector(unit(p[k + 2], p[k + 4]), a.knee.distanceTo(a.ankle));
+      goal.y -= a.ankle.y;
+      goal.x += offset.x;
+      goal.z += offset.z;
+      const toe = delta(p[k + 6], p[k + 8]);
+      // A near-straight knee has an ambiguous pole. Bias toward the front.
+      knee.addScaledVector(Z.clone().applyQuaternion(rotation), 28);
+      return { knee, goal, toe, lock: 0 };
+    });
+    const jump = clamp(Math.min(...frame.feet.map((v) => v.y)) - floor - 0.085, 0, 0.45) * scale;
+    offset.y = jump - Math.min(...frame.legs.map((l) => l.goal.y));
+    for (const leg of frame.legs) leg.goal.y += offset.y;
+  });
+  const vertical = filter(
+    frames.map((f) => f.offset),
+    data.fps * 0.11 * options.smoothing
+  );
+  frames.forEach((f, i) => {
+    const dy = vertical[i].y - f.offset.y;
+    f.offset.y += dy;
+    for (const leg of f.legs) leg.goal.y = Math.max(0, leg.goal.y + dy);
+  });
+  if (options.lock) for (const j of [0, 1]) contacts(frames, j, data.fps, floor);
+  for (const f of frames) {
+    // Lower the pelvis when needed so the stance ankle is still reachable.
+    for (const [j, leg] of f.legs.entries()) {
+      const a = sides[j],
+        hip = delta(pivot, a.hip).applyQuaternion(f.rotation).add(pivot);
+      const len = a.hip.distanceTo(a.knee) + a.knee.distanceTo(a.ankle) - 0.05;
+      const x = leg.goal.x - hip.x - f.offset.x,
+        z = leg.goal.z - hip.z - f.offset.z;
+      const cap =
+        Math.sqrt(Math.max(0, len * len - x * x - z * z)) + leg.goal.y + a.ankle.y - hip.y;
+      f.offset.y = Math.min(f.offset.y, cap);
+    }
+    sides.forEach((a, j) => legPose(a, f.legs[j], f, f.q));
+  }
+  // Smooth reconstructed arm rotations as well as the input markers.
+  // In a folded arm even a tiny wrist error can change the twist axis.
+  const radius = Math.round(data.fps * options.smoothing * 0.135);
+  function soften(get) {
+    const track = frames.map((f) => get(f).clone());
+    frames.forEach((f, i) => {
+      const result = get(f);
+      let total = 0;
+      for (let k = Math.max(0, i - radius); k <= Math.min(frames.length - 1, i + radius); k++) {
+        const weight = radius + 1 - Math.abs(i - k);
+        total += weight;
+        result.slerp(track[k], weight / total);
+      }
+    });
+  }
+  if (radius) {
+    for (const j of [0, 1]) for (const key of ["up", "fore", "palm"]) soften((f) => f.arms[j][key]);
+    soften((f) => f.q.頭);
+  }
+  const mix = (a, b, t) =>
+    Object.fromEntries(Object.keys(a).map((k) => [k, a[k].clone().slerp(b[k], t)]));
+  function sample(time) {
+    const u = clamp(time * data.fps, 0, frames.length - 1),
+      i = Math.floor(u),
+      t = u - i;
+    const a = frames[i],
+      b = frames[Math.min(i + 1, frames.length - 1)];
+    const q = mix(a.q, b.q, t);
+    const capture = {
+      pivot,
+      offset: a.offset.clone().lerp(b.offset, t),
+      rotation: a.rotation.clone().slerp(b.rotation, t),
+      arms(solved) {
+        sides.forEach((s, j) => applyArm(s, solved.limbs[j], mix(a.arms[j], b.arms[j], t)));
+      },
+    };
+    return { capture, q, vmd: true, frame: a, index: i };
+  }
+  return { frames, sample };
+}

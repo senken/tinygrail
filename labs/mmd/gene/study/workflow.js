@@ -50,6 +50,29 @@ function openStore() {
     req.onerror = () => reject(req.error);
   });
 }
+// The capture lab only reads the assembled character. Captures have their own store.
+export async function motionContext() {
+  const db = await openStore();
+  try {
+    const { records, meta, preview } = await transaction(db, 5);
+    const current = (v, n) =>
+      v &&
+      Array.from({ length: n }, (_, i) => meta[i + 1]?.id ?? null).every(
+        (id, i) => v.inputs[i] === id
+      );
+    const draft =
+      preview && preview.id === sessionStorage.getItem(previewKey) && current(preview, 4)
+        ? preview
+        : null;
+    if (draft) records[4] = draft.record;
+    const urls = { ...defaults };
+    for (const [key, blob] of Object.entries(records[1]?.images ?? {}))
+      urls[key] = URL.createObjectURL(blob);
+    return { records, urls, draftId: draft?.id, ready: current(meta[5], 4) };
+  } finally {
+    db.close();
+  }
+}
 export async function savedPortrait() {
   const db = await openStore();
   try {

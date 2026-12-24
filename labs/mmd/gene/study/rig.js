@@ -565,6 +565,7 @@ export function animateBody(root, params, binding) {
     let q = sample.q;
     const f = p.strength / 100;
     const solved = solvePose(joints, p, sample, gaze);
+    if (sample.capture) sample.capture.arms(solved);
     if (sample.ik?.contact && p.contactIK !== false)
       q = thinking(solved, q, sample.ik.contact, f, p.geneIK / 100, p.skinning ?? "native");
     const { chestQ, chest, head, limbs } = solved;
@@ -577,7 +578,7 @@ export function animateBody(root, params, binding) {
       .decompose(pivot.position, pivot.quaternion, pivot.scale);
     // A lifted hem can reveal a previously masked knee. Keep the lower
     // thigh in the render and export for the entire leg animation.
-    const showKnees = !legacy && !vmd && f > 0;
+    const showKnees = !legacy && (!vmd || !!sample.capture) && f > 0;
     if (showKnees !== bent) {
       mask.array.set(original);
       if (showKnees) {
@@ -595,6 +596,16 @@ export function animateBody(root, params, binding) {
     const delta = new V(0, support.y - foot.y, support.z - foot.z);
     if (spin) delta.add(foot.clone().sub(foot.applyQuaternion(root.quaternion)));
     root.position.copy(delta).multiplyScalar(scale);
+    if (sample.capture) {
+      const { rotation, offset, pivot } = sample.capture;
+      root.quaternion.copy(rotation);
+      const center = pivot.clone().applyMatrix4(frame);
+      root.position
+        .copy(offset)
+        .multiplyScalar(scale)
+        .add(center)
+        .sub(center.applyQuaternion(rotation));
+    }
     for (const [i, key] of ["rightElbow", "leftElbow"].entries()) {
       const focus = (root.userData[key] ??= new V());
       focus

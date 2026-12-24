@@ -80,4 +80,32 @@ if (process.argv.includes("--vision")) {
     )
   );
 }
+if (process.argv.includes("--mocap")) {
+  const pkg = "node_modules/tasks-vision-0.10.22-rc.20250304.tgz";
+  await fetchFile(pkg, "22394F64B4AD92D1E97A586EA08002D73735A390B726AF40BEAC9BB3B0CC6563", [
+    "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-0.10.22-rc.20250304.tgz",
+  ]);
+  await mkdir("gene/mocap", { recursive: true });
+  await run("tar", [
+    "-xf",
+    pkg,
+    "-C",
+    "gene/mocap",
+    "--strip-components",
+    "1",
+    "package/vision_bundle.mjs",
+    "package/wasm",
+  ]);
+  const google = "https://storage.googleapis.com/mediapipe-models/";
+  await fetchFile(
+    "gene/mocap/pose_landmarker_full.task",
+    "5134A3AAD27A58B93DA0088D431F366DA362B44E3CCFBE3462B3827A839011B1",
+    [google + "pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"]
+  );
+  await fetchFile(
+    "gene/mocap/hand_landmarker.task",
+    "FBC2A30080C3C557093B5DDFC334698132EB341044CCEE322CCF8BCF3607CDE1",
+    [google + "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"]
+  );
+}
 console.log("Ready. Run node serve.mjs");
