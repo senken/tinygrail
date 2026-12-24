@@ -1,4 +1,5 @@
 import * as T from "three";
+import { palmFrame } from "./thinking.js";
 import { anchors, solvePose } from "./rig.js";
 
 const V = T.Vector3,
@@ -161,7 +162,33 @@ export function geneFitter(source, library, body, binding) {
         // Gene's thinking clip starts in the PMX A pose. Keep the relaxed
         // entry until the original arms approach their first gesture.
         trust: pose === "思考" ? smoothstep(i / hz, 0, 0.5) : 1,
-        correction: { arms: [] },
+        correction: {
+          arms: [],
+          contact:
+            pose === "思考"
+              ? {
+                  weight: smoothstep(i / hz, 0.27, 0.72),
+                  sides: src.sides.map((arm, j) => {
+                    const side = j ? "左" : "右";
+                    const bind = source
+                      .bone(side + "腕")
+                      .position.clone()
+                      .normalize();
+                    const along = arm.shoulder
+                      .clone()
+                      .sub(arm.clavicle)
+                      .applyQuaternion(inverse)
+                      .normalize();
+                    return {
+                      collar: new Q().setFromUnitVectors(bind, along),
+                      palm: inverse
+                        .clone()
+                        .multiply(palmFrame(arm.wrist, arm.middle, arm.index, arm.little)),
+                    };
+                  }),
+                }
+              : null,
+        },
       });
     }
     fitHead(frames);
@@ -178,8 +205,22 @@ export function geneFitter(source, library, body, binding) {
   };
 }
 
+function blendContact(a, b, t) {
+  if (!a && !b) return null;
+  return {
+    weight: T.MathUtils.lerp(a?.weight ?? 0, b?.weight ?? 0, t),
+    sides:
+      a && b
+        ? a.sides.map((s, i) => ({
+            collar: s.collar.clone().slerp(b.sides[i].collar, t),
+            palm: s.palm.clone().slerp(b.sides[i].palm, t),
+          }))
+        : (a ?? b).sides,
+  };
+}
 export function blendIK(from, to, weight) {
   return {
+    contact: blendContact(from.contact, to.contact, weight),
     head: from.head.clone().slerp(to.head, weight),
     arms: to.arms.map((arm, i) => ({
       upper: from.arms[i].upper.clone().slerp(arm.upper, weight),

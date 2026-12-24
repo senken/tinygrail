@@ -84,18 +84,7 @@ async function verify(p) {
   p.on("console", (e) => {
     if (e.type() === "error") errors.push(e.text());
   });
-  await p.route("**/character-model.js", (r) =>
-    r.fulfill({
-      contentType: "application/javascript",
-      body: `
-    export * from "./character-model.js?impl";
-    import {viewer as create} from "./character-model.js?impl";
-    export function viewer(...args) {
-      const v=create(...args);
-      return {...v, mount(root,...args){window.demo=root;return v.mount(root,...args)}}
-    }`,
-    })
-  );
+  await exposeModel(p);
   const ready = () => p.waitForSelector("#saveStep:enabled");
   const change = (id, n) =>
     p.locator("#" + id).evaluate((e, n) => {
@@ -199,7 +188,21 @@ async function verify(p) {
   assert.deepEqual(errors, []);
   assert.equal(results.length, 0);
 }
-module.exports = { contacts };
+async function exposeModel(p) {
+  await p.route("**/character-model.js", (r) =>
+    r.fulfill({
+      contentType: "application/javascript",
+      body: `
+    export * from "./character-model.js?impl";
+    import {viewer as create} from "./character-model.js?impl";
+    export function viewer(...args) {
+      const v=create(...args);
+      return {...v, mount(root,...args){window.demo=root;return v.mount(root,...args)}}
+    }`,
+    })
+  );
+}
+module.exports = { contacts, exposeModel };
 if (require.main === module)
   (async () => {
     const browser = await chromium.launch({ channel: process.env.HAIR_BROWSER ?? "msedge" });

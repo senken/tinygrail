@@ -1,4 +1,5 @@
 import * as T from "three";
+import { bindThinking } from "./thinking.js";
 import { bindVRoid } from "./vroid-rig.js";
 import { skirtOpening } from "./cloth-mask.js";
 import { proportions, skinNormals, height, scale } from "./neck.js";
@@ -34,6 +35,7 @@ export function anchors(params) {
   const side = (s) => ({
     s,
     name: s > 0 ? "左" : "右",
+    collar: at(13.43 * s, 305.74, -2.01),
     arm: at(65.21 * s, 314.66, 1.21),
     elbow: at(103.36 * s, 440.55, 2.31),
     wrist: at(149.93 * s, 560.07, 11.24),
@@ -321,6 +323,12 @@ function weights(mesh, joints) {
         arm,
         hem,
         radial,
+        gather:
+          sleeve && !short && a.s > 0
+            ? direction(a.wrist, a.elbow).multiplyScalar(
+                1 - smoothstep(along(a.wrist, a.elbow), -12, 58)
+              )
+            : null,
         elbowDistance: v.clone().sub(a.elbow).dot(direction(a.arm, a.wrist)),
         wrist: sleeve ? 0 : 1 - smoothstep(along(a.wrist, a.elbow), -24, 0),
         chest,
@@ -507,6 +515,7 @@ export function animateBody(root, params, binding) {
   const joints = anchors(params);
   const fingers = fingerRig(binding, joints);
   const native = bindVRoid(binding, joints);
+  const thinking = bindThinking(root, joints, binding, fingers, inverse, elbowSweep, native);
   const pivot = new T.Group();
   root.userData.action = true;
   root.add(pivot);
@@ -552,9 +561,12 @@ export function animateBody(root, params, binding) {
     out = new V(),
     temp = new V();
   return (p, sample, gaze, playing) => {
-    const { q, legacy, vmd, cuff = 0 } = sample;
+    const { legacy, vmd, cuff = 0 } = sample;
+    let q = sample.q;
     const f = p.strength / 100;
     const solved = solvePose(joints, p, sample, gaze);
+    if (sample.ik?.contact && p.contactIK !== false)
+      q = thinking(solved, q, sample.ik.contact, f, p.geneIK / 100, p.skinning ?? "native");
     const { chestQ, chest, head, limbs } = solved;
     const mode = p.skinning ?? "native";
     if (mode !== "custom") native.update(solved, vmd ? q : null, f);
@@ -633,6 +645,7 @@ export function animateBody(root, params, binding) {
         if (w.hem && mode === "native") v.addScaledVector(w.hem, l.cuffEase);
         if (w.radial && vmd)
           v.addScaledVector(w.radial, f * (0.45 + (mode === "native" ? 1.2 : 0.55) * cuff));
+        if (w.gather && l.gather) v.addScaledVector(w.gather, l.gather);
         out.copy(v);
         if (w.leg) {
           if (l.flex) l.flex(out, w.kneeDistance);

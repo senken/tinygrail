@@ -73,6 +73,7 @@ const panels = {
     <small id="geneStatus">正在载入 Gene…</small>
   </div>
   ${range("geneIK", "头部与双臂拟合", 0, 100)}
+  <div class="row"><label><input type="checkbox" id="contactIK" checked/> 思考 · 锁骨与双手接触</label></div>
   <small>0% 使用原有动作。右窗显示 Gene 原始动作，不叠加左侧的手动调整。</small>
   <div class="row"><button id="play">循环预览</button><button id="once">播放一次</button><span id="motionTime"></span><button id="startFrame">回到起点</button></div>
   ${range("phase", "动作进度", 0, 100, 50)}
@@ -256,7 +257,7 @@ workshop(step, async (ctx) => {
     } catch (error) {
       console.warn("Gene PMX", error);
       $("geneStatus").textContent = "Gene 原模不可用，使用原有动作";
-      $("geneIK").disabled = $("compareGene").disabled = true;
+      $("contactIK").disabled = $("geneIK").disabled = $("compareGene").disabled = true;
       $("compareGene").setAttribute("aria-pressed", "false");
     }
     const pose = animateBody(root, records[2]?.params, binding),
@@ -403,6 +404,8 @@ workshop(step, async (ctx) => {
     $("actors").classList.toggle("paired", visible);
     const vmd = library.clips.has(referencePose);
     if ($("geneIK").disabled === vmd) $("geneIK").disabled = !vmd;
+    const thinking = referencePose === "思考" && vmd && +$("geneIK").value > 0;
+    $("contactIK").disabled = !thinking;
     const label = vmd
       ? "实验室 · " + (+$("geneIK").value ? "IK " + $("geneIK").value + "%" : "原算法")
       : "实验室";
@@ -412,7 +415,9 @@ workshop(step, async (ctx) => {
       : !vmd
         ? "共用全身造型"
         : +$("geneIK").value
-          ? "60 Hz · 时序 IK"
+          ? thinking && $("contactIK").checked
+            ? "60 Hz · 时序 IK + 双手接触"
+            : "60 Hz · 时序 IK"
           : "原有算法";
     if ($("geneStatus").textContent !== status) $("geneStatus").textContent = status;
     if (!visible) return;
@@ -514,9 +519,16 @@ workshop(step, async (ctx) => {
       else draw();
     } else
       change(
-        ["phase", "pose", "geneIK", "skinning", "hairMotion", "clothMotion", "strength"].includes(
-          e.target.id
-        )
+        [
+          "phase",
+          "pose",
+          "geneIK",
+          "contactIK",
+          "skinning",
+          "hairMotion",
+          "clothMotion",
+          "strength",
+        ].includes(e.target.id)
       );
   };
   function bindOrbit(canvas) {

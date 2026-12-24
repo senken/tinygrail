@@ -132,7 +132,14 @@ export function bindVRoid(binding, joints) {
       rotate(side + "UpperLeg", l.thigh);
       rotate(side + "LowerLeg", l.shin, l.thigh);
       rotate(side + "Foot", l.foot, l.shin);
+      const clavicle = byName.get("J_Bip_" + side + "Shoulder");
+      clavicle.quaternion.identity();
+      if (l.clavicle) clavicle.quaternion.copy(l.clavicle);
       rotate(side + "UpperArm", l.humerus);
+      if (l.clavicle)
+        byName
+          .get("J_Bip_" + side + "UpperArm")
+          .quaternion.premultiply(l.clavicle.clone().invert());
       rotate(side + "LowerArm", l.forearm, l.humerus);
       rotate(side + "Hand", l.hand, l.forearm);
     });

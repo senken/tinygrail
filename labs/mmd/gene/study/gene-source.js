@@ -78,11 +78,13 @@ export async function loadGene(library) {
       head: point("頭"),
       neck: point("首"),
       sides: ["右", "左"].map((side) => ({
+        clavicle: point(side + "肩"),
         shoulder: point(side + "腕"),
         elbow: point(side + "ひじ"),
         wrist: point(side + "手首"),
         index: point(side + "人指１"),
         middle: point(side + "中指１"),
+        little: point(side + "小指１"),
       })),
     };
   }

@@ -136,7 +136,13 @@ async function verify(p) {
         const lower = new T.Quaternion().setFromEuler(new T.Euler(-0.54, 0, -sign * 0.075, "ZXY"));
         const upperQ = convert(limbs[i].humerus).multiply(arm);
         const lowerQ = convert(limbs[i].forearm).multiply(arm).multiply(lower);
-        bone(side + "_UpperArm").quaternion.copy(upperQ);
+        const clavicle = limbs[i].clavicle;
+        const shoulder = bone(side + "_Shoulder").quaternion.identity();
+        if (clavicle) shoulder.set(-clavicle.x, clavicle.y, -clavicle.z, clavicle.w);
+        bone(side + "_UpperArm")
+          .quaternion.copy(shoulder)
+          .invert()
+          .multiply(upperQ);
         bone(side + "_LowerArm")
           .quaternion.copy(upperQ)
           .invert()
