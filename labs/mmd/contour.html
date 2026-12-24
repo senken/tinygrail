@@ -139,8 +139,18 @@
             ></label>
             <b id="jawMetric"></b>
             <small
-              >0% 对照修正前，100% 应用八轮拟合结果。下脸偏差取左右视图距头顶 315–391 px
+              >曲率修正与唇部起伏可分别调节。下脸偏差取左右视图距头顶 315–391 px
               的口周至下巴前缘。</small
+            >
+          </div>
+          <div class="row">
+            <label
+              >唇部起伏 <input type="range" id="lipRelief" min="0" max="100" value="85" /><output
+                id="lipReliefOut"
+              ></output
+            ></label>
+            <small
+              >按正面嘴线定位，保留上下唇和唇缝，向嘴角渐弱。调到 0% 可单独对照平滑后的下脸。</small
             >
           </div>
           <div id="controls">

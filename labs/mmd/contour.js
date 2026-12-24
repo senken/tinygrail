@@ -1,4 +1,5 @@
 import * as T from "three";
+import { lipRelief, lipNormals } from "./gene/study/lip-relief.js";
 import { fitJaw } from "./gene/study/jaw-fit.js";
 import {
   refineSkin,
@@ -519,6 +520,7 @@ function updateTuning() {
     $(id + "Out").value = draft[id] ? signed(draft[id]) + "%" : "自适应";
   $("depthOut").value = signed(draft.depth) + " px";
   $("roundOut").value = draft.round + "%";
+  $("lipReliefOut").value = $("lipRelief").value + "%";
   $("curvatureOut").value = $("curvature").value + "%";
   const pause = $("holdout").checked
     ? "留出验证期间暂停"
@@ -628,6 +630,20 @@ function correctJaw(vertices, source, strength) {
   }
 }
 
+const lipCache = new WeakMap();
+function restoreLips(vertices, source, strength) {
+  if (!lipCache.has(source)) {
+    const original = subdivision.evaluate(source).slice(head.offset, head.offset + head.uv.count);
+    const index = patch.geo.index.array.subarray(0, patch.patchStart);
+    lipCache.set(source, lipRelief(original, index, head.index.count, views[0].bg, top));
+  }
+  lipCache.get(source).forEach((dz, i) => {
+    if (!dz) return;
+    const [x, y, z] = vertices[head.offset + i];
+    vertices[head.offset + i] = [x, y, z + strength * dz];
+  });
+}
+
 function mapHead(settings, mode) {
   const activePolicy = settings.fair && !settings.holdout;
   const current = !settings.fair
@@ -657,12 +673,12 @@ function mapHead(settings, mode) {
     p.paintUV.needsUpdate = true;
   }
   const fitted = settings.features ? mapped : dome(shape(current.base), fit);
-  if (activePolicy && settings.balance && Number(settings.curvature) > 0)
-    correctJaw(
-      fitted,
-      settings.features ? study.legacy.xyz : study.legacy.base,
-      Number(settings.curvature) / 100
-    );
+  // Only the balanced jaw replaces the original relief with a broad arc.
+  if (activePolicy && settings.balance) {
+    const source = settings.features ? study.legacy.xyz : study.legacy.base;
+    if (+settings.curvature > 0) correctJaw(fitted, source, +settings.curvature / 100);
+    if (+settings.lipRelief > 0) restoreLips(fitted, source, +settings.lipRelief / 100);
+  }
   const t = Number(settings.mix) / 100;
   const xyz = points.map((p, i) => p.map((x, k) => T.MathUtils.lerp(x, fitted[i][k], t)));
 
@@ -697,6 +713,12 @@ function mapHead(settings, mode) {
     if (fit)
       for (const p of parts)
         if (p.face || p.scalp) vaultNormals(p.mesh.geometry, fit, t, mid - top);
+    if (activePolicy && settings.balance && +settings.lipRelief > 0)
+      lipNormals(
+        head.mesh.geometry,
+        mid - top,
+        t * T.MathUtils.smoothstep(+settings.lipRelief, 0, 75)
+      );
     smoothSeams();
   }
 
@@ -970,6 +992,7 @@ export async function defaultHead(url) {
     fair: true,
     balance: true,
     curvature: 100,
+    lipRelief: 85,
     cheeks: true,
     cheekAmount: 100,
     skull: true,
@@ -1017,7 +1040,7 @@ async function run({ saved, records, urls, dirty, stale }) {
   updateEstimates();
   function refit(reset = false) {
     // Always rebuild from the same unweighted surface, even after repeated edits.
-    if (reset) $("curvature").value = $("curvature").defaultValue;
+    if (reset) for (const id of ["curvature", "lipRelief"]) $(id).value = $(id).defaultValue;
     study = full = applyDepth(full, views, readTuning(reset));
     updateEstimates();
   }
@@ -1149,6 +1172,7 @@ async function run({ saved, records, urls, dirty, stale }) {
     "fair",
     "balance",
     "curvature",
+    "lipRelief",
     "cheeks",
     "cheekAmount",
     "skull",

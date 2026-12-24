@@ -111,6 +111,54 @@ async function verify(p) {
   };
   console.log({ forehead, back, ...(await read()) });
   assert.equal(await check(), 0);
+  // Evaluate the anatomical features separately from unwanted ripples.
+  // Compare vertex positions at identical X/Y, not texture or shading.
+  const lip = p.locator("#lipRelief");
+  const lipStats = () =>
+    p.evaluate(() => {
+      const pos = window.readSkin()[0].attributes.position;
+      let upper = -Infinity,
+        seam = Infinity,
+        lower = -Infinity,
+        groove = Infinity,
+        corner = 0,
+        other = 0,
+        drift = 0,
+        line;
+      for (let i = 0; i < pos.count; i++) {
+        const x = Math.abs(pos.getX(i)),
+          y = 226 - pos.getY(i);
+        const dz = window.initial[3 * i + 2] - pos.getZ(i);
+        drift = Math.max(
+          drift,
+          Math.abs(window.initial[3 * i] - pos.getX(i)),
+          Math.abs(window.initial[3 * i + 1] - pos.getY(i))
+        );
+        if (x > 23 || y < 316 || y > 362 || pos.getZ(i) < 110)
+          other = Math.max(other, Math.abs(dz));
+        if (x > 15 && x < 20) corner = Math.max(corner, Math.abs(dz));
+        if (x > 0.01 || pos.getZ(i) < 130) continue;
+        if (y > 328 && y < 336) upper = Math.max(upper, dz);
+        if (y >= 336 && y < 342 && dz < seam) {
+          seam = dz;
+          line = y;
+        }
+        if (y >= 342 && y < 349) lower = Math.max(lower, dz);
+        if (y >= 349 && y < 358) groove = Math.min(groove, dz);
+      }
+      return { upper, seam, lower, groove, line, other, corner, drift };
+    });
+  const detailed = await jawError();
+  await lip.press("End");
+  await check();
+  await lip.press("Home");
+  const shape = await lipStats();
+  console.log({ detailed, shape });
+  assert.ok(shape.upper > 0.6 && shape.lower > 0.8 && shape.seam < -0.65 && shape.groove < -0.15);
+  assert.ok(Math.abs(shape.line - 339) < 1.5 && shape.corner < 0.6);
+  assert.equal(shape.other, 0);
+  assert.equal(shape.drift, 0);
+  // With lip relief off, retain the original full-band fairness test.
   const after = await jaw(),
     fitError = await jawError();
   await p.locator("#curvature").press("Home");
@@ -118,9 +166,17 @@ async function verify(p) {
     baseError = await jawError();
   console.log({ baseError, fitError, before, after });
   assert.equal(fitError.length, 2);
+  assert.equal(detailed[0], fitError[0]);
+  assert.ok(detailed[1] < fitError[1] + 0.2);
   assert.ok(fitError[0] < baseError[0] * 0.8 && fitError[1] < baseError[1] * 0.6);
   assert.ok(after.every((v, i) => v < before[i]));
   assert.deepEqual(await band(), [forehead, back]);
+  // Measure the curvature blend against the initial mesh with the
+  // same relief, so only one displacement field changes at a time.
+  await lip.evaluate((el) => {
+    el.value = el.defaultValue;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   const fullDelta = await check();
   assert.ok(fullDelta > 5 && fullDelta < 12);
   await p.locator("#curvature").evaluate((el) => {
@@ -160,12 +216,14 @@ async function verify(p) {
   assert.equal(await check(), 0);
   await p.locator("#inset").press("End");
   assert.ok((await band())[0] > forehead + 4);
+  await lip.press("ArrowLeft");
   await p.locator("#curvature").press("ArrowLeft");
   await p.click("#saveStep");
   await p.waitForSelector("#saveStep:enabled");
   await p.reload();
   await p.waitForSelector("#saveStep:enabled");
   assert.equal(await p.inputValue("#curvature"), "99");
+  assert.equal(await lip.inputValue(), "84");
   assert.deepEqual(errors, []);
 }
 (async () => {
