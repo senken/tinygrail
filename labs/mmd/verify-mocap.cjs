@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -53,6 +53,31 @@ async function verify(p) {
   assert.ok((await pixel()) !== mid);
   await p.click("#prev");
   assert.ok((await pixel()) === mid);
+  assert.match(await p.innerText("#feet"), /右 · .*左 · /);
+  for (const id of ["joint", "roll"]) {
+    await p.click("#" + id);
+    assert.notEqual(await pixel(), mid);
+    await p.click("#" + id);
+    assert.equal(await pixel(), mid);
+  }
+  // The same timeline sample should be visually different with each
+  // simulator running. Camera changes must not advance either simulation.
+  for (const id of ["hairMotion", "clothMotion"]) {
+    const other = id === "hairMotion" ? "clothMotion" : "hairMotion";
+    await p.uncheck("#" + other);
+    await seek(2.8);
+    for (let k = 0; k < 9; k++) await p.locator("#next").evaluate((e) => e.click());
+    assert.match(await p.innerText("#physics"), /摆动中/);
+    const active = await pixel();
+    await p.click('[data-view="45"]');
+    await p.click('[data-view="0"]');
+    assert.equal(await pixel(), active);
+    await p.uncheck("#" + id);
+    assert.notEqual(await pixel(), active);
+    await p.check("#" + id);
+    await p.check("#" + other);
+  }
+  await seek(14.4);
   await p.click("#play");
   await p.waitForFunction(() => +document.querySelector("#seek").value > 15.1);
   await p.click("#play");
@@ -82,7 +107,70 @@ async function verify(p) {
       const b = await fingers(),
         joints = anchors({});
       const options = { smoothing: 0.58, depth: 0.82, lock: true, travel: true, fast: true };
+      const { shoePoints } = await import("/gene/study/mocap-support.js");
+      const { massCenter } = await import("/gene/study/mocap-ik.js");
       const track = fitCapture(raw, {}, b, options);
+      const baseline = fitCapture(raw, {}, b, { ...options, roll: false, joint: false });
+      const phases = new Set();
+      const rms = (values) => Math.sqrt(values.reduce((s, v) => s + v * v, 0) / values.length);
+      function metrics({ frames }) {
+        const slip = [],
+          accel = [],
+          pelvis = [];
+        const mass = frames.map((f) => massCenter(f, joints));
+        const prev = [];
+        for (const [i, f] of frames.entries()) {
+          if (i >= 2) {
+            accel.push(
+              mass[i]
+                .clone()
+                .addScaledVector(mass[i - 1], -2)
+                .add(mass[i - 2])
+                .length()
+            );
+            pelvis.push(f.offset.y - 2 * frames[i - 1].offset.y + frames[i - 2].offset.y);
+          }
+          joints.sides.forEach((a, j) => {
+            const pts = sole(f, a, j);
+            // Use the same slow, low image landmarks in both runs. This
+            // includes entry/exit frames regardless of the fitted lock.
+            if (i >= 2 && i + 2 < frames.length)
+              pts.forEach((pt, k) => {
+                const id = 30 - j + 2 * k;
+                const u = raw.frames[i - 2].body?.[id],
+                  v = raw.frames[i + 2].body?.[id];
+                if (
+                  u?.[3] > 0.5 &&
+                  v?.[3] > 0.5 &&
+                  Math.hypot(((u[0] - v[0]) * raw.width) / raw.height, u[1] - v[1]) < 0.014 &&
+                  u[1] > (k ? 0.88 : 0.84)
+                )
+                  slip.push(pt.distanceTo(prev[j][k]));
+              });
+            prev[j] = pts;
+          });
+        }
+        return { n: slip.length, slip: rms(slip), accel: rms(accel), pelvis: rms(pelvis) };
+      }
+      function sole(f, a, j) {
+        const thigh = f.q[a.name + "足"],
+          shin = thigh.clone().multiply(f.q[a.name + "ひざ"]);
+        const ankle = a.knee
+          .clone()
+          .sub(a.hip)
+          .applyQuaternion(thigh)
+          .add(a.hip)
+          .add(a.ankle.clone().sub(a.knee).applyQuaternion(shin))
+          .sub(f.pivot)
+          .applyQuaternion(f.rotation)
+          .add(f.pivot)
+          .add(f.offset);
+        const foot = f.rotation
+          .clone()
+          .multiply(shin)
+          .multiply(f.q[a.name + "足首"]);
+        return shoePoints(joints, j).map((pt) => pt.applyQuaternion(foot).add(ankle));
+      }
       let peak = 0,
         maxArm = 0,
         maxSlide = 0,
@@ -114,32 +202,20 @@ async function verify(p) {
             )
           )
             throw Error("detached arm");
-          const thigh = s.q[a.name + "足"],
-            shin = thigh.clone().multiply(s.q[a.name + "ひざ"]);
-          const ankle = a.knee
-            .clone()
-            .sub(a.hip)
-            .applyQuaternion(thigh)
-            .add(a.hip)
-            .add(a.ankle.clone().sub(a.knee).applyQuaternion(shin))
-            .sub(f.pivot)
-            .applyQuaternion(f.rotation)
-            .add(f.pivot)
-            .add(f.offset);
-          if (f.legs[j].lock === 1) {
-            const foot = f.rotation
-              .clone()
-              .multiply(shin)
-              .multiply(s.q[a.name + "足首"]);
-            const sole = [-35, 75].map((z) =>
-              ankle.clone().set(0, -65, z).applyQuaternion(foot).add(ankle)
+          const leg = f.legs[j],
+            pts = sole(f, a, j);
+          phases.add(leg.phase);
+          if (pts.some((p) => p.y < -1e-4)) throw Error("sole below ground " + i);
+          if (leg.lock === 1) {
+            const contact = pts.map((v, k) =>
+              leg.pitch && k !== Number(leg.pitch > 0) ? null : v
             );
-            sole.push(ankle);
-            if (prev[j]) {
-              maxSlide = Math.max(maxSlide, ...sole.map((v, k) => v.distanceTo(prev[j][k])));
-              locked++;
-            }
-            prev[j] = sole;
+            for (const [k, pt] of contact.entries())
+              if (pt && prev[j]?.[k]) {
+                maxSlide = Math.max(maxSlide, pt.distanceTo(prev[j][k]));
+                locked++;
+              }
+            prev[j] = contact;
           } else prev[j] = null;
         });
       }
@@ -147,9 +223,22 @@ async function verify(p) {
       for (let i = 21; i < 28; i++) hole.frames[i].body = null;
       const recovered = fitCapture(hole, {}, b, options).sample(1);
       if (!Number.isFinite(recovered.capture.rotation.w)) throw Error("missing frame");
-      return { clip, peak, maxArm, locked, maxSlide };
+      return {
+        clip,
+        peak,
+        maxArm,
+        locked,
+        maxSlide,
+        phases: phases.size,
+        before: metrics(baseline),
+        after: metrics(track),
+      };
     }, clip);
     console.log(stats);
+    assert.equal(stats.phases, 5);
+    assert.ok(stats.after.n > 200 && stats.before.n === stats.after.n);
+    for (const key of ["slip", "accel", "pelvis"])
+      assert.ok(stats.after[key] < stats.before[key], key);
     assert.ok(stats.peak < 45 && stats.maxArm < 90 && stats.locked > 50 && stats.maxSlide < 1e-4);
   }
   if (process.argv[3] && process.argv[3] !== "--hd") {

@@ -107,6 +107,16 @@
         <button id="refit">重新拟合</button>
       </div>
       <div class="bar">
+        <b>运动</b>
+        <label title="关闭后回到旧版脚踝锁定"
+          ><input type="checkbox" id="roll" checked /> 五态足底接触</label
+        >
+        <label><input type="checkbox" id="joint" checked /> 多帧全身 IK</label>
+        <label><input type="checkbox" id="hairMotion" checked /> 头发物理</label>
+        <label><input type="checkbox" id="clothMotion" checked /> 裙摆物理</label>
+        <small id="physics"></small>
+      </div>
+      <div class="bar">
         <b>动作库</b
         ><input id="clipName" aria-label="动作名" maxlength="60" placeholder="动作名称" /><button
           id="store"

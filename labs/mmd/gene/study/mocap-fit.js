@@ -1,5 +1,7 @@
 import { Vector3 as V, Quaternion as Q, Matrix4 as M, MathUtils } from "three";
 import { anchors, elbowSweep } from "./rig.js";
+import { solveBody } from "./mocap-ik.js";
+import { plantFeet } from "./mocap-support.js";
 import { palmFrame } from "./thinking.js";
 const { clamp, smoothstep } = MathUtils,
   Y = new V(0, 1, 0),
@@ -106,6 +108,13 @@ function landmarks(data, smoothing, depth) {
     return {
       points,
       hip: hip.multiplyScalar(ratio),
+      soles: [28, 27].map((a) => {
+        const at = (k) => tracks[k].image[i].clone().multiplyScalar(ratio);
+        const confidence = frame.body
+          ? (frame.body[a][3] + frame.body[a + 2][3] + frame.body[a + 4][3]) / 3
+          : 0;
+        return { ankle: at(a), heel: at(a + 2), toe: at(a + 4), confidence };
+      }),
       feet: [28, 27].map((a) => tracks[a].image[i].clone().multiplyScalar(ratio)),
     };
   });
@@ -293,7 +302,8 @@ function legPose(a, leg, frame, q) {
   q[a.name + "足"] = thigh;
   q[a.name + "ひざ"] = thigh.clone().invert().multiply(shin);
   const foot = footHeading(frame, leg).slerp(shin, 0.24 * (1 - leg.lock));
-  if (leg.planted) foot.slerp(inverse.multiply(leg.planted), leg.lock);
+  if (leg.facing) foot.copy(inverse.multiply(leg.facing));
+  else if (leg.planted) foot.slerp(inverse.multiply(leg.planted), leg.lock);
   q[a.name + "足首"] = shin.invert().multiply(foot);
 }
 export function fitCapture(data, params, binding, options) {
@@ -385,7 +395,11 @@ export function fitCapture(data, params, binding, options) {
     f.offset.y += dy;
     for (const leg of f.legs) leg.goal.y = Math.max(0, leg.goal.y + dy);
   });
-  if (options.lock) for (const j of [0, 1]) contacts(frames, j, data.fps, floor);
+  if (options.lock)
+    for (const j of [0, 1]) {
+      if (options.roll !== false) plantFeet(frames, joints, j, data.fps, footHeading);
+      else contacts(frames, j, data.fps, floor);
+    }
   for (const f of frames) {
     // Lower the pelvis when needed so the stance ankle is still reachable.
     for (const [j, leg] of f.legs.entries()) {
@@ -432,12 +446,41 @@ export function fitCapture(data, params, binding, options) {
       for (const key of ["up", "fore", "palm"]) soften((f) => f.arms[j][key], j);
     soften((f) => f.q.頭);
   }
+  if (options.joint !== false) {
+    solveBody(
+      frames,
+      joints,
+      data.fps,
+      options,
+      (f) => sides.forEach((a, j) => legPose(a, f.legs[j], f, f.q)),
+      (f, shift) =>
+        sides.forEach((a, j) => {
+          const pose = f.arms[j],
+            target = f.targets[j];
+          const start = delta(a.collar, a.arm).applyQuaternion(pose.collar).add(a.collar);
+          const [elbow, wrist] = chain(
+            start,
+            target.wrist.clone().add(shift),
+            target.elbow,
+            a.arm.distanceTo(a.elbow),
+            a.elbow.distanceTo(a.wrist)
+          );
+          // Keep the source roll. Only rotate enough to reach the new goal.
+          const align = (from, to, rotation, axis) =>
+            rotation.premultiply(
+              new Q().setFromUnitVectors(unit(from, to).applyQuaternion(rotation), axis)
+            );
+          align(a.arm, a.elbow, pose.up, unit(start, elbow));
+          align(a.elbow, a.wrist, pose.fore, unit(elbow, wrist));
+        })
+    );
+  }
   const mix = (a, b, t) =>
     Object.fromEntries(Object.keys(a).map((k) => [k, a[k].clone().slerp(b[k], t)]));
   function sample(time) {
     const u = clamp(time * data.fps, 0, frames.length - 1),
-      i = Math.floor(u),
-      t = u - i;
+      i = Math.floor(u + 1e-8),
+      t = Math.max(0, u - i);
     const a = frames[i],
       b = frames[Math.min(i + 1, frames.length - 1)];
     const q = mix(a.q, b.q, t);

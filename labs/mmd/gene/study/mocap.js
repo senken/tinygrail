@@ -3,6 +3,7 @@ import { assemble, getBody, fitOutfit, viewer, nativeRecord } from "./character-
 import { unpackModel } from "./model-store.js";
 import { fingers } from "./preset-body.js";
 import { animateBody } from "./rig.js";
+import { hairPhysics } from "./hair-physics.js";
 import { clothPhysics } from "./cloth-physics.js";
 import { fitCapture } from "./mocap-fit.js";
 import { loadVideo, detectVideo, region } from "./mocap-detect.js";
@@ -117,10 +118,23 @@ function skeleton(frame, angle) {
   ctx.lineTo(...center(23, 24));
   ctx.stroke();
   bones(ctx, pts, false);
+  for (const [j, leg] of frame.legs.entries()) {
+    if (!leg.phase || !leg.lock) continue;
+    for (const k of [30 - j, 32 - j]) {
+      if (leg.pitch && (k === 32 - j) !== leg.pitch > 0) continue;
+      ctx.beginPath();
+      ctx.strokeStyle = "#ffdf85";
+      ctx.lineWidth = 1.5 + leg.lock * 2;
+      ctx.arc(...pts[k], 10, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+  }
   $("feet").textContent = frame.legs
-    .map((l, i) => (l.lock > 0.5 ? (i ? "左脚锁定" : "右脚锁定") : ""))
-    .filter(Boolean)
-    .join(" · ");
+    .map((l, i) => {
+      const label = l.phase ?? (l.lock > 0.5 ? "锁定" : "自由");
+      return (i ? "左 · " : "右 · ") + label;
+    })
+    .join("　");
 }
 async function character() {
   const ctx = await motionContext(),
@@ -151,20 +165,82 @@ async function character() {
     binding = await fingers(),
     params = r[2]?.params;
   const pose = animateBody(root, params, binding),
-    cloth = clothPhysics(root);
+    cloth = clothPhysics(root),
+    hair = hairPhysics(root);
+  const dynamics = {
+    bend: 0.45,
+    gravity: 1,
+    fold: 0.5,
+    fabric: 1,
+    fabricDrag: 0.95,
+    inertia: 1,
+    stiffness: 1,
+    drag: 0.85,
+    collisions: true,
+    wind: 0,
+  };
+  let last;
+  function availability() {
+    for (const [id, solver] of [
+      ["hairMotion", hair],
+      ["clothMotion", cloth],
+    ]) {
+      if (!solver) {
+        $(id).checked = false;
+        $(id).disabled = true;
+        $(id).parentElement.title = "当前模型没有兼容的发片或裙摆网格";
+      }
+    }
+  }
+  availability();
   view.mount(root, r[3]?.params, hairParams);
   $("modelName").textContent = r[1]?.params.name || "鲸蓝";
   return {
     params,
     binding,
-    draw(sample, angle, playing) {
-      const state = pose(
-        { pose: "capture", strength: 100, phase: 0, skinning: "native" },
-        sample,
-        undefined,
-        playing
-      );
-      cloth?.capture(state.chestQ, state.reuseDrape, { bend: 0.45, gravity: 1, fold: 0.5 });
+    availability,
+    invalidate() {
+      last = undefined;
+    },
+    draw(sample, angle, playing, fps) {
+      // Use clip time, not the browser clock. Redrawing a paused frame or
+      // orbiting the camera must not inject velocity into the simulation.
+      if (last !== sample.index) {
+        const simulate =
+          last !== undefined &&
+          sample.index > last &&
+          sample.index - last <= Math.max(1, fps * 0.15);
+        const hairMotion = $("hairMotion").checked && !!hair;
+        const clothMotion = $("clothMotion").checked && !!cloth;
+        const state = pose(
+          {
+            pose: "capture",
+            strength: 100,
+            phase: 0,
+            skinning: "native",
+            hairMotion,
+            hairCollision: true,
+          },
+          sample,
+          undefined,
+          playing
+        );
+        cloth?.capture(state.chestQ, state.reuseDrape && simulate, dynamics);
+        if (!simulate || !hairMotion) hair?.reset(0);
+        if (!simulate || !clothMotion) cloth?.reset(0);
+        const ms = (1000 * sample.index) / fps;
+        const hairMoving = hairMotion && hair.advance(ms, 0, dynamics, state.capsules);
+        const clothMoving = clothMotion && cloth.advance(ms, 0, dynamics);
+        $("physics").textContent =
+          [
+            hairMotion && hair.count + " 束" + (hairMoving ? "摆动中" : "就绪"),
+            clothMotion &&
+              (cloth.apron ? "裙摆与围裙" : "裙摆") + (clothMoving ? "摆动中" : "就绪"),
+          ]
+            .filter(Boolean)
+            .join(" · ") || "骨骼跟随";
+        last = sample.index;
+      }
       view.draw(angle, "dance");
     },
   };
@@ -248,12 +324,18 @@ async function start() {
     depth: +$("depth").value / 100,
     lock: $("lock").checked,
     fast: $("fast").checked,
+    roll: $("roll").checked,
+    joint: $("joint").checked,
+    hairMotion: $("hairMotion").checked,
+    clothMotion: $("clothMotion").checked,
     travel: $("travel").checked,
   });
   function busy(on) {
     for (const e of document.querySelectorAll("button,select,input"))
       if (e.id !== "cancel") e.disabled = on;
     if (!on) {
+      model.availability();
+      $("roll").disabled = !$("lock").checked;
       $("detect").disabled = !video;
       $("crop").disabled = $("fps").disabled = $("hands").disabled = !video;
       for (const id of ["play", "prev", "next", "seek", "refit", "store", "export"])
@@ -263,15 +345,16 @@ async function start() {
   function show(t, force = false) {
     if (!fit) return;
     time = Math.max(0, Math.min(data.duration, t));
-    const sample = fit.sample(time);
-    if (!force && previous === sample.index && time < data.duration) return;
-    previous = sample.index;
+    const index = Math.min(data.frames.length - 1, Math.floor(time * data.fps + 1e-6));
+    if (!force && previous === index && time < data.duration) return;
+    previous = index;
+    const sample = fit.sample(index / data.fps);
     const angle = +$("angle").value;
     $("seek").value = time;
     $("time").textContent = time.toFixed(2) + " / " + data.duration.toFixed(2) + " s";
     sourceView(video, video && region(video, data.crop), data.frames[sample.index]);
     skeleton(sample.frame, angle);
-    model.draw(sample, angle, playing);
+    model.draw(sample, angle, playing, data.fps);
   }
   function stop() {
     playing = false;
@@ -279,9 +362,10 @@ async function start() {
     cancelAnimationFrame(raf);
     $("play").textContent = "播放";
   }
-  function seek(t) {
+  function seek(t, step = false) {
     stop();
     if (!fit) return;
+    if (!step) model.invalidate();
     const target = Math.max(0, Math.min(t, data.duration));
     if (video) video.currentTime = Math.min(target + 0.0001, video.duration - 0.0001);
     show(target, true);
@@ -327,8 +411,8 @@ async function start() {
     if (video) video.playbackRate = +$("speed").value;
   };
   $("seek").oninput = (e) => seek(+e.target.value);
-  $("prev").onclick = () => seek((Math.round(time * data.fps) - 1) / data.fps);
-  $("next").onclick = () => seek((Math.round(time * data.fps) + 1) / data.fps);
+  $("prev").onclick = () => seek((previous - 1) / data.fps);
+  $("next").onclick = () => seek((previous + 1) / data.fps, true);
   function replaceVideo(next) {
     stop();
     if (video && video !== next) {
@@ -343,8 +427,10 @@ async function start() {
       };
   }
   function refit() {
+    $("roll").disabled = !$("lock").checked;
     if (!data) return;
     stop();
+    model.invalidate();
     fit = fitCapture(data, model.params, model.binding, options());
     show(time, true);
   }
@@ -359,6 +445,9 @@ async function start() {
         $(id + "Val").textContent = $(id).value + "%";
       }
       for (const id of ["lock", "travel", "fast"]) $(id).checked = !!settings[id];
+      for (const id of ["roll", "joint", "hairMotion", "clothMotion"])
+        $(id).checked = settings[id] !== false;
+      model.availability();
     }
     replaceVideo(source);
     data = raw;
@@ -488,7 +577,12 @@ async function start() {
     $(id).oninput = () => ($(id + "Val").textContent = $(id).value + "%");
     $(id).onchange = refit;
   }
-  for (const id of ["lock", "travel", "fast"]) $(id).onchange = refit;
+  for (const id of ["lock", "travel", "fast", "roll", "joint"]) $(id).onchange = refit;
+  for (const id of ["hairMotion", "clothMotion"])
+    $(id).onchange = () => {
+      model.invalidate();
+      show(time, true);
+    };
   const angle = (value) => {
     $("angle").value = value;
     $("degrees").textContent = $("angle").value + "°";
