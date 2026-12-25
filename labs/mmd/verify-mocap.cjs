@@ -45,6 +45,25 @@ async function verify(p) {
     return pixel();
   };
   const first = await pixel();
+  assert.equal(await p.locator("#panes article").count(), 2);
+  const videoBox = await p.locator("#videoFrame").boundingBox();
+  const dancerBox = await p.locator("#dancer").boundingBox();
+  assert.ok(videoBox.x + videoBox.width <= dancerBox.x);
+  for (const key of ["width", "height", "y"])
+    assert.ok(Math.abs(videoBox[key] - dancerBox[key]) < 1);
+  assert.deepEqual(await p.locator("#rigOverlay").boundingBox(), dancerBox);
+  const visibleRig = () =>
+    p.locator("#rigOverlay").evaluate((c) =>
+      c
+        .getContext("2d")
+        .getImageData(0, 0, c.width, c.height)
+        .data.some((x) => x !== 0)
+    );
+  assert.equal(await visibleRig(), false);
+  await p.check("#showSkeleton");
+  assert.equal(await visibleRig(), true);
+  await p.uncheck("#showSkeleton");
+  assert.equal(await visibleRig(), false);
   // A dropout must not be interpreted as either an eyelid or a wink.
   const synthetic = await p.evaluate(async () => {
     const { fitBlinks } = await import("/gene/study/mocap-blink.js");

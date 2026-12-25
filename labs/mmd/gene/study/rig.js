@@ -520,10 +520,11 @@ export function solvePose(joints, p, { q, legacy, vmd, breath = 0, ik }, gaze = 
   return { chestQ, chest, head, limbs, spine };
 }
 
-export function animateBody(root, params, binding) {
+export function animateBody(root, params, binding, onBind) {
   const joints = anchors(params);
   const fingers = fingerRig(binding, joints);
   const native = bindVRoid(binding, joints);
+  onBind?.(native.nodes, frame, joints);
   const thinking = bindThinking(root, joints, binding, fingers, inverse, elbowSweep, native);
   const pivot = new T.Group();
   root.userData.action = true;

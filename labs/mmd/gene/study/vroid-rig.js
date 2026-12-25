@@ -161,5 +161,5 @@ export function bindVRoid(binding, joints) {
       out.addScaledVector(temp.applyMatrix4(matrices[id]), weight);
     }
   }
-  return { update, skin, meshes };
+  return { update, skin, meshes, nodes };
 }

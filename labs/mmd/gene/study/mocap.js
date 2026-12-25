@@ -1,4 +1,5 @@
-import { CanvasTexture, Sprite, SpriteMaterial } from "three";
+import { shoePoints } from "./mocap-support.js";
+import { Vector3, CanvasTexture, Sprite, SpriteMaterial } from "three";
 import { motionContext, $, download } from "./workflow.js";
 import {
   assemble,
@@ -49,9 +50,9 @@ const connections = [
     [i + 16, i + 20],
   ]),
 ];
-function bones(ctx, pts, overlay) {
+function bones(ctx, pts) {
   ctx.lineCap = "round";
-  ctx.lineWidth = overlay ? 3 : 7;
+  ctx.lineWidth = 3;
   for (const [a, b] of connections) {
     if (!pts[a] || !pts[b]) continue;
     ctx.strokeStyle = a % 2 ? "#54ecd0" : "#ffa765";
@@ -64,33 +65,21 @@ function bones(ctx, pts, overlay) {
     if (!pts[i]) continue;
     ctx.beginPath();
     ctx.fillStyle = "#ecf6ff";
-    ctx.arc(...pts[i], overlay ? 3 : 5, 0, 2 * Math.PI);
+    ctx.arc(...pts[i], 3, 0, 2 * Math.PI);
     ctx.fill();
   }
 }
 const handSide = () => ["rightWrist", "leftWrist"].indexOf($("shot").value);
 const handColors = ["#ffe082", "#ff9786", "#8deaff", "#9bffba", "#bbafff"];
-function handBones(ctx, pts, detail) {
+function handBones(ctx, pts) {
   for (let j = 0; j < 5; j++) {
     const first = 1 + j * 4;
     ctx.strokeStyle = ctx.fillStyle = handColors[j];
-    ctx.lineWidth = detail ? 5 : 1.8;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(...pts[0]);
     for (let n = 0; n < 4; n++) ctx.lineTo(...pts[first + n]);
     ctx.stroke();
-    if (detail)
-      for (let n = 0; n < 4; n++) {
-        ctx.beginPath();
-        ctx.arc(...pts[first + n], n === 3 ? 7 : 5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-  }
-  if (detail) {
-    ctx.fillStyle = "white";
-    ctx.beginPath();
-    ctx.arc(...pts[0], 7, 0, Math.PI * 2);
-    ctx.fill();
   }
 }
 function sourceView(source, rect, row, matched) {
@@ -101,7 +90,7 @@ function sourceView(source, rect, row, matched) {
     ctx.font = "24px system-ui";
     ctx.fillStyle = "#b3c7e9";
     ctx.textAlign = "center";
-    ctx.fillText("已载入动作数据 · 无原视频", 300, 360);
+    ctx.fillText("已载入动作数据 · 无原视频", c.width / 2, c.height / 2);
     return;
   }
   const j = handSide();
@@ -122,27 +111,96 @@ function sourceView(source, rect, row, matched) {
   if (!focus || !hands[j])
     bones(
       ctx,
-      row.body.map((p) => (p[3] >= 0.28 ? xy(p) : null)),
-      true
+      row.body.map((p) => (p[3] >= 0.28 ? xy(p) : null))
     );
   hands.forEach((p, i) => {
-    if (p && (j < 0 || j === i)) handBones(ctx, p.map(xy), false);
+    if (p && (j < 0 || j === i)) handBones(ctx, p.map(xy));
   });
 }
-function skeleton(frame, angle) {
-  const ctx = $("skeleton").getContext("2d"),
-    rad = (angle * Math.PI) / 180;
-  ctx.clearRect(0, 0, 600, 720);
-  ctx.strokeStyle = "#233959";
-  ctx.lineWidth = 1;
-  for (let i = 0; i <= 720; i += 60) {
+function clearRig() {
+  const c = $("rigOverlay");
+  c.getContext("2d").clearRect(0, 0, c.width, c.height);
+}
+
+// Native bone matrices are in pattern coordinates, outside the rendered scene.
+function rigPainter(root, camera, nodes, frame, joints) {
+  const canvas = $("rigOverlay"),
+    ctx = canvas.getContext("2d");
+  const bones = nodes.filter((b) => /^J_Bip_[CLR]_/.test(b.name));
+  const points = new Map(bones.map((b) => [b, new Vector3()]));
+  const soles = ["R", "L"].map((side, i) => ({
+    foot: bones.find((b) => b.name === "J_Bip_" + side + "_Foot"),
+    offsets: shoePoints(joints, i),
+  }));
+  function screen(v) {
+    v.project(camera);
+    v.x = ((1 + v.x) * canvas.width) / 2;
+    v.y = ((1 - v.y) * canvas.height) / 2;
+    return v;
+  }
+  function link(a, b, color, width) {
     ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 720);
-    ctx.moveTo(0, i);
-    ctx.lineTo(600, i);
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineWidth = width + 2.5;
+    ctx.strokeStyle = "#142542cd";
+    ctx.stroke();
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
     ctx.stroke();
   }
+  return (legs) => {
+    clearRig();
+    if (!$("showSkeleton").checked) return;
+    ctx.lineCap = "round";
+    for (const [bone, v] of points)
+      screen(
+        v.setFromMatrixPosition(bone.matrixWorld).applyMatrix4(frame).applyMatrix4(root.matrixWorld)
+      );
+    for (const [bone, v] of points) {
+      const parent = points.get(bone.parent);
+      if (!parent) continue;
+      const color = bone.name.startsWith("J_Bip_L_")
+        ? "#54ecd0"
+        : bone.name.startsWith("J_Bip_R_")
+          ? "#ffa765"
+          : "#8bcaff";
+      const digit = /Thumb|Index|Middle|Ring|Little/.test(bone.name);
+      link(parent, v, color, digit && handSide() < 0 ? 1.5 : 4);
+      if (bone.name === "J_Bip_C_Head") link(v, screen(root.userData.focus.clone()), color, 4);
+    }
+    for (const [bone, v] of points) {
+      if (/Thumb|Index|Middle|Ring|Little/.test(bone.name) && handSide() < 0) continue;
+      ctx.beginPath();
+      ctx.arc(v.x, v.y, 4.5, 0, 2 * Math.PI);
+      ctx.fillStyle = "#fff";
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = "#142542";
+      ctx.stroke();
+    }
+    soles.forEach(({ foot, offsets }, i) => {
+      const { phase, lock, pitch } = legs[i];
+      if (!foot || !phase || !lock) return;
+      offsets.forEach((offset, k) => {
+        if (pitch && (k === 1) !== pitch > 0) return;
+        const p = screen(
+          offset
+            .clone()
+            .applyMatrix4(foot.matrixWorld)
+            .applyMatrix4(frame)
+            .applyMatrix4(root.matrixWorld)
+        );
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 10, 0, 2 * Math.PI);
+        ctx.strokeStyle = "#ffbc33";
+        ctx.lineWidth = 2 + lock * 2;
+        ctx.stroke();
+      });
+    });
+  };
+}
+function trackingStatus(frame) {
   const side = handSide();
   const measured = frame.matched?.[side];
   $("handStatus").textContent = frame.handStatus
@@ -154,42 +212,8 @@ function skeleton(frame, angle) {
     )
     .join("　");
   if (side >= 0 && measured) {
-    const pts = measured.map((p) => [
-      (p[4] - measured[9][4]) * Math.cos(rad) + (p[6] - measured[9][6]) * Math.sin(rad),
-      p[5] - measured[9][5],
-    ]);
-    const scale = 275 / Math.max(0.075, ...pts.flat().map(Math.abs));
-    handBones(
-      ctx,
-      pts.map(([x, y]) => [300 + scale * x, 360 + scale * y]),
-      true
-    );
     $("feet").textContent = (side ? "左手" : "右手") + " · 21 点";
     return;
-  }
-  const pts = frame.points.map((p) => [
-    300 + 326 * (p.x * Math.cos(rad) - p.z * Math.sin(rad)),
-    365 - 326 * p.y,
-  ]);
-  const center = (a, b) => [(pts[a][0] + pts[b][0]) / 2, (pts[a][1] + pts[b][1]) / 2];
-  ctx.strokeStyle = "#7796c6";
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(...center(7, 8));
-  ctx.lineTo(...center(11, 12));
-  ctx.lineTo(...center(23, 24));
-  ctx.stroke();
-  bones(ctx, pts, false);
-  for (const [j, leg] of frame.legs.entries()) {
-    if (!leg.phase || !leg.lock) continue;
-    for (const k of [30 - j, 32 - j]) {
-      if (leg.pitch && (k === 32 - j) !== leg.pitch > 0) continue;
-      ctx.beginPath();
-      ctx.strokeStyle = "#ffdf85";
-      ctx.lineWidth = 1.5 + leg.lock * 2;
-      ctx.arc(...pts[k], 10, 0, 2 * Math.PI);
-      ctx.stroke();
-    }
   }
   $("feet").textContent =
     side >= 0
@@ -263,7 +287,10 @@ async function character() {
     binding = await fingers(),
     params = r[2]?.params;
   const surface = contactGeometry(root, params, binding);
-  const pose = animateBody(root, params, binding),
+  let drawRig;
+  const pose = animateBody(root, params, binding, (...args) => {
+      drawRig = rigPainter(root, view.camera, ...args);
+    }),
     cloth = clothPhysics(root),
     hair = hairPhysics(root);
   const dynamics = {
@@ -355,6 +382,7 @@ async function character() {
         paint?.({ eyes: sample.blink ?? [0, 0] });
         shadows(sample, angle, $("shot").value);
         view.draw(angle, $("shot").value);
+        drawRig(sample.frame.legs);
       }
     },
   };
@@ -550,7 +578,7 @@ async function start() {
       data.frames[sample.index],
       sample.frame.matched
     );
-    skeleton(sample.frame, angle);
+    trackingStatus(sample.frame);
     if (sample.frame.lift && handSide() < 0) $("feet").textContent += "　· 短跳";
     const f = sample.frame;
     const body = data.frames[index].body;
@@ -900,7 +928,7 @@ async function start() {
       $("seek").value = 0;
       $("time").textContent = "0.00 s";
       $("detect").textContent = "开始识别";
-      $("skeleton").getContext("2d").clearRect(0, 0, 600, 720);
+      clearRig();
       $("dancer").style.visibility = "hidden";
       $("headStatus").textContent = $("feet").textContent = $("handStatus").textContent = "";
       sourceView(video, region(video, $("crop").value));
@@ -959,7 +987,7 @@ async function start() {
     $("faceShot").setAttribute("aria-pressed", String(face));
     if (fit) show(time, true);
   }
-  $("overlay").onchange = $("shot").onchange = updateShot;
+  $("showSkeleton").onchange = $("overlay").onchange = $("shot").onchange = updateShot;
   $("faceShot").onclick = () => {
     $("shot").value = $("shot").value === "face" ? "dance" : "face";
     updateShot();
@@ -1070,7 +1098,8 @@ async function start() {
   $("angle").oninput = (e) => angle(e.target.value);
   for (const el of document.querySelectorAll("[data-view]"))
     el.onclick = () => angle(el.dataset.view);
-  for (const el of [$("skeleton"), $("dancer")]) {
+  {
+    const el = $("dancer");
     let x, a;
     el.onpointerdown = (e) => {
       x = e.clientX;

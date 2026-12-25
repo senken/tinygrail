@@ -309,7 +309,7 @@ export function viewer(canvas) {
     }
     return restore.counts;
   }
-  return { mount, draw };
+  return { mount, draw, camera };
 }
 export async function assemble(ctx, body, dressed) {
   const { root: head, skull } = await getHead(ctx);
