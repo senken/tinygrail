@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -652,6 +652,44 @@ async function verify(p) {
     await seek(605.56);
     assert.match(await p.innerText("#feet"), /脚部不可见/);
     assert.match(await p.innerText("#time"), /605.56 . 605.60/);
+    if (process.argv.includes("--4k")) {
+      await seek(345);
+      await p.click("#example4K");
+      await p.waitForFunction(
+        () =>
+          document.querySelector("#example4K").getAttribute("aria-pressed") === "true" &&
+          !document.querySelector("#play").disabled,
+        null,
+        { timeout: 120000 }
+      );
+      assert.equal(await p.inputValue("#seek"), "345");
+      assert.match(await p.innerText("#info"), /1600 × 2160.*15140/);
+      assert.ok(
+        await p.evaluate(() => {
+          const [main, opening] = window.media();
+          return (
+            !opening &&
+            main.videoHeight === 2160 &&
+            main.videoWidth === 1600 &&
+            Math.abs(main.duration - 605.6) < 0.01 &&
+            window.track.frames.length === 15140
+          );
+        })
+      );
+      console.log("4K", await p.innerText("#info"));
+      await seek(593.08);
+      assert.match(await p.innerText("#blinkStatus"), /左眼 100%.*右眼 0%/);
+      await p.click("#play");
+      await p.waitForFunction(
+        () =>
+          window.media()[0].currentTime > 593.48 &&
+          window.media()[0].webkitAudioDecodedByteCount > 0
+      );
+      await p.click("#play");
+      await seek(605.56);
+      await p.waitForFunction(() => !window.media()[0].seeking);
+      assert.match(await p.innerText("#feet"), /脚部不可见/);
+    }
     if (process.argv.includes("--hd")) {
       await seek(29.4);
       await p.click("#exampleMix");

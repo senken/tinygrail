@@ -35,6 +35,25 @@ export function fitBlinks({ frames, fps }) {
     // may simply disappear. Keep large frontal winks independent.
     return pair.map((v) => shared + (v - shared) * unit((front - 0.78) / 0.17));
   });
+  // Detailed lashes can keep the estimated lid aperture above zero. Accept
+  // a sustained frontal difference only when both measurements agree.
+  for (const j of [0, 1]) {
+    const uneven = samples.map((s) => {
+      if (!s || s.front < 0.975) return false;
+      const e = s.eyes;
+      return e[j] > 0.18 && e[j] - e[1 - j] > 0.14 && e[3 - j] > 0.28 && e[2 + j] < 0.65 * e[3 - j];
+    });
+    for (let i = 0; i < uneven.length; ) {
+      if (!uneven[i]) {
+        i++;
+        continue;
+      }
+      const start = i;
+      while (uneven[i]) i++;
+      if (i - start >= Math.max(3, Math.round(0.16 * fps)))
+        for (let k = start; k < i; k++) raw[k][j] = 1;
+    }
+  }
   // Independent winks need a visibly open opposite eye for more than an
   // isolated frame. Use a lower threshold between two strong observations.
   const asymmetric = (i, j) =>

@@ -429,6 +429,13 @@ function validate(data) {
 }
 async function start() {
   const model = await character();
+  const sampleModes = {
+    "#sd": "example",
+    "#hd": "exampleHD",
+    "#full": "exampleFull",
+    "#4k": "example4K",
+    "#mix": "exampleMix",
+  };
   let video,
     intro,
     data,
@@ -656,8 +663,7 @@ async function start() {
       URL.revokeObjectURL(intro.src);
       intro = null;
     }
-    for (const id of ["example", "exampleHD", "exampleFull", "exampleMix"])
-      $(id).setAttribute("aria-pressed", "false");
+    for (const id of Object.values(sampleModes)) $(id).setAttribute("aria-pressed", "false");
     $("detect").title = "";
     sampleName = null;
     $("turnExample").hidden = $("hipExamples").hidden = true;
@@ -764,7 +770,7 @@ async function start() {
       fetch("gene/mocap/" + filename + "-detail.json").then((r) =>
         r.ok ? r : fetch("gene/mocap/" + filename + ".json")
       ),
-      filename === "kz-full"
+      filename.startsWith("kz-full")
         ? null
         : fetch("gene/mocap/" + filename + "-face.json")
             .then((r) => (r.ok ? r.json() : null))
@@ -789,9 +795,10 @@ async function start() {
   async function example(mode = "example") {
     const previousTime = sampleName && video ? time : 0;
     const mix = mode === "exampleMix",
-      full = mode === "exampleFull" || mix,
+      full4K = mode === "example4K",
+      full = mode === "exampleFull" || mix || full4K,
       hd = mode === "exampleHD";
-    const filename = full ? "kz-full" : hd ? "kz30-hd" : "kz30";
+    const filename = full4K ? "kz-full-4k" : full ? "kz-full" : hd ? "kz30-hd" : "kz30";
     stop();
     busy(true);
     message(full ? "读取完整舞蹈与动作缓存…" : "读取本机样片…");
@@ -814,13 +821,15 @@ async function start() {
           throw Error("开场时长与动作缓存不匹配");
         raw.frames.splice(0, first.raw.frames.length, ...first.raw.frames);
       }
-      const name = mix
-        ? "完整版 · 前 30 秒 4K 源，后续 480p"
-        : full
-          ? "完整版 · 480p"
-          : hd
-            ? "30s · 4K 源"
-            : "30s · 480p";
+      const name = full4K
+        ? "完整版 · 全程 4K 源"
+        : mix
+          ? "完整版 · 前 30 秒 4K 源，后续 480p"
+          : full
+            ? "完整版 · 480p"
+            : hd
+              ? "30s · 4K 源"
+              : "30s · 480p";
       await activate(raw, "舞蹈 · 右侧全身 " + name, await loadVideo(blob));
       if (opening) {
         intro = opening;
@@ -839,8 +848,7 @@ async function start() {
       busy(false);
     }
   }
-  for (const id of ["example", "exampleHD", "exampleFull", "exampleMix"])
-    $(id).onclick = () => example(id);
+  for (const id of Object.values(sampleModes)) $(id).onclick = () => example(id);
   $("source").onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -1078,9 +1086,7 @@ async function start() {
   updateShot();
   if (query.get("hops") === "0") $("hops").checked = false;
   if (query.get("spine") === "legacy") $("spine").value = "legacy";
-  await example(
-    { "#mix": "exampleMix", "#hd": "exampleHD", "#full": "exampleFull" }[location.hash]
-  );
+  await example(sampleModes[location.hash]);
   const at = Number(query.get("t"));
   if (fit && Number.isFinite(at) && at > 0) seek(at);
   await list();
