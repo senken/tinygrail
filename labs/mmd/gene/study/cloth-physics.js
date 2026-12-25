@@ -4,6 +4,7 @@ import { lineHem } from "./cloth-mask.js";
 import { windField } from "./wind.js";
 import { pattern, support, apronClearance } from "./drape.js";
 import { strainView } from "./cloth-strain.js";
+import { fabricConstraints, selfContact } from "./xpbd.js";
 
 const V = T.Vector3;
 const { clamp, smoothstep, degToRad } = T.MathUtils;
@@ -150,7 +151,7 @@ function hemWaves(nodes, width, apron) {
     }
     return energy;
   }
-  function apply() {
+  function apply(drive = false) {
     for (let i = width; i < nodes.length; i++) {
       const n = nodes[i],
         p = panels[i % width];
@@ -160,9 +161,15 @@ function hemWaves(nodes, width, apron) {
       const waist = nodes[i % width].base;
       const radius = (n.base.x - waist.x) * p.x + (n.base.z - waist.z) * p.z;
       const slope = (radius + amount * 0.5) / Math.max(1, waist.y - n.base.y);
-      n.smooth.x += p.x * amount;
-      n.smooth.z += p.z * amount;
-      n.smooth.y += slope * amount;
+      if (drive) {
+        n.impulse.copy(n.pressure).negate();
+        n.pressure.set(p.x * amount, slope * amount, p.z * amount);
+        n.impulse.add(n.pressure);
+      } else {
+        n.smooth.x += p.x * amount;
+        n.smooth.z += p.z * amount;
+        n.smooth.y += slope * amount;
+      }
     }
   }
   return { prepare, advance, apply, reset };
@@ -176,7 +183,7 @@ function sheet(mesh, closed) {
   const index = (x, y) => y * width + ((x + width) % width);
   const nodes = [],
     links = [];
-  const link = (a, b, k) => links.push({ a: nodes[a], b: nodes[b], k });
+  const link = (a, b, k, kind = "bend") => links.push({ a: nodes[a], b: nodes[b], k, kind });
   for (let j = 0; j < height; j++)
     for (let i = 0; i < width; i++) {
       const t = j / (height - 1);
@@ -191,15 +198,18 @@ function sheet(mesh, closed) {
         p: new V(),
         predicted: new V(),
         lag: new V(),
+        pressure: new V(),
+        impulse: new V(),
+        fold: 0,
       });
     }
   for (let j = 1; j < height; j++)
     for (let i = 0; i < width; i++) {
       const a = index(i, j);
-      link(a, index(i, j - 1), 0.76);
-      if (closed || i > 0) link(a, index(i - 1, j), 0.56);
-      if (closed || i > 0) link(a, index(i - 1, j - 1), 0.21);
-      if (closed || i < width - 1) link(a, index(i + 1, j - 1), 0.21);
+      link(a, index(i, j - 1), 0.76, "warp");
+      if (closed || i > 0) link(a, index(i - 1, j), 0.56, "weft");
+      if (closed || i > 0) link(a, index(i - 1, j - 1), 0.21, "shear");
+      if (closed || i < width - 1) link(a, index(i + 1, j - 1), 0.21, "shear");
       if (j > 1) link(a, index(i, j - 2), 0.12);
       if (closed || i > 1) link(a, index(i - 2, j), 0.08);
     }
@@ -207,7 +217,18 @@ function sheet(mesh, closed) {
     n.rest = new V()
       .fromBufferAttribute(mesh.geometry.attributes.position, n.id)
       .multiplyScalar(500);
-  for (const l of links) l.length = l.a.rest.distanceTo(l.b.rest);
+  for (const l of links) {
+    l.length = l.a.rest.distanceTo(l.b.rest);
+    l.ease = 0;
+    if (closed && l.kind === "weft") {
+      const pos = mesh.geometry.attributes.position;
+      let arc = 0;
+      for (let i = l.b.id; i < l.b.id + 5; i++)
+        arc +=
+          tmp.fromBufferAttribute(pos, i).distanceTo(delta.fromBufferAttribute(pos, i + 1)) * 500;
+      l.ease = Math.max(0, arc - l.length);
+    }
+  }
   function tension() {
     for (const { a, b, k, length } of links) {
       delta.subVectors(b.p, a.p);
@@ -313,13 +334,15 @@ function sheet(mesh, closed) {
       ty,
     };
   }
+  const material = fabricConstraints(links, dt);
   function solve(options, wind, contacts, flare) {
+    const xpbd = options.xpbd !== false;
     const extra = clamp(options.clothSwing ?? 1, 0.5, 2.5) - 1;
     const spring = ((closed ? 110 : 165) * options.fabric) / (1 + 0.25 * extra);
     const travel = (closed ? 65 : 32) * (1 + 0.35 * extra);
     // Dampen short waves by restoring the curvature of the fitted pose.
     // Read last step's offsets so this stays independent of sweep order.
-    if (closed) bendGrid("offset", "v", dt * 180 * (options.bend ?? 1));
+    if (closed && !xpbd) bendGrid("offset", "v", dt * 180 * (options.bend ?? 1));
     const damping = Math.exp(-dt * Math.sqrt(spring) * options.fabricDrag);
     for (const n of nodes) {
       n.p.copy(n.base);
@@ -336,25 +359,32 @@ function sheet(mesh, closed) {
         // the static balance between gravity and fabric stiffness.
         n.v.y += dt * n.weight * options.wind * (closed ? 1600 : 850);
       }
+      if (closed && xpbd) {
+        n.v.addScaledVector(n.pressure, dt * spring * 1.55);
+        n.p.add(n.impulse);
+      }
       n.p.add(n.offset).addScaledVector(n.v, dt).add(n.lag);
       n.predicted.copy(n.p);
     }
-    for (let pass = 0; pass < 3; pass++) {
-      for (const { a, b, k, length, bias } of links) {
-        delta.subVectors(b.p, a.p);
-        const distance = delta.length() || 1;
-        // Correct additional strain without reapplying contact stress as a force.
-        const strain = distance - length;
-        const correction =
-          (k * (strain - clamp(bias, Math.min(0, strain), Math.max(0, strain)))) /
-          (distance * (a.weight + b.weight));
-        a.p.addScaledVector(delta, correction * a.weight);
-        b.p.addScaledVector(delta, -correction * b.weight);
-      }
+    if (xpbd) material.begin(options);
+    for (let pass = 0; pass < (xpbd ? 4 : 3); pass++) {
+      if (xpbd) material.project(pass % 2 === 1);
+      else
+        for (const { a, b, k, length, bias } of links) {
+          delta.subVectors(b.p, a.p);
+          const distance = delta.length() || 1;
+          // Correct additional strain without reapplying contact stress as a force.
+          const strain = distance - length;
+          const correction =
+            (k * (strain - clamp(bias, Math.min(0, strain), Math.max(0, strain)))) /
+            (distance * (a.weight + b.weight));
+          a.p.addScaledVector(delta, correction * a.weight);
+          b.p.addScaledVector(delta, -correction * b.weight);
+        }
       for (const n of nodes) {
         if (!n.weight) continue;
         const d = delta.subVectors(n.p, n.base);
-        d.clampLength(0, n.weight * travel);
+        d.clampLength(0, n.weight * travel * (closed && xpbd ? 1.1 : 1));
         if (!closed) {
           d.x = clamp(d.x, -15 * n.weight, 15 * n.weight);
           d.z = Math.max(0, d.z);
@@ -374,17 +404,28 @@ function sheet(mesh, closed) {
   }
   // Filter the displacement only, leaving the fine embroidered pleats
   // intact. Wrap across the skirt seam but keep apron edges independent.
-  function smooth() {
+  function smooth(options) {
+    const blend = options.xpbd === false ? 0.25 : 0.205;
     for (let j = 1; j < height; j++)
       for (let i = 0; i < width; i++) {
         const n = nodes[index(i, j)];
         const left = nodes[index(closed ? i - 1 : Math.max(0, i - 1), j)];
         const right = nodes[index(closed ? i + 1 : Math.min(width - 1, i + 1), j)];
+        // Convert local compression to depth along the authored creases.
+        // Tension opens them again without changing the embroidered phase.
+        if (closed && options.xpbd !== false) {
+          const chord = left.base.distanceTo(right.base);
+          const compressed = (chord - left.p.distanceTo(right.p)) / Math.max(1, chord);
+          n.fold =
+            clamp(50 * compressed, -4, 6) *
+            Math.min(1.5, 2 * (options.fold ?? 1)) *
+            Math.sqrt(n.weight);
+        }
         n.smooth
           .copy(n.offset)
-          .multiplyScalar(0.5)
-          .addScaledVector(left.offset, 0.25)
-          .addScaledVector(right.offset, 0.25);
+          .multiplyScalar(1 - 2 * blend)
+          .addScaledVector(left.offset, blend)
+          .addScaledVector(right.offset, blend);
         if (j < height - 1)
           n.smooth.lerp(
             tmp
@@ -395,7 +436,30 @@ function sheet(mesh, closed) {
           );
       }
   }
-  return { nodes, width, bind, capture, solve, smooth, fit };
+  // The proxy nodes can pass on either side of one another under high
+  // shear. Bound their relative displacement before interpolation so the
+  // fine surface can resolve a fold from the correct side.
+  function limitShear(options) {
+    const excess = smoothstep(options.clothSwing ?? 1, 1.9, 2.5);
+    const maxSlope = 0.46 - 0.16 * excess;
+    for (let k = 0; k < 4; k++)
+      for (const l of links) {
+        if (l.kind === "bend") continue;
+        const a = l.a,
+          b = l.b;
+        const u = delta.subVectors(a.smooth, b.smooth);
+        const d = u.length(),
+          lim = l.length * maxSlope;
+        if (d <= lim) continue;
+        const scale = (d - lim) / d / (a.weight + b.weight);
+        a.smooth.addScaledVector(u, -scale * a.weight);
+        b.smooth.addScaledVector(u, scale * b.weight);
+      }
+    // Ease the amplified displacement uniformly at extreme settings.
+    // Scaling individual tips instead introduces shear at the trim.
+    if (excess) for (const n of nodes) n.smooth.multiplyScalar(1 - 0.2 * excess);
+  }
+  return { nodes, width, bind, capture, solve, smooth, fit, limitShear };
 }
 
 function interpolate(out, { a, b, c, d, tx, ty }) {
@@ -441,16 +505,18 @@ function surface(mesh, skirt, apron, hem, cut) {
       free: bib ? apron.bind((i % 43) / 42, Math.floor(i / 43) / 42) : null,
     };
   });
-  function render(contacts, fitting) {
+  const separate = main ? selfContact(cut) : null;
+  function render(contacts, fitting, options) {
     const source = contacts ? base : original;
     for (let i = 0; i < refs.length; i++) {
       const { ref, weight, free } = refs[i];
       const point = interpolate(tmp, ref).multiplyScalar(weight);
-      if (fitting && main) {
+      if (main && (fitting || options.xpbd !== false)) {
         const { a, b, c, d, tx, ty } = ref;
+        const field = fitting ? "gather" : "fold";
         const depth = T.MathUtils.lerp(
-          T.MathUtils.lerp(a.gather, b.gather, tx),
-          T.MathUtils.lerp(c.gather, d.gather, tx),
+          T.MathUtils.lerp(a[field], b[field], tx),
+          T.MathUtils.lerp(c[field], d[field], tx),
           ty
         );
         point.addScaledVector(pleats[i % 180], depth);
@@ -462,6 +528,8 @@ function surface(mesh, skirt, apron, hem, cut) {
       contacts?.restrict(origin, point, main ? windClearance : 0);
       pos.setXYZ(i, point.x * 0.002, point.y * 0.002, point.z * 0.002);
     }
+    if (separate && contacts && options.xpbd !== false && options.selfCollision !== false)
+      separate(base);
     cut?.limit(contacts ? base : null);
     cut?.clearance?.();
     pos.needsUpdate = true;
@@ -559,6 +627,8 @@ export function clothPhysics(root) {
       for (const n of g.nodes) {
         n.previous.copy(n.base);
         n.offset.setScalar(0);
+        n.pressure.setScalar(0);
+        n.impulse.setScalar(0);
         n.v.setScalar(0);
       }
     if (active) {
@@ -584,7 +654,7 @@ export function clothPhysics(root) {
     const steps = Math.min(12, Math.floor(elapsed / dt));
     if (steps < 1) {
       // Skinning has already refreshed the base arrays for this frame.
-      if (active) render();
+      if (active) render(options);
       return true;
     }
     lastTime = now - 1000 * ((elapsed / dt) % 1) * dt;
@@ -611,25 +681,28 @@ export function clothPhysics(root) {
         n.previous.copy(n.base);
       }
     const ripple = waves.prepare(yaw / elapsed, options, contacts);
+    if (options.xpbd === false) for (const n of main.nodes) n.pressure.setScalar(0);
     active = true;
     let energy = 0;
     for (let step = 0; step < steps; step++) {
       if (options.wind) wind.sample(now / 1000 - (steps - 1 - step) * dt);
       energy = 0;
-      for (const g of grids) energy = Math.max(energy, g.solve(options, wind, contacts, flare));
       if (ripple) energy = Math.max(energy, waves.advance());
+      if (options.xpbd !== false) waves.apply(true);
+      for (const g of grids) energy = Math.max(energy, g.solve(options, wind, contacts, flare));
     }
     if (!options.wind && energy < 0.003) {
       reset(angle);
       return false;
     }
-    render();
+    render(options);
     return true;
   }
-  function render() {
-    for (const g of grids) g.smooth();
-    waves.apply();
-    for (const s of surfaces) s.render(contacts);
+  function render(options) {
+    for (const g of grids) g.smooth(options);
+    if (options.xpbd === false) waves.apply();
+    else if (options.selfCollision !== false) main.limitShear(options);
+    for (const s of surfaces) s.render(contacts, null, options);
     lineHem(root);
   }
   return { advance, reset, capture, apron: !!apron, inspect: strainView(cuts) };

@@ -93,6 +93,12 @@ async function verify(page) {
   await page.uncheck("#wind");
   await settled();
 
+  // A held tilted pose now settles into a hanging shape. At zero gravity
+  // the prior test for exact restoration of every attribute still applies.
+  await page.click("#hairSettings summary");
+  assert.equal(await page.inputValue("#hairGravity"), "100");
+  await page.locator("#hairGravity").fill("0");
+  await page.click("#hairSettings summary");
   await page.click('[data-clip="转圈"]');
   assert.ok(
     await page.locator('[data-shot="hair"]').evaluate((el) => el.classList.contains("active"))
@@ -143,6 +149,7 @@ async function verify(page) {
   await page.reload();
   await ready();
   assert.equal(await page.inputValue("#drag"), "61");
+  assert.equal(await page.inputValue("#hairGravity"), "0");
   assert.ok(await page.isChecked("#wind"));
   assert.equal(await page.inputValue("#windPower"), "80");
   assert.equal(await page.inputValue("#windGust"), "90");

@@ -256,6 +256,44 @@ async function verify(p) {
   const closed = await response(100);
   assert.ok(Math.abs(width(closed) - width(rest)) < 0.1 * width(rest));
   await seek(4.68);
+  const solver = async (name) => {
+    await p.click('[data-solver="' + name + '"]');
+    return points();
+  };
+  const prev = await solver("legacy");
+  assert.ok(await p.isDisabled("#selfCollision"));
+  const next = await solver("natural");
+  assert.notDeepEqual(prev[1], next[1]);
+  await p.uncheck("#selfCollision");
+  assert.notDeepEqual((await points())[1], next[1]);
+  await p.check("#selfCollision");
+  assert.deepEqual(await points(), next);
+  await p.click('[data-beat="6.6"]');
+  assert.equal(await p.inputValue("#seek"), "6.6");
+  // Measure the free part of the eight long locks in world space, not
+  // in the rolling head frame. Keep the motion and hem settings fixed.
+  const lean = () =>
+    p.evaluate(async () => {
+      const T = await import("three");
+      const d = new T.Vector3();
+      actor.traverseVisible((m) => {
+        if (!m.name.includes("后发外层")) return;
+        const pos = m.geometry.attributes.position;
+        const last = (pos.count - 2) / 24;
+        const at = (j) =>
+          new T.Vector3().fromBufferAttribute(pos, 13 * j + 6).applyMatrix4(m.matrixWorld);
+        d.add(at(last).sub(at(Math.floor(0.35 * last))));
+      });
+      return (Math.atan2(Math.hypot(d.x, d.z), -d.y) * 180) / Math.PI;
+    });
+  await seek(7.52);
+  await solver("legacy");
+  const beforeTilt = await lean();
+  await solver("natural");
+  const afterTilt = await lean();
+  console.log("Rear hair tilt from vertical at 7.52 s", beforeTilt, afterTilt);
+  assert.ok(afterTilt < 0.7 * beforeTilt);
+  await seek(4.68);
   await p.locator("#clothSwing").fill("250");
   assert.equal(await p.inputValue("#hairSwing"), "165");
   assert.equal(await p.locator("[data-swing][aria-pressed=true]").count(), 0);
@@ -337,10 +375,13 @@ async function verify(p) {
   await p.locator("#clothSwing").fill("215");
   await p.locator("#hairSpread").fill("125");
   await p.locator("#hemWave").fill("65");
+  await p.locator("#hairGravity").fill("110");
+  await p.uncheck("#selfCollision");
   await p.click("#store");
   await p.waitForFunction(() => document.querySelector("#saved").options.length === 2);
   await p.click('[data-swing="100,100"]');
   await p.click('[data-response="0,0"]');
+  await p.click('[data-solver="legacy"]');
   await p.selectOption("#spine", "legacy");
   await p.selectOption("#saved", { index: 1 });
   await p.waitForFunction(
@@ -350,6 +391,10 @@ async function verify(p) {
   assert.equal(await p.inputValue("#clothSwing"), "215");
   assert.equal(await p.inputValue("#hairSpread"), "125");
   assert.equal(await p.inputValue("#hemWave"), "65");
+  assert.equal(await p.inputValue("#hairGravity"), "110");
+  assert.ok(await p.isChecked("#xpbd"));
+  assert.ok(!(await p.isChecked("#selfCollision")));
+  await p.click('[data-solver="natural"]');
   assert.ok((await change(14.4)) === mid);
   const [out] = await Promise.all([p.waitForEvent("download"), p.click("#export")]);
   const path = await out.path();
@@ -358,6 +403,8 @@ async function verify(p) {
   assert.equal(data.settings.clothSwing, 2.15);
   assert.equal(data.settings.hairSpread, 1.25);
   assert.equal(data.settings.hemWave, 0.65);
+  assert.equal(data.settings.hairGravity, 1);
+  assert.ok(data.settings.xpbd && data.settings.selfCollision);
   assert.equal(data.data.frames.length, 750);
   assert.equal(data.data.duration, 30);
   assert.equal(data.settings.contact, true);

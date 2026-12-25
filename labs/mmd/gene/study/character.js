@@ -97,6 +97,8 @@ const panels = {
   </fieldset>
   <details class="hair-settings" id="clothSettings">
     <summary>裙摆与围裙参数</summary>
+    <label><input type="checkbox" id="xpbd" checked/> XPBD 布料</label>
+    <label><input type="checkbox" id="selfCollision" checked/> 裙摆自碰撞</label>
     ${range("clothSwing", "裙摆摆幅", 50, 250, 100)}
     ${range("hemWave", "裙摆波动", 0, 150, 100)}
     ${range("fabric", "布料挺度", 40, 180, 100)}
@@ -111,6 +113,7 @@ const panels = {
     <label><input id="hairCollision" type="checkbox" checked/> 头部、躯干与手臂碰撞</label>
     ${range("hairSwing", "头发摆幅", 50, 250, 100)}
     ${range("hairSpread", "后发散开", 0, 150, 100)}
+    ${range("hairGravity", "后发重力", 0, 130, 100)}
     ${range("inertia", "摆动惯性", 0, 150, 100)}
     ${range("stiffness", "造型恢复力", 30, 180, 100)}
     ${range("drag", "阻尼", 25, 180, 85)}
@@ -286,6 +289,9 @@ workshop(step, async (ctx) => {
         fold: p.fold / 100,
       });
       options = {
+        xpbd: p.xpbd,
+        selfCollision: p.selfCollision,
+        hairGravity: p.hairGravity / 100,
         hairSwing: p.hairSwing / 100,
         hairSpread: p.hairSpread / 100,
         hemWave: p.hemWave / 100,
@@ -331,6 +337,7 @@ workshop(step, async (ctx) => {
   let shot = saved?.params.shot || "full";
   if (step === 2 && shot === "face") shot = "neck";
   setControls(panel, saved?.params);
+
   const read = () => ({ ...readControls(panel), shot });
   let inspect = false,
     strain = false;
@@ -479,6 +486,7 @@ workshop(step, async (ctx) => {
     }
   }
   function change(resetMotion = false) {
+    if (step === 6) $("selfCollision").disabled = !$("xpbd").checked;
     for (const el of panel.querySelectorAll("[data-unit]"))
       $(el.id + "Value").value = el.value + el.dataset.unit;
     playbackParams = read();

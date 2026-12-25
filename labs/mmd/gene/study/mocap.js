@@ -319,6 +319,9 @@ async function character() {
         dynamics.clothSwing = +$("clothSwing").value / 100;
         dynamics.hairSpread = +$("hairSpread").value / 100;
         dynamics.hemWave = +$("hemWave").value / 100;
+        dynamics.hairGravity = +$("hairGravity").value / 100;
+        dynamics.xpbd = $("xpbd").checked;
+        dynamics.selfCollision = $("selfCollision").checked;
         const state = pose(
           {
             pose: "capture",
@@ -468,14 +471,27 @@ async function start() {
     clothSwing: +$("clothSwing").value / 100,
     hairSpread: +$("hairSpread").value / 100,
     hemWave: +$("hemWave").value / 100,
+    hairGravity: +$("hairGravity").value / 100,
+    xpbd: $("xpbd").checked,
+    selfCollision: $("selfCollision").checked,
     travel: $("travel").checked,
   });
   const presets = { swing: ["hairSwing", "clothSwing"], response: ["hairSpread", "hemWave"] };
-  const physicsIds = Object.values(presets).flat();
+  const physicsIds = [...Object.values(presets).flat(), "hairGravity"];
   function updateSwing() {
     for (const id of physicsIds) {
       $(id + "Val").textContent = $(id).value + "%";
       $(id).disabled = !$(id.startsWith("hair") ? "hairMotion" : "clothMotion").checked;
+    }
+    $("xpbd").disabled = !$("clothMotion").checked;
+    $("selfCollision").disabled = $("xpbd").disabled || !$("xpbd").checked;
+    for (const el of document.querySelectorAll("[data-solver]")) {
+      const enabled = el.dataset.solver === "natural";
+      const match =
+        $("xpbd").checked === enabled &&
+        (!enabled || $("selfCollision").checked) &&
+        +$("hairGravity").value === (enabled ? 100 : 0);
+      el.setAttribute("aria-pressed", String(match));
     }
     for (const [name, ids] of Object.entries(presets)) {
       const current = ids.map((id) => $(id).value).join(",");
@@ -726,7 +742,16 @@ async function start() {
       for (const id of physicsIds)
         $(id).value = Number.isFinite(settings[id]) ? settings[id] * 100 : $(id).defaultValue;
       for (const id of ["lock", "travel", "fast"]) $(id).checked = !!settings[id];
-      for (const id of ["roll", "joint", "hairMotion", "clothMotion", "digits", "contact"])
+      for (const id of [
+        "roll",
+        "joint",
+        "hairMotion",
+        "clothMotion",
+        "digits",
+        "contact",
+        "xpbd",
+        "selfCollision",
+      ])
         $(id).checked = settings[id] !== false;
       model.availability();
     }
@@ -1017,6 +1042,20 @@ async function start() {
         updateSwing();
         previewSwing();
       };
+  for (const el of document.querySelectorAll("[data-solver]"))
+    el.onclick = () => {
+      const enabled = el.dataset.solver === "natural";
+      $("xpbd").checked = enabled;
+      $("selfCollision").checked = true;
+      $("hairGravity").value = enabled ? 100 : 0;
+      updateSwing();
+      previewSwing();
+    };
+  for (const id of ["xpbd", "selfCollision"])
+    $(id).onchange = () => {
+      updateSwing();
+      previewSwing();
+    };
   for (const id of ["hairMotion", "clothMotion"])
     $(id).onchange = () => {
       updateSwing();
@@ -1089,7 +1128,8 @@ async function start() {
   const query = new URLSearchParams(location.search);
   const shot = query.get("hand");
   if (shot === "right" || shot === "left") $("shot").value = shot + "Wrist";
-  if (query.get("shot") === "face") $("shot").value = "face";
+  const shotName = query.get("shot");
+  if (["face", "hair", "dress"].includes(shotName)) $("shot").value = shotName;
   if (query.get("head") === "0") $("head").checked = false;
   updateShot();
   if (query.get("hops") === "0") $("hops").checked = false;

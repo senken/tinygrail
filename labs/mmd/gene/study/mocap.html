@@ -157,6 +157,8 @@
         <b>镜头</b>
         <select id="shot" aria-label="动作特写">
           <option value="dance">全身</option>
+          <option value="hair">发型特写</option>
+          <option value="dress">裙摆特写</option>
           <option value="face">头部特写</option>
           <option value="rightWrist">右手特写</option>
           <option value="leftWrist">左手特写</option>
@@ -193,7 +195,7 @@
       </div>
       <div class="bar" id="response">
         <b>转身</b>
-        <button data-response="0,0">原效果</button>
+        <button data-response="0,0">关闭</button>
         <button data-response="100,100">自然</button>
         <label
           >后发散开 <input type="range" id="hairSpread" min="0" max="150" step="5" value="100" />
@@ -204,6 +206,19 @@
           <output id="hemWaveVal" for="hemWave">100%</output></label
         >
         <small>调到 0% 保留原有摆动。</small>
+      </div>
+      <div class="bar" id="solver">
+        <b>解算</b>
+        <button data-solver="legacy">上一版</button>
+        <button data-solver="natural">新版</button>
+        <label
+          >后发重力 <input type="range" id="hairGravity" min="0" max="130" step="5" value="100" />
+          <output id="hairGravityVal" for="hairGravity">100%</output></label
+        >
+        <label><input type="checkbox" id="xpbd" checked />XPBD 布料</label>
+        <label><input type="checkbox" id="selfCollision" checked />裙摆自碰撞</label>
+        <button data-beat="4.12">转身 4.12 s</button>
+        <button data-beat="6.6">歪头 6.60 s</button>
       </div>
       <div class="bar">
         <b>动作库</b
