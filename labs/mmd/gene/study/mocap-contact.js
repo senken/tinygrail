@@ -396,7 +396,7 @@ export function prepareHands(frames, data, joints, binding) {
   });
 }
 
-export function constrainHands(frames, data, joints, surface, chain) {
+export function* constrainHands(frames, data, joints, surface, chain) {
   // During a spin the raw depth can switch sides of the body in a single
   // frame. Smooth only those discontinuities before projecting the path,
   // otherwise the nearest exit can jump straight through the torso.
@@ -416,11 +416,13 @@ export function constrainHands(frames, data, joints, surface, chain) {
     }
   }
   let hint = new V();
-  for (const f of frames) {
+  for (const [i, f] of frames.entries()) {
+    if (i % 1200 === 0) yield "手部避碰 · " + Math.floor((i / frames.length) * 100) + "%";
     const goals = f.contacts.map((c) => c.wrist.clone());
     hint = project(surface, joints, f, goals, hint, chain);
     f.contacts.forEach((c, j) => (c.shift = goals[j].sub(c.wrist).clampLength(0, 75)));
   }
+  yield "平滑接触轨迹";
   // Spread a correction into adjacent frames to approach the surface
   // gradually, then re-project any residual penetration.
   const r = Math.max(1, Math.round(data.fps * 0.065));

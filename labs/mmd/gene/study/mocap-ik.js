@@ -154,7 +154,7 @@ function smoothLegs(frames, joints, j, lambda, points) {
   });
 }
 
-export function solveBody(frames, joints, fps, options, solveLegs, solveArms) {
+export function* solveBody(frames, joints, fps, options, solveLegs, solveArms) {
   const lambda = (fps / 25) ** 4 * (0.6 + options.smoothing * 4);
   const points = joints.sides.map((_, j) => shoePoints(joints, j));
   const source = frames.map((f) => f.offset.clone());
@@ -162,6 +162,7 @@ export function solveBody(frames, joints, fps, options, solveLegs, solveArms) {
     (_, i) =>
       (source[Math.min(i + 1, source.length - 1)].distanceTo(source[Math.max(0, i - 1)]) * fps) / 2
   );
+  yield "拟合脊柱与朝向";
   const chest = rotations(
     frames.map((f) => f.q.上半身),
     lambda * 0.45
@@ -195,6 +196,7 @@ export function solveBody(frames, joints, fps, options, solveLegs, solveArms) {
   // Alternate analytic limb solves with a shared root trajectory. Active
   // reach limits pull neighbouring frames down before the final projection.
   for (let pass = 0; pass < 4; pass++) {
+    yield "全身联合 IK · " + (pass + 1) + " / 4";
     const goals = frames.map((f, i) => {
       const aim = source[i].clone();
       if (options.travel) aim.add(balance(f, joints, velocity[i], points));

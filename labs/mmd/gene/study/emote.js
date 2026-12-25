@@ -42,7 +42,7 @@ function drawFace(c, img, v, eye, sheet) {
   const skin = "#ffede8";
   for (const d of [-1, 1]) {
     const x = 256 + d * 72;
-    const shut = Math.max(v.close, d < 0 ? v.wink : 0);
+    const shut = (d > 0 ? v.left : v.right) ?? Math.max(v.close, d < 0 ? v.wink : 0);
     c.fillStyle = skin;
     if (v.brow || v.slope || v.wide) {
       c.fillRect(x - 65, 141, 130, 53);
@@ -53,7 +53,8 @@ function drawFace(c, img, v, eye, sheet) {
         // Register the apex to the neutral brow before increasing its arch.
         const height = 31 + 16 * v.wide;
         c.drawImage(sheet, d < 0 ? 100 : 355, 714, 173, 77, -53, -7 - height * 0.21, 106, height);
-      } else c.drawImage(img, (x - 63) * size, 146 * size, 126 * size, 45 * size, -63, -25, 126, 45);
+      } else
+        c.drawImage(img, (x - 63) * size, 146 * size, 126 * size, 45 * size, -63, -25, 126, 45);
       c.restore();
     }
     if (shut || v.wide || v.x || v.y) eye(c, d > 0, unit(shut), v);
@@ -114,7 +115,9 @@ export async function expressions(face) {
   }
   let last;
   return (p, face, gaze) => {
-    const v = controls(p, face, gaze);
+    const v = p.eyes
+      ? { left: p.eyes[0], right: p.eyes[1], wide: 0, laugh: 0, x: 0, y: 0 }
+      : controls(p, face, gaze);
     const key = Object.values(v)
       .map((x) => Math.round(x * 100))
       .join("/");

@@ -278,12 +278,80 @@ function legPose(a, leg, frame, q) {
   else if (leg.planted) foot.slerp(inverse.multiply(leg.planted), leg.lock);
   q[a.name + "足首"] = shin.invert().multiply(foot);
 }
-export function fitCapture(data, params, binding, options, surface) {
+// A tracker can briefly relabel a back view as front. Correct only paired
+// reversals of both shoulder and hip order, with wide spans on either
+// side, no observed face inside, and no time for a real profile turn.
+function repairReversals(data) {
+  const { frames, fps, width, height } = data;
+  const direction = ({ body: p }) => {
+    if (!p) return 0;
+    const span = (k) => ((p[k][0] - p[k + 1][0]) * width) / height;
+    const a = span(11),
+      b = span(23);
+    return Math.abs(a) > 0.075 && a * b > 0.0025 ? Math.sign(a) : 0;
+  };
+  const order = frames.map(direction);
+  const facePairs = [0, 4, 5, 6, 1, 2, 3, 8, 7, 10, 9];
+  let prev = -1,
+    start = -1,
+    fixed;
+  for (let i = 0; i < frames.length; i++) {
+    if (!order[i]) continue;
+    if (prev >= 0 && order[i] !== order[prev] && i - prev <= Math.max(1, Math.round(fps * 0.08))) {
+      if (
+        start >= 0 &&
+        i - start <= fps * 0.55 &&
+        order[start] === order[prev] &&
+        frames.slice(start, i).every((f) => !f.face)
+      ) {
+        fixed ??= frames.slice();
+        for (let k = start; k < i; k++) {
+          const f = frames[k];
+          // Interpolate collapsed transition frames in the normal filter.
+          const body =
+            order[k] === order[start]
+              ? f.body.map((_, j) => f.body[j < 11 ? facePairs[j] : j % 2 ? j + 1 : j - 1])
+              : null;
+          fixed[k] = { ...f, body };
+        }
+        start = -1;
+      } else start = i;
+    }
+    prev = i;
+  }
+  return fixed ? { ...data, frames: fixed } : data;
+}
+
+// Run the same global solve in both modes. Long clips yield between stages
+// so that status updates paint without resetting IK or contact history.
+export function fitCapture(...args) {
+  const work = solveCapture(...args);
+  let step;
+  do {
+    step = work.next();
+  } while (!step.done);
+  return step.value;
+}
+export async function fitLongCapture(data, params, binding, options, surface, progress) {
+  const work = solveCapture(data, params, binding, options, surface);
+  let step;
+  while (!(step = work.next()).done) {
+    progress(step.value);
+    await new Promise((resolve) => setTimeout(resolve, 16));
+  }
+  return step.value;
+}
+
+function* solveCapture(data, params, binding, options, surface) {
+  yield "拟合手部";
+  data = repairReversals(data);
   const joints = anchors(params),
     sides = joints.sides;
   const pivot = mid(sides[0].hip, sides[1].hip);
   const palms = fitHands(data, joints, binding, options.digits !== false);
+  yield "滤波与骨架标定";
   const frames = landmarks(data, options.smoothing, options.depth, palms);
+  yield "计算全身姿态";
   const floor = quantile(
     frames.flatMap((f) => f.feet.map((v) => v.y)),
     0.08
@@ -370,6 +438,7 @@ export function fitCapture(data, params, binding, options, surface) {
     f.offset.y += dy;
     for (const leg of f.legs) leg.goal.y = Math.max(0, leg.goal.y + dy);
   });
+  yield "拟合足部接触与骨盆";
   if (options.lock)
     for (const j of [0, 1]) {
       if (options.roll !== false) plantFeet(frames, joints, j, data.fps, footHeading);
@@ -476,7 +545,7 @@ export function fitCapture(data, params, binding, options, surface) {
   }
   if (options.head !== false) headTrack(data, frames, options.smoothing);
   if (options.joint !== false) {
-    solveBody(
+    yield* solveBody(
       frames,
       joints,
       data.fps,
@@ -511,6 +580,7 @@ export function fitCapture(data, params, binding, options, surface) {
       f.spine = spinePose(joints, f.q);
     }
   applyFlight(frames);
+  yield "校正手腕与手指";
   if (surface && options.contact !== false) prepareHands(frames, data, joints, binding);
   // Suppress isolated palm flips in a fast turn. Bound both directions
   // so a one-frame outlier cannot drag the remainder of a hand track.
@@ -526,7 +596,8 @@ export function fitCapture(data, params, binding, options, surface) {
       }
     }
   // Resolve contacts against the final palm orientation used by the renderer.
-  if (surface && options.contact !== false) constrainHands(frames, data, joints, surface, chain);
+  if (surface && options.contact !== false)
+    yield* constrainHands(frames, data, joints, surface, chain);
   const mix = (a, b, t) =>
     Object.fromEntries(Object.keys(a).map((k) => [k, a[k].clone().slerp(b[k], t)]));
   function sample(time) {

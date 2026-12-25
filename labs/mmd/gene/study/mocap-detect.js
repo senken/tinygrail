@@ -137,20 +137,21 @@ export async function handCrops(files, HandLandmarker) {
 
 // Square, unrotated head crops keep the rotation in the camera frame.
 // IMAGE mode avoids feeding the last crop's tracking box into the next
-// moving crop. Retain just the rigid rotation, not the dense facial mesh.
+// moving crop. Retain only rotation and lid measurements.
 export async function faceCrops(files, FaceLandmarker) {
   const tracker = await FaceLandmarker.createFromOptions(files, {
     baseOptions: { modelAssetPath: base + "face_landmarker.task" },
     runningMode: "IMAGE",
     numFaces: 1,
     outputFacialTransformationMatrixes: true,
+    outputFaceBlendshapes: true,
     minFaceDetectionConfidence: 0.35,
     minFacePresenceConfidence: 0.45,
   });
   const tile = document.createElement("canvas");
   tile.width = tile.height = 256;
   const ctx = tile.getContext("2d", { alpha: false, willReadFrequently: true });
-  function detect(video, [x, y, w, h], p) {
+  function detect(video, [x, y, w, h], p, frame = {}) {
     if (!p || p[0][3] < 0.28) return null;
     const torso = Math.hypot(
       ((p[11][0] + p[12][0] - p[23][0] - p[24][0]) * w) / 2,
@@ -171,7 +172,20 @@ export async function faceCrops(files, FaceLandmarker) {
     )
       return null;
     const q = new Quaternion().setFromRotationMatrix(new Matrix4().fromArray(m)).normalize();
-    return q.toArray().every(Number.isFinite) ? q.toArray().map(round) : null;
+    if (!q.toArray().every(Number.isFinite)) return null;
+    const scores = r.faceBlendshapes[0]?.categories;
+    const blink = (side) => scores?.find((s) => s.categoryName === "eyeBlink" + side)?.score;
+    const pts = r.faceLandmarks[0];
+    const dist = (a, b) => Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y);
+    // Anatomical left first. Lid aperture is independent of crop scale.
+    const eyes = [
+      blink("Left"),
+      blink("Right"),
+      dist(386, 374) / dist(362, 263),
+      dist(159, 145) / dist(33, 133),
+    ];
+    if (eyes.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) frame.eyes = eyes.map(round);
+    return q.toArray().map(round);
   }
   return { detect, close: () => tracker.close() };
 }
@@ -189,7 +203,7 @@ export async function detectVideo(
     runningMode: "VIDEO",
   });
   const rect = region(video, crop),
-    duration = Math.min(30, video.duration);
+    duration = Math.min(900, video.duration);
   const canvas = document.createElement("canvas"),
     ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
   const scale = Math.min(1, 960 / Math.max(rect[2], rect[3]));
@@ -228,11 +242,9 @@ export async function detectVideo(
         : null;
       const fingers = hand?.detectForVideo(canvas, t * 1000);
       const palms = fingers?.landmarks.map((pts, j) => pack(pts, fingers.worldLandmarks[j])) ?? [];
-      frames.push({
-        body,
-        face: face?.detect(video, rect, body),
-        palms: crops ? crops.detect(video, rect, body, t * 1000, palms) : [],
-      });
+      const frame = { body, palms: crops ? crops.detect(video, rect, body, t * 1000, palms) : [] };
+      frame.face = face?.detect(video, rect, body, frame);
+      frames.push(frame);
       progress(i + 1, count, canvas, frames[i]);
     }
     if (!frames.some((f) => f.body))

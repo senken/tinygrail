@@ -27,6 +27,7 @@
     <section class="bar">
       <button id="example">480p 样片</button>
       <button id="exampleHD" title="4K 原片右侧裁切，保留 1600 × 2160">4K 源样片</button>
+      <button id="exampleFull" title="右侧全身机位 · 480p · 25 帧/秒">完整舞蹈 · 10:06</button>
       <label class="file">导入视频<input type="file" id="source" accept="video/*" /></label>
       <select id="crop" aria-label="裁切">
         <option value="full">完整画面</option>
@@ -39,10 +40,10 @@
         <option>15</option>
         <option>10</option></select
       >帧/秒
-      <label><input type="checkbox" id="faces" checked /> 面部局部识别</label>
+      <label><input type="checkbox" id="faces" checked /> 面部局部识别（含眨眼）</label>
       <label><input type="checkbox" id="hands" checked /> 手部局部识别</label>
       <button id="detect" disabled>重新识别</button><button id="cancel" hidden>取消</button>
-      <small>仅在本机处理前 30 秒</small>
+      <small>本机识别 · 最长 15 分钟</small>
     </section>
     <progress id="progress" hidden></progress>
     <div id="panes">
@@ -66,6 +67,7 @@
       ><button id="next" title="下一帧">+1 帧</button>
       <input id="seek" aria-label="进度" type="range" min="0" max="30" step=".001" value="0" />
       <output id="time">0.00 / 30.00 s</output>
+      <select id="chapter" aria-label="跳转至指定分钟" hidden></select>
       <select id="speed" aria-label="速度">
         <option value=".25">0.25×</option>
         <option value=".5">0.5×</option>
@@ -131,6 +133,14 @@
         <button id="faceShot" aria-pressed="false">头部特写</button>
         <button id="turnExample" hidden>左转头 2.16 s</button>
         <small id="headStatus"></small>
+      </div>
+      <div class="bar">
+        <b>眼部</b>
+        <label><input type="checkbox" id="blink" checked /> 眨眼迁移</label>
+        <button id="nextBlink" disabled title="切到头部特写，定位下一次闭眼的峰值">
+          下一处闭眼
+        </button>
+        <small id="blinkStatus"></small>
       </div>
       <div class="bar">
         <b>镜头</b>

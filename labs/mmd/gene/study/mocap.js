@@ -17,7 +17,9 @@ import { clothPhysics } from "./cloth-physics.js";
 import { contactGeometry } from "./mocap-contact.js";
 import { cameraAngles } from "./mocap-head.js";
 import { torsoAngles } from "./spine.js";
-import { fitCapture } from "./mocap-fit.js";
+import { expressions } from "./emote.js";
+import { fitBlinks } from "./mocap-blink.js";
+import { fitCapture, fitLongCapture } from "./mocap-fit.js";
 import { loadVideo, detectVideo, region, matchHands } from "./mocap-detect.js";
 
 const message = (s, error = false) => {
@@ -51,6 +53,7 @@ function bones(ctx, pts, overlay) {
   ctx.lineCap = "round";
   ctx.lineWidth = overlay ? 3 : 7;
   for (const [a, b] of connections) {
+    if (!pts[a] || !pts[b]) continue;
     ctx.strokeStyle = a % 2 ? "#54ecd0" : "#ffa765";
     ctx.beginPath();
     ctx.moveTo(...pts[a]);
@@ -58,6 +61,7 @@ function bones(ctx, pts, overlay) {
     ctx.stroke();
   }
   for (const i of new Set(connections.flat())) {
+    if (!pts[i]) continue;
     ctx.beginPath();
     ctx.fillStyle = "#ecf6ff";
     ctx.arc(...pts[i], overlay ? 3 : 5, 0, 2 * Math.PI);
@@ -115,7 +119,12 @@ function sourceView(source, rect, row, matched) {
   ctx.drawImage(source, ...rect, x, y, w, h);
   if (closeUp || !$("overlay").checked || !row?.body) return;
   const xy = (p) => [x + p[0] * w, y + p[1] * h];
-  if (!focus || !hands[j]) bones(ctx, row.body.map(xy), true);
+  if (!focus || !hands[j])
+    bones(
+      ctx,
+      row.body.map((p) => (p[3] >= 0.28 ? xy(p) : null)),
+      true
+    );
   hands.forEach((p, i) => {
     if (p && (j < 0 || j === i)) handBones(ctx, p.map(xy), false);
   });
@@ -284,6 +293,8 @@ async function character() {
   }
   availability();
   view.mount(root, r[3]?.params, hairParams);
+  const face = root.getObjectByName("Face");
+  const paint = face && (await expressions(face));
   const shadows = footShadows(root.parent);
   $("modelName").textContent = r[1]?.params.name || "鲸蓝";
   return {
@@ -336,6 +347,7 @@ async function character() {
         last = sample.index;
       }
       if (render) {
+        paint?.({ eyes: sample.blink ?? [0, 0] });
         shadows(sample, angle, $("shot").value);
         view.draw(angle, $("shot").value);
       }
@@ -390,7 +402,7 @@ function validate(data) {
   if (
     data?.version !== 1 ||
     ![10, 15, 25, 30].includes(data.fps) ||
-    !(data.duration > 0 && data.duration <= 30) ||
+    !(data.duration > 0 && data.duration <= 900) ||
     ![data.width, data.height].every((x) => Number.isInteger(x) && x > 0 && x <= 16384) ||
     !Array.isArray(data.frames) ||
     data.frames.length !== Math.ceil(data.duration * data.fps - 1e-6) ||
@@ -403,6 +415,11 @@ function validate(data) {
             f.face.length === 4 &&
             f.face.every(Number.isFinite) &&
             Math.abs(1 - Math.hypot(...f.face)) < 0.01)) &&
+        (f.eyes == null ||
+          (f.face &&
+            Array.isArray(f.eyes) &&
+            f.eyes.length === 4 &&
+            f.eyes.every((v) => Number.isFinite(v) && v >= 0 && v <= 1))) &&
         Array.isArray(f.palms) &&
         f.palms.length <= 2 &&
         f.palms.every((p) => valid(p, 21))
@@ -415,6 +432,7 @@ async function start() {
   let video,
     data,
     fit,
+    blinks,
     playing = false,
     raf,
     time = 0,
@@ -433,6 +451,7 @@ async function start() {
     spine: $("spine").value === "ik",
     hops: $("hops").checked,
     head: $("head").checked,
+    blink: $("blink").checked,
     hairMotion: $("hairMotion").checked,
     clothMotion: $("clothMotion").checked,
     hairSwing: +$("hairSwing").value / 100,
@@ -456,6 +475,7 @@ async function start() {
       model.availability();
       updateSwing();
       $("nextHop").disabled = !fit?.frames.some((f) => f.lift && f.hop.peak);
+      $("nextBlink").disabled = !fit || !blinks.peaks.length;
       $("nextHand").disabled = !fit || !fit.frames.some((f) => f.matched.some(Boolean));
       $("roll").disabled = !$("lock").checked;
       $("detect").disabled = !video;
@@ -473,6 +493,23 @@ async function start() {
     const sample = fit.sample(index / data.fps);
     const angle = +$("angle").value;
     $("seek").value = time;
+    $("chapter").value = String(Math.floor(index / data.fps / 60) * 60);
+    const lids = blinks.track[index];
+    if ($("blink").checked) sample.blink = lids;
+    const label = !blinks.available
+      ? "无眼部数据"
+      : !$("blink").checked
+        ? "已关闭"
+        : data.frames[index].eyes
+          ? "闭合度"
+          : lids.some(Boolean)
+            ? "短时插值"
+            : "未检出";
+    $("blinkStatus").textContent =
+      label +
+      (sample.blink && blinks.available
+        ? "　左眼 " + Math.round(lids[0] * 100) + "%　右眼 " + Math.round(lids[1] * 100) + "%"
+        : "");
     $("time").textContent = time.toFixed(2) + " / " + data.duration.toFixed(2) + " s";
     sourceView(
       video,
@@ -483,6 +520,9 @@ async function start() {
     skeleton(sample.frame, angle);
     if (sample.frame.lift && handSide() < 0) $("feet").textContent += "　· 短跳";
     const f = sample.frame;
+    const body = data.frames[index].body;
+    if (handSide() < 0 && (!body || [27, 28, 31, 32].every((k) => body[k][3] < 0.28)))
+      $("feet").textContent = body ? "脚部不可见 · 估计" : "身体未检出 · 插值";
     const camera = f.rotation.clone().multiply(f.q.上半身).multiply(f.q.頭);
     const status = !$("head").checked
       ? "旧版 · 身体关键点"
@@ -563,6 +603,7 @@ async function start() {
   $("speed").onchange = () => {
     if (video) video.playbackRate = +$("speed").value;
   };
+  $("chapter").onchange = (e) => seek(+e.target.value);
   $("seek").oninput = (e) => seek(+e.target.value);
   $("prev").onclick = () => seek((previous - 1) / data.fps);
   $("next").onclick = () => seek((previous + 1) / data.fps, true);
@@ -580,19 +621,39 @@ async function start() {
         if (!playing && !controller && fit) show(time, true);
       };
   }
-  function refit() {
+  async function refit() {
     $("roll").disabled = !$("lock").checked;
     if (!data) return;
     stop();
     model.invalidate();
-    fit = fitCapture(data, model.params, model.binding, options(), model.surface);
+    if (data.frames.length > 1500) {
+      busy(true);
+      try {
+        fit = await fitLongCapture(
+          data,
+          model.params,
+          model.binding,
+          options(),
+          model.surface,
+          (stage) => message(stage + " · " + data.frames.length + " 帧")
+        );
+        message("已就绪 · " + $("clipName").value);
+      } catch (e) {
+        fail(e);
+        if (!fit) throw e;
+        return;
+      } finally {
+        busy(false);
+      }
+    } else fit = fitCapture(data, model.params, model.binding, options(), model.surface);
     $("nextHop").disabled = !fit.frames.some((f) => f.lift && f.hop.peak);
     show(time, true);
   }
-  function activate(raw, name, source, settings) {
+  async function activate(raw, name, source, settings) {
     validate(raw);
     if (settings) {
       $("head").checked = settings.head === true;
+      $("blink").checked = settings.blink !== false;
       $("hops").checked = settings.hops === true;
       $("spine").value = settings.spine ? "ik" : "legacy";
       for (const [id, key] of [
@@ -610,16 +671,22 @@ async function start() {
       model.availability();
     }
     replaceVideo(source);
+    fit = null;
     data = raw;
+    blinks = fitBlinks(raw);
+    $("chapter").hidden = data.duration <= 60;
+    $("chapter").length = 0;
+    for (let s = 0; s < data.duration; s += 60)
+      $("chapter").add(new Option(Math.floor(s / 60) + ":00", s));
     time = 0;
     $("detect").textContent = "重新识别";
     $("clipName").value = name;
     $("seek").max = data.duration;
     $("fps").value = data.fps;
     $("crop").value = data.crop;
-    $("credit").hidden = !source || !name.startsWith("舞蹈 · 右侧全身 30s");
+    $("credit").hidden = !source || !name.startsWith("舞蹈 · 右侧全身");
     $("dancer").style.visibility = "";
-    refit();
+    await refit();
     const counts = fit.frames.map((f) => f.matched.filter(Boolean).length);
     $("info").textContent =
       data.width +
@@ -633,7 +700,9 @@ async function start() {
       data.frames.length +
       " 帧　/　面部 " +
       data.frames.filter((f) => f.face).length +
-      " 帧　/　手部与腕点匹配 " +
+      " 帧　/　闭眼 " +
+      blinks.peaks.length +
+      " 处　/　手部与腕点匹配 " +
       counts.filter(Boolean).length +
       " 帧　/　双手 " +
       counts.filter((n) => n === 2).length +
@@ -642,21 +711,23 @@ async function start() {
     message("已就绪 · " + name);
   }
   let sampleName;
-  async function example(hd = false) {
+  async function example(hd = false, full = false) {
     const previousTime = sampleName && video ? time : 0;
-    const filename = hd ? "kz30-hd" : "kz30";
+    const filename = full ? "kz-full" : hd ? "kz30-hd" : "kz30";
     stop();
     busy(true);
-    message("读取本机样片…");
+    message(full ? "读取完整舞蹈与动作缓存…" : "读取本机样片…");
     try {
       const [a, b, faces] = await Promise.all([
         fetch("gene/mocap/" + filename + ".mp4"),
         fetch("gene/mocap/" + filename + "-detail.json").then((r) =>
           r.ok ? r : fetch("gene/mocap/" + filename + ".json")
         ),
-        fetch("gene/mocap/" + filename + "-face.json")
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null),
+        full
+          ? null
+          : fetch("gene/mocap/" + filename + "-face.json")
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null),
       ]);
       if (!a.ok || !b.ok) throw Error("本机没有预置样片，请导入视频或动作 JSON");
       const raw = await b.json();
@@ -667,15 +738,20 @@ async function start() {
         faces.fps === raw.fps &&
         faces.faces?.length === raw.frames.length
       )
-        raw.frames.forEach((f, i) => (f.face = faces.faces[i]));
-      activate(
+        raw.frames.forEach((f, i) => {
+          f.face = faces.faces[i];
+          if (f.face && faces.eyes?.length === raw.frames.length) f.eyes = faces.eyes[i];
+        });
+      await activate(
         raw,
-        "舞蹈 · 右侧全身 30s" + (hd ? " · 4K 源" : " · 480p"),
-        await loadVideo(new Blob([await a.arrayBuffer()], { type: "video/mp4" }))
+        full
+          ? "舞蹈 · 右侧全身 完整版 · 480p"
+          : "舞蹈 · 右侧全身 30s" + (hd ? " · 4K 源" : " · 480p"),
+        await loadVideo(await a.blob())
       );
       sampleName = filename;
       $("turnExample").hidden = $("hipExamples").hidden = false;
-      if (previousTime) seek(previousTime);
+      if (previousTime && previousTime < raw.duration) seek(previousTime);
     } catch (e) {
       fail(e);
     } finally {
@@ -684,6 +760,7 @@ async function start() {
   }
   $("example").onclick = () => example();
   $("exampleHD").onclick = () => example(true);
+  $("exampleFull").onclick = () => example(false, true);
   $("source").onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -691,7 +768,9 @@ async function start() {
     busy(true);
     try {
       replaceVideo(await loadVideo(file));
-      data = fit = null;
+      data = fit = blinks = null;
+      $("chapter").hidden = true;
+      $("blinkStatus").textContent = "";
       time = 0;
       $("credit").hidden = true;
       $("clipName").value = file.name.slice(0, 60);
@@ -740,7 +819,8 @@ async function start() {
           sourceView(c, [0, 0, c.width, c.height], row);
         },
       });
-      activate(raw, $("clipName").value, video);
+      $("cancel").hidden = $("progress").hidden = true;
+      await activate(raw, $("clipName").value, video);
       $("detect").textContent = "重新识别";
     } catch (e) {
       if (fit) seek(time);
@@ -770,6 +850,14 @@ async function start() {
     seek(2.16);
   };
   $("head").onchange = refit;
+  $("blink").onchange = () => show(time, true);
+  $("nextBlink").onclick = () => {
+    const i = blinks.peaks.find((i) => i > previous) ?? blinks.peaks[0];
+    $("shot").value = "face";
+    updateShot();
+    seek(i / data.fps);
+    message("闭眼定位 · " + (blinks.peaks.indexOf(i) + 1) + " / " + blinks.peaks.length);
+  };
   $("nextHand").onclick = () => {
     if (!fit) return;
     const j = handSide(),
@@ -883,7 +971,7 @@ async function start() {
     busy(true);
     try {
       const r = await promise;
-      activate(r.data, String(r.name), null, r.settings);
+      await activate(r.data, String(r.name), null, r.settings);
     } catch (e) {
       fail(e);
     } finally {
@@ -899,7 +987,7 @@ async function start() {
     e.target.value = "";
     if (file)
       restore(
-        file.size > 12000000 ? Promise.reject(Error("动作文件过大")) : file.text().then(JSON.parse)
+        file.size > 96000000 ? Promise.reject(Error("动作文件过大")) : file.text().then(JSON.parse)
       );
   };
   const query = new URLSearchParams(location.search);
@@ -910,7 +998,7 @@ async function start() {
   updateShot();
   if (query.get("hops") === "0") $("hops").checked = false;
   if (query.get("spine") === "legacy") $("spine").value = "legacy";
-  await example(location.hash === "#hd");
+  await example(location.hash === "#hd", location.hash === "#full");
   const at = Number(query.get("t"));
   if (fit && Number.isFinite(at) && at > 0) seek(at);
   await list();

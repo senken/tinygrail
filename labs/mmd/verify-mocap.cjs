@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -13,7 +13,8 @@ async function verify(p) {
       response,
       body: (await response.text())
         .replace("view.mount(root", "window.actor=root;window.surface=surface;view.mount(root")
-        .replace("fit = fitCapture", "fit = window.track = fitCapture"),
+        .replace("fit = fitCapture", "fit = window.track = fitCapture")
+        .replace("fit = await fitLongCapture", "fit = window.track = await fitLongCapture"),
     });
   });
   await p.route("**/mocap-contact.js", async (route) => {
@@ -43,10 +44,41 @@ async function verify(p) {
     return pixel();
   };
   const first = await pixel();
+  // A dropout must not be interpreted as either an eyelid or a wink.
+  const synthetic = await p.evaluate(async () => {
+    const { fitBlinks } = await import("/gene/study/mocap-blink.js");
+    const closed = { eyes: [0.85, 0.85, 0.05, 0.05], face: [0, 0, 0, 1] };
+    const wink = { ...closed, eyes: [0.85, 0.03, 0.05, 0.4] };
+    const profile = { ...closed, face: [0, 0.6, 0, 0.8] };
+    return fitBlinks({
+      fps: 25,
+      frames: [{}, closed, {}, closed, {}, {}, {}, {}, wink, wink, {}, profile, {}, wink, {}],
+    });
+  });
+  assert.deepEqual(synthetic.peaks, [1, 8]);
+  assert.deepEqual(synthetic.track[2], [1, 1]);
+  assert.deepEqual(synthetic.track[8], [1, 0]);
+  for (const i of [0, 4, 5, 6, 7, 10, 11, 12, 13]) assert.deepEqual(synthetic.track[i], [0, 0]);
   // Read the actual head pivot after skinning. A plausible face overlay
   // is not sufficient if the rotation never reaches the rendered model.
   const checkHead = async (hd) => {
     if (!(await p.evaluate(() => window.track.frames.some((f) => f.headMeasured)))) return;
+    if (await p.isEnabled("#nextBlink")) {
+      await seek(1.4);
+      await p.click("#nextBlink");
+      assert.equal(await p.inputValue("#shot"), "face");
+      const peak = +(await p.inputValue("#seek"));
+      assert.ok(peak >= 1.6 && peak <= 1.72);
+      await seek(1.68);
+      const closed = await pixel();
+      assert.match(await p.innerText("#blinkStatus"), /左眼 100%.*右眼 100%/);
+      await p.uncheck("#blink");
+      assert.notEqual(await pixel(), closed);
+      await p.check("#blink");
+      assert.equal(await pixel(), closed);
+      await seek(4.8);
+      assert.match(await p.innerText("#blinkStatus"), /左眼 0%.*右眼 0%/);
+    }
     await p.click("#turnExample");
     assert.equal(await p.inputValue("#shot"), "face");
     const heading = () =>
@@ -291,6 +323,8 @@ async function verify(p) {
   assert.equal(data.settings.spine, true);
   assert.equal(data.settings.hops, true);
   assert.equal(data.settings.head, true);
+  assert.equal(data.settings.blink, true);
+  if (await p.isEnabled("#nextBlink")) assert.equal(data.data.frames[42].eyes.length, 4);
   if (data.data.frames.some((f) => f.face))
     assert.ok(data.data.frames.filter((f) => f.face?.length === 4).length > 600);
   await p.setInputFiles("#import", path);
@@ -579,7 +613,51 @@ async function verify(p) {
       assert.ok(stats.after[key] < stats.before[key], key);
     assert.ok(stats.peak < 45 && stats.maxArm < 90 && stats.locked > 50 && stats.maxSlide < 1e-4);
   }
-  if (process.argv[3] && process.argv[3] !== "--hd") {
+  if (process.argv.includes("--full")) {
+    await p.click("#exampleFull");
+    await p.waitForFunction(
+      () => +document.querySelector("#seek").max > 600 && !document.querySelector("#play").disabled,
+      null,
+      { timeout: 90000 }
+    );
+    console.log(await p.innerText("#info"));
+    assert.equal(await p.getAttribute("#seek", "max"), "605.6");
+    assert.ok(
+      await p.evaluate(() => {
+        const frames = window.track.frames;
+        // The dancer stays back-facing across a transient joint-label swap.
+        return (
+          frames.length === 15140 &&
+          frames.slice(12847, 12859).every((f, i) => {
+            const q = f.rotation;
+            return (
+              1 - 2 * (q.x * q.x + q.y * q.y) < -0.5 && q.angleTo(frames[12846 + i].rotation) < 0.65
+            );
+          })
+        );
+      })
+    );
+    await p.selectOption("#chapter", "540");
+    await p.click("#nextBlink");
+    assert.ok(+(await p.inputValue("#seek")) > 540);
+    const closed = await pixel();
+    await p.uncheck("#blink");
+    assert.notEqual(await pixel(), closed);
+    await p.check("#blink");
+    await seek(593.08);
+    assert.match(await p.innerText("#blinkStatus"), /左眼 100%.*右眼 0%/);
+    await seek(593.2);
+    assert.match(await p.innerText("#blinkStatus"), /左眼 100%.*右眼 100%/);
+    await seek(605.56);
+    assert.match(await p.innerText("#feet"), /脚部不可见/);
+    assert.match(await p.innerText("#time"), /605.56 . 605.60/);
+    await p.click("#example");
+    await p.waitForFunction(
+      () => +document.querySelector("#seek").max === 30 && !document.querySelector("#play").disabled
+    );
+    assert.equal(await p.inputValue("#seek"), "0");
+  }
+  if (process.argv[3] && !process.argv[3].startsWith("--")) {
     await p.setInputFiles("#source", process.argv[3]);
     await p.waitForSelector("#detect:enabled");
     await p.selectOption("#crop", "split");
