@@ -138,19 +138,19 @@ label {
   border-radius: 0;
   background: none;
 }
-#swing label {
+:is(#swing, #response) label {
   display: inline-flex;
   gap: 6px;
   align-items: center;
 }
-#swing output {
+:is(#swing, #response) output {
   min-width: 4ch;
   color: #77e4d0;
 }
 #volume {
   width: 82px;
 }
-#swing button[aria-pressed="true"],
+:is(#swing, #response) button[aria-pressed="true"],
 section.bar button[aria-pressed="true"] {
   border-color: #74e2cf;
   background: #214b59;

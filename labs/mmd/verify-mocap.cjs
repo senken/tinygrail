@@ -223,6 +223,39 @@ async function verify(p) {
     dance.map((v, i) => v / standard[i])
   );
   for (let i = 0; i < 2; i++) assert.ok(standard[i] > 0 && dance[i] > 1.1 * standard[i]);
+  const width = ([tips]) => {
+    const x = tips.filter((_, i) => i % 3 === 0);
+    return Math.max(...x) - Math.min(...x);
+  };
+  const response = async (value) => {
+    await p.click('[data-response="' + value + "," + value + '"]');
+    return points();
+  };
+  const oldTurn = await response(0);
+  const open = await response(100);
+  assert.equal(await p.inputValue("#seek"), "4.68");
+  assert.equal(await p.inputValue("#hairSwing"), "165");
+  assert.equal(await p.inputValue("#clothSwing"), "190");
+  // A uniform translation or lift should not pass as a travelling wave.
+  const lifts = open[1].map((v, i) => v - oldTurn[1][i]).filter((_, i) => i % 3 === 1);
+  const liftRange = Math.max(...lifts) - Math.min(...lifts);
+  console.log(
+    "Rest, original turn, spread, hem lift range",
+    width(rest),
+    width(oldTurn),
+    width(open),
+    liftRange
+  );
+  assert.ok(width(open) > 1.2 * width(oldTurn) && width(open) > 1.1 * width(rest));
+  assert.ok(liftRange > 0.005);
+  await p.locator("#hairSpread").fill("0");
+  const waveOnly = await points();
+  assert.deepEqual(waveOnly[0], oldTurn[0]);
+  assert.deepEqual(waveOnly[1], open[1]);
+  await seek(6.4);
+  const closed = await response(100);
+  assert.ok(Math.abs(width(closed) - width(rest)) < 0.1 * width(rest));
+  await seek(4.68);
   await p.locator("#clothSwing").fill("250");
   assert.equal(await p.inputValue("#hairSwing"), "165");
   assert.equal(await p.locator("[data-swing][aria-pressed=true]").count(), 0);
@@ -302,9 +335,12 @@ async function verify(p) {
   await p.click("#lock");
   await p.locator("#hairSwing").fill("155");
   await p.locator("#clothSwing").fill("215");
+  await p.locator("#hairSpread").fill("125");
+  await p.locator("#hemWave").fill("65");
   await p.click("#store");
   await p.waitForFunction(() => document.querySelector("#saved").options.length === 2);
   await p.click('[data-swing="100,100"]');
+  await p.click('[data-response="0,0"]');
   await p.selectOption("#spine", "legacy");
   await p.selectOption("#saved", { index: 1 });
   await p.waitForFunction(
@@ -312,12 +348,16 @@ async function verify(p) {
   );
   assert.equal(await p.inputValue("#hairSwing"), "155");
   assert.equal(await p.inputValue("#clothSwing"), "215");
+  assert.equal(await p.inputValue("#hairSpread"), "125");
+  assert.equal(await p.inputValue("#hemWave"), "65");
   assert.ok((await change(14.4)) === mid);
   const [out] = await Promise.all([p.waitForEvent("download"), p.click("#export")]);
   const path = await out.path();
   const data = JSON.parse(await require("fs/promises").readFile(path, "utf8"));
   assert.equal(data.settings.hairSwing, 1.55);
   assert.equal(data.settings.clothSwing, 2.15);
+  assert.equal(data.settings.hairSpread, 1.25);
+  assert.equal(data.settings.hemWave, 0.65);
   assert.equal(data.data.frames.length, 750);
   assert.equal(data.data.duration, 30);
   assert.equal(data.settings.contact, true);

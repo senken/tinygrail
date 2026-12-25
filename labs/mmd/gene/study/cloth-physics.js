@@ -77,6 +77,97 @@ function obstacles(root) {
   return { update, restrict, space };
 }
 
+// Extra bending mode of the free edge. Inertia excites the ring at
+// the actual panel normals; a tension wave and rotational lag carry
+// the disturbance around the hem after the waist has stopped turning.
+function hemWaves(nodes, width, apron) {
+  const rim = nodes.slice(-width);
+  const panels = rim.map((n, i) => {
+    const angle = (i * 2 * Math.PI) / width,
+      x = Math.sin(angle),
+      z = Math.cos(angle);
+    const span = nodes[i].rest.y - n.rest.y;
+    const ease = clamp((span - 245) / 75, 0, 1);
+    // Short panels recover sooner. The front carries an additional layer.
+    const mass = (0.78 + 0.44 * ease) * (apron ? 1 + 0.25 * Math.max(0, z) ** 4 : 1);
+    // Broad folds in the cut catch more air on the exposed side.
+    const radius = (k) => {
+      const v = rim[(i + k + width) % width].rest;
+      return Math.hypot(v.x, v.z - 12);
+    };
+    const ridge = clamp((radius(0) - 0.5 * (radius(-3) + radius(3))) / 15, -1, 1);
+    return { x, z, mass, ridge, height: 0, v: 0, next: 0, velocity: 0, target: 0 };
+  });
+  function reset() {
+    for (const p of panels) p.height = p.v = 0;
+  }
+  let flow = 0,
+    damping = 0,
+    restoring = 0;
+  function prepare(rate, options, contacts) {
+    const strength = clamp(options.hemWave ?? 1, 0, 1.5);
+    if (!strength) {
+      reset();
+      return false;
+    }
+    restoring = 0.75 + 0.44 * (options.bend ?? 1);
+    damping = Math.exp(-dt * 7 * options.fabricDrag);
+    flow = clamp(((rate * dt * width) / (2 * Math.PI)) * 0.38, -0.45, 0.45);
+    const turn = Math.min(1, (rate * rate) / 42);
+    for (let i = 0; i < width; i++) {
+      const p = panels[i];
+      const tangent = tmp
+        .subVectors(rim[(i + 1) % width].base, rim[(i + width - 1) % width].base)
+        .normalize();
+      const lag = rim[i].lag;
+      const normalSpeed = clamp((tangent.x * lag.z - tangent.z * lag.x) / dt, -1200, 1200);
+      const clearance = smoothstep(contacts.space(rim[i].base), 0, 48);
+      p.target =
+        (turn * (10 + 32 * p.x * p.x + 28 * p.ridge) + 0.044 * normalSpeed) * strength * clearance;
+    }
+    return true;
+  }
+  function advance() {
+    for (let i = 0; i < width; i++) {
+      const l = (i + width - 1) % width,
+        r = (i + 1) % width;
+      const p = panels[i],
+        a = panels[l],
+        b = panels[r];
+      const upstream = flow > 0 ? a : b;
+      const h = T.MathUtils.lerp(p.height, upstream.height, Math.abs(flow));
+      const v = T.MathUtils.lerp(p.v, upstream.v, Math.abs(flow));
+      const laplace = a.height + b.height - 2 * p.height;
+      const force = 165 * (p.target - restoring * h) + 300 * laplace;
+      p.velocity = (v + (dt * force) / p.mass) * damping;
+      p.next = clamp(h + p.velocity * dt, -22, 54);
+    }
+    let energy = 0;
+    for (const p of panels) {
+      p.v = p.velocity;
+      p.height = p.next;
+      energy = Math.max(energy, (p.v * p.v) / 165, p.height * p.height);
+    }
+    return energy;
+  }
+  function apply() {
+    for (let i = width; i < nodes.length; i++) {
+      const n = nodes[i],
+        p = panels[i % width];
+      const amount = p.height * n.weight * (0.45 + 0.55 * n.weight);
+      // Tilt about the waist rather than stretching the column. The
+      // ordinary surface pass still enforces contact and arc lengths.
+      const waist = nodes[i % width].base;
+      const radius = (n.base.x - waist.x) * p.x + (n.base.z - waist.z) * p.z;
+      const slope = (radius + amount * 0.5) / Math.max(1, waist.y - n.base.y);
+      n.smooth.x += p.x * amount;
+      n.smooth.z += p.z * amount;
+      n.smooth.y += slope * amount;
+    }
+  }
+  return { prepare, advance, apply, reset };
+}
+
 // One periodic grid for the skirt and an open grid for the apron. The first
 // row is fixed. Only the pose target changes during animation.
 function sheet(mesh, closed) {
@@ -304,7 +395,7 @@ function sheet(mesh, closed) {
           );
       }
   }
-  return { nodes, bind, capture, solve, smooth, fit };
+  return { nodes, width, bind, capture, solve, smooth, fit };
 }
 
 function interpolate(out, { a, b, c, d, tx, ty }) {
@@ -408,6 +499,7 @@ export function clothPhysics(root) {
   const apron =
     bib?.visible && bib.geometry.attributes.position.count === 43 * 43 ? sheet(bib, false) : null;
   const grids = apron ? [main, apron] : [main];
+  const waves = hemWaves(main.nodes, main.width, apron);
   const waist = pos.getY(0) * 500;
   const hem = {
     waist,
@@ -462,6 +554,7 @@ export function clothPhysics(root) {
     sample(angle);
     previous.copy(frame);
     lastTime = undefined;
+    waves.reset();
     for (const g of grids)
       for (const n of g.nodes) {
         n.previous.copy(n.base);
@@ -517,12 +610,14 @@ export function clothPhysics(root) {
           );
         n.previous.copy(n.base);
       }
+    const ripple = waves.prepare(yaw / elapsed, options, contacts);
     active = true;
     let energy = 0;
     for (let step = 0; step < steps; step++) {
       if (options.wind) wind.sample(now / 1000 - (steps - 1 - step) * dt);
       energy = 0;
       for (const g of grids) energy = Math.max(energy, g.solve(options, wind, contacts, flare));
+      if (ripple) energy = Math.max(energy, waves.advance());
     }
     if (!options.wind && energy < 0.003) {
       reset(angle);
@@ -533,6 +628,7 @@ export function clothPhysics(root) {
   }
   function render() {
     for (const g of grids) g.smooth();
+    waves.apply();
     for (const s of surfaces) s.render(contacts);
     lineHem(root);
   }

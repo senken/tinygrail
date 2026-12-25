@@ -191,6 +191,20 @@
         >
         <small>播放时实时调整，暂停后可对比同一帧。</small>
       </div>
+      <div class="bar" id="response">
+        <b>转身</b>
+        <button data-response="0,0">原效果</button>
+        <button data-response="100,100">自然</button>
+        <label
+          >后发散开 <input type="range" id="hairSpread" min="0" max="150" step="5" value="100" />
+          <output id="hairSpreadVal" for="hairSpread">100%</output></label
+        >
+        <label
+          >裙摆波动 <input type="range" id="hemWave" min="0" max="150" step="5" value="100" />
+          <output id="hemWaveVal" for="hemWave">100%</output></label
+        >
+        <small>调到 0% 保留原有摆动。</small>
+      </div>
       <div class="bar">
         <b>动作库</b
         ><input id="clipName" aria-label="动作名" maxlength="60" placeholder="动作名称" /><button

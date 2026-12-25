@@ -63,7 +63,26 @@ function bind(mesh) {
   // Leave room for the extended dance range even when the lock
   // swings out of its original bounding sphere.
   mesh.geometry.boundingSphere.radius += limit * 1.6 + 60;
-  return { nodes, rows, attrs, local, thick, gain, limit, frequency, length };
+  const chain = { nodes, rows, attrs, local, thick, gain, limit, frequency, length };
+  // Use the trailing part of the fitted centreline, rather than the
+  // very last point (which may curl back across a neighbouring lock).
+  if (length > 600 && nodes[count].rest.z < 0) {
+    const mid = nodes[Math.round(count * 0.75)].rest;
+    const side = clamp((mid.x * 0.7 + nodes[count].rest.x * 0.3) / 360, -1, 1);
+    const outer = smoothstep(length, 840, 1290);
+    chain.fan = {
+      direction: new V(
+        side * (1.25 - 0.25 * Math.abs(side)),
+        0.18 + 0.19 * Math.abs(side),
+        -0.55 + 0.45 * Math.abs(side)
+      ),
+      response: 19 - 7 * outer + 3 * Math.abs(side),
+      freedom: 0.56 + 0.37 * outer + 0.19 * Math.abs(side),
+      amount: 0,
+      speed: 0,
+    };
+  }
+  return chain;
 }
 
 const dir = new V(),
@@ -151,7 +170,46 @@ function collide(n, capsules) {
   }
 }
 
-function integrate(chain, relative, options, capsules, wind, spin) {
+// Match nearby locks at comparable heights. Only resist closing the
+// gap; overlapping tips in the original style are deliberately allowed.
+function bundleLinks(chains) {
+  const links = [];
+  const locks = chains.filter(chain=>chain.fan);
+  for (const [i, a] of locks.entries()) {
+      for (const b of locks.slice(i + 1)) {
+          for (const n of a.nodes) {
+            if (n.weight < 0.15) continue;
+            let best = 135 ** 2,
+              match;
+            for (const m of b.nodes) {
+              if (m.weight < 0.15) continue;
+              const d = n.rest.distanceToSquared(m.rest);
+              if (d < best) {
+                best = d;
+                match = m;
+              }
+            }
+            if (!match || best < 20 ** 2) continue;
+            const axis = n.rest.clone().sub(match.rest).normalize();
+            links.push({ a: n, b: match, axis, span: Math.sqrt(best) });
+          }
+        }
+    }
+  return links;
+}
+
+function spreadLocks(links, strength) {
+  for (const { a, b, axis, span } of links) {
+    const gap = diff.subVectors(a.p, b.p).dot(axis);
+    const closing = 0.72 * span - gap;
+    if (closing <= 0) continue;
+    const push = Math.min(closing, 35) * strength * dt * 170;
+    a.v.addScaledVector(axis, push * a.weight);
+    b.v.addScaledVector(axis, -push * b.weight);
+  }
+}
+
+function integrate(chain, relative, options, capsules, wind, spin, spread) {
   const { nodes, gain, limit, frequency, length } = chain;
   // Linearized pendulum around the already gravity-shaped rest curve.
   // Allow the loose lengths to trail a turn without throwing the
@@ -160,10 +218,23 @@ function integrate(chain, relative, options, capsules, wind, spin) {
   const travel = limit * (1 + 0.4 * extra);
   const spring = (frequency ** 2 * options.stiffness + 2200 / length) / (1 + 0.32 * extra);
   const damping = Math.exp(-options.drag * Math.sqrt(spring) * dt);
+  // A damped radial response to angular speed squared, with a different
+  // opening and recovery time for each length and layer.
+  const fan = chain.fan;
+  let open = 0;
+  if (fan) {
+    const rate = fan.response;
+    const target = smoothstep(spin, 1.8, 24) * spread * fan.freedom;
+    if (!spread) fan.speed = fan.amount = 0;
+    fan.speed += dt * (rate * rate * (target - fan.amount) - 1.6 * rate * fan.speed);
+    fan.amount = clamp(fan.amount + dt * fan.speed, 0, 1.35);
+    open = fan.amount;
+  }
   for (const n of nodes) {
     if (!n.weight) continue;
     diff.copy(n.p).applyMatrix4(relative).sub(n.p);
     n.v.multiplyScalar(damping).addScaledVector(tmp.subVectors(n.rest, n.p), spring * dt);
+    if (open) n.v.addScaledVector(fan.direction, dt * spring * open * travel * n.weight);
     if (extra > 0 && spin) {
       const force = dt * n.weight * gain * extra * spin;
       n.v.x += n.rest.x * force;
@@ -172,7 +243,7 @@ function integrate(chain, relative, options, capsules, wind, spin) {
     if (options.wind) wind.apply(n.v, n.rest, n.weight, dt * 15000 * gain);
     n.p
       .addScaledVector(n.v, dt)
-      .addScaledVector(diff, gain * options.inertia * n.weight * (1 + extra));
+      .addScaledVector(diff, gain * options.inertia * n.weight * (1 + extra) * (1 - 0.5 * open));
     n.delta.subVectors(n.p, n.rest);
   }
   // Smooth adjacent displacement, not curvature in the original design.
@@ -188,7 +259,21 @@ function integrate(chain, relative, options, capsules, wind, spin) {
         0.18
       );
   }
-  for (let pass = 0; pass < 3; pass++) {
+  // Spend extra iterations only where a sharp turn or a contact
+  // leaves a long lock visibly stretched after the regular passes.
+  for (let pass = 0; pass < 10; pass++) {
+    if (pass >= 3) {
+      if (!fan || !spread) break;
+      let stretched = false;
+      for (let i = 1; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (n.p.distanceToSquared(nodes[i - 1].p) > (1.045 * n.span) ** 2) {
+          stretched = true;
+          break;
+        }
+      }
+      if (!stretched) break;
+    }
     for (let i = 1; i < nodes.length; i++) {
       const n = nodes[i],
         a = nodes[i - 1];
@@ -202,6 +287,16 @@ function integrate(chain, relative, options, capsules, wind, spin) {
     // previous node for the next segment can undo its collision response.
     for (const n of nodes) {
       if (!n.weight) continue;
+      // Reserve part of the travel for spreading. Otherwise all locks
+      // hit the same lateral stop on the first fast frame of a turn.
+      if (open) {
+        const reach = travel * n.weight;
+        const center = tmp.copy(n.rest).addScaledVector(fan.direction, reach * open * 0.68);
+        n.p
+          .sub(center)
+          .clampLength(0, reach * (1 - 0.52 * open))
+          .add(center);
+      }
       if (options.collisions) collide(n, capsules);
       n.p
         .sub(n.rest)
@@ -234,6 +329,7 @@ export function hairPhysics(root) {
     }
   });
   if (!chains.length) return;
+  const links = bundleLinks(chains);
   const current = new T.Matrix4(),
     previous = new T.Matrix4(),
     relative = new T.Matrix4();
@@ -250,7 +346,8 @@ export function hairPhysics(root) {
     previous.copy(current);
     lastTime = undefined;
     if (active)
-      for (const { nodes, attrs } of chains) {
+      for (const { nodes, attrs, fan } of chains) {
+        if (fan) fan.speed = fan.amount = 0;
         for (const n of nodes) {
           n.p.copy(n.rest);
           n.v.setScalar(0);
@@ -279,6 +376,7 @@ export function hairPhysics(root) {
     previous.copy(current);
     const yaw = Math.atan2(relative.elements[8], relative.elements[10]);
     const spin = Math.min(64, (yaw / elapsed) ** 2) * options.inertia * 0.55;
+    const spread = clamp(options.hairSpread ?? 1, 0, 1.5);
     // The shortest rotation is continuous across -180°/+180°. Interpolating
     // matrix entries directly would shrink the sheet during a fast flick.
     tmp.setFromMatrixPosition(relative).divideScalar(steps);
@@ -289,8 +387,12 @@ export function hairPhysics(root) {
     for (let s = 0; s < steps; s++) {
       energy = 0;
       if (options.wind) wind.sample(now / 1000 - (steps - 1 - s) * dt);
+      if (spread) spreadLocks(links, spread);
       for (const chain of chains)
-        energy = Math.max(energy, integrate(chain, relative, options, capsules, wind, spin));
+        energy = Math.max(
+          energy,
+          integrate(chain, relative, options, capsules, wind, spin, spread)
+        );
     }
     if (!options.wind && energy < 0.01) {
       reset(angle);

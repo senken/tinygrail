@@ -317,6 +317,8 @@ async function character() {
         const clothMotion = $("clothMotion").checked && !!cloth;
         dynamics.hairSwing = +$("hairSwing").value / 100;
         dynamics.clothSwing = +$("clothSwing").value / 100;
+        dynamics.hairSpread = +$("hairSpread").value / 100;
+        dynamics.hemWave = +$("hemWave").value / 100;
         const state = pose(
           {
             pose: "capture",
@@ -464,17 +466,22 @@ async function start() {
     clothMotion: $("clothMotion").checked,
     hairSwing: +$("hairSwing").value / 100,
     clothSwing: +$("clothSwing").value / 100,
+    hairSpread: +$("hairSpread").value / 100,
+    hemWave: +$("hemWave").value / 100,
     travel: $("travel").checked,
   });
-  const swingIds = ["hairSwing", "clothSwing"];
+  const presets = { swing: ["hairSwing", "clothSwing"], response: ["hairSpread", "hemWave"] };
+  const physicsIds = Object.values(presets).flat();
   function updateSwing() {
-    for (const id of swingIds) {
+    for (const id of physicsIds) {
       $(id + "Val").textContent = $(id).value + "%";
-      $(id).disabled = !$(id === "hairSwing" ? "hairMotion" : "clothMotion").checked;
+      $(id).disabled = !$(id.startsWith("hair") ? "hairMotion" : "clothMotion").checked;
     }
-    const current = swingIds.map((id) => $(id).value).join(",");
-    for (const el of document.querySelectorAll("[data-swing]"))
-      el.setAttribute("aria-pressed", String(el.dataset.swing === current));
+    for (const [name, ids] of Object.entries(presets)) {
+      const current = ids.map((id) => $(id).value).join(",");
+      for (const el of document.querySelectorAll("[data-" + name + "]"))
+        el.setAttribute("aria-pressed", String(el.dataset[name] === current));
+    }
   }
   function busy(on) {
     for (const e of document.querySelectorAll("button,select,input"))
@@ -716,7 +723,7 @@ async function start() {
         $(id).value = settings[key] * 100;
         $(id + "Val").textContent = $(id).value + "%";
       }
-      for (const id of swingIds)
+      for (const id of physicsIds)
         $(id).value = Number.isFinite(settings[id]) ? settings[id] * 100 : $(id).defaultValue;
       for (const id of ["lock", "travel", "fast"]) $(id).checked = !!settings[id];
       for (const id of ["roll", "joint", "hairMotion", "clothMotion", "digits", "contact"])
@@ -998,17 +1005,18 @@ async function start() {
       model.draw(fit.sample(i / data.fps), 0, false, data.fps, false);
     show(time, true);
   }
-  for (const id of swingIds) {
+  for (const id of physicsIds) {
     $(id).oninput = updateSwing;
     $(id).onchange = previewSwing;
   }
-  for (const el of document.querySelectorAll("[data-swing]"))
-    el.onclick = () => {
-      const values = el.dataset.swing.split(",");
-      swingIds.forEach((id, i) => ($(id).value = values[i]));
-      updateSwing();
-      previewSwing();
-    };
+  for (const [name, ids] of Object.entries(presets))
+    for (const el of document.querySelectorAll("[data-" + name + "]"))
+      el.onclick = () => {
+        const values = el.dataset[name].split(",");
+        ids.forEach((id, i) => ($(id).value = values[i]));
+        updateSwing();
+        previewSwing();
+      };
   for (const id of ["hairMotion", "clothMotion"])
     $(id).onchange = () => {
       updateSwing();
