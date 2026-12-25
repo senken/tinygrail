@@ -60,7 +60,9 @@ function bind(mesh) {
     return { attr, base: attr.array.slice() };
   });
   mesh.geometry.computeBoundingSphere();
-  mesh.geometry.boundingSphere.radius += limit + 60;
+  // Leave room for the extended dance range even when the lock
+  // swings out of its original bounding sphere.
+  mesh.geometry.boundingSphere.radius += limit * 1.6 + 60;
   return { nodes, rows, attrs, local, thick, gain, limit, frequency, length };
 }
 
@@ -149,17 +151,28 @@ function collide(n, capsules) {
   }
 }
 
-function integrate(chain, relative, options, capsules, wind) {
+function integrate(chain, relative, options, capsules, wind, spin) {
   const { nodes, gain, limit, frequency, length } = chain;
   // Linearized pendulum around the already gravity-shaped rest curve.
-  const spring = frequency ** 2 * options.stiffness + 2200 / length;
+  // Allow the loose lengths to trail a turn without throwing the
+  // fringe across the eyes. At 100% retain the original response.
+  const extra = (clamp(options.hairSwing ?? 1, 0.5, 2.5) - 1) * smoothstep(gain, 0.14, 0.8);
+  const travel = limit * (1 + 0.4 * extra);
+  const spring = (frequency ** 2 * options.stiffness + 2200 / length) / (1 + 0.32 * extra);
   const damping = Math.exp(-options.drag * Math.sqrt(spring) * dt);
   for (const n of nodes) {
     if (!n.weight) continue;
     diff.copy(n.p).applyMatrix4(relative).sub(n.p);
     n.v.multiplyScalar(damping).addScaledVector(tmp.subVectors(n.rest, n.p), spring * dt);
+    if (extra > 0 && spin) {
+      const force = dt * n.weight * gain * extra * spin;
+      n.v.x += n.rest.x * force;
+      n.v.z += n.rest.z * force;
+    }
     if (options.wind) wind.apply(n.v, n.rest, n.weight, dt * 15000 * gain);
-    n.p.addScaledVector(n.v, dt).addScaledVector(diff, gain * options.inertia * n.weight);
+    n.p
+      .addScaledVector(n.v, dt)
+      .addScaledVector(diff, gain * options.inertia * n.weight * (1 + extra));
     n.delta.subVectors(n.p, n.rest);
   }
   // Smooth adjacent displacement, not curvature in the original design.
@@ -192,7 +205,7 @@ function integrate(chain, relative, options, capsules, wind) {
       if (options.collisions) collide(n, capsules);
       n.p
         .sub(n.rest)
-        .clampLength(0, limit * n.weight)
+        .clampLength(0, travel * n.weight)
         .add(n.rest);
     }
   }
@@ -203,7 +216,7 @@ function integrate(chain, relative, options, capsules, wind) {
     diff.subVectors(n.p, n.rest);
     n.v
       .addScaledVector(tmp.subVectors(diff, n.delta), 0.25 / dt)
-      .clampLength(0, limit * frequency * 1.6);
+      .clampLength(0, travel * frequency * 1.6);
     energy = Math.max(energy, diff.lengthSq(), n.v.lengthSq() / spring);
   }
   return energy;
@@ -264,6 +277,8 @@ export function hairPhysics(root) {
     if (options.wind) wind.orient(relative, options);
     relative.multiply(previous);
     previous.copy(current);
+    const yaw = Math.atan2(relative.elements[8], relative.elements[10]);
+    const spin = Math.min(64, (yaw / elapsed) ** 2) * options.inertia * 0.55;
     // The shortest rotation is continuous across -180°/+180°. Interpolating
     // matrix entries directly would shrink the sheet during a fast flick.
     tmp.setFromMatrixPosition(relative).divideScalar(steps);
@@ -275,7 +290,7 @@ export function hairPhysics(root) {
       energy = 0;
       if (options.wind) wind.sample(now / 1000 - (steps - 1 - s) * dt);
       for (const chain of chains)
-        energy = Math.max(energy, integrate(chain, relative, options, capsules, wind));
+        energy = Math.max(energy, integrate(chain, relative, options, capsules, wind, spin));
     }
     if (!options.wind && energy < 0.01) {
       reset(angle);

@@ -5,6 +5,15 @@ const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
 async function verify(p) {
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
+  // Compare actual local tip and hem displacement with the same
+  // skinned pose, excluding root travel and camera movement.
+  await p.route("**/mocap.js", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: (await response.text()).replace("view.mount(root", "window.actor=root;view.mount(root"),
+    });
+  });
   await p.goto(origin + "/gene/study/action.html");
   await p.waitForSelector("#saveStep:enabled");
   await p.click('a[href$="mocap.html"]');
@@ -25,6 +34,41 @@ async function verify(p) {
     return pixel();
   };
   const first = await pixel();
+  assert.equal(await p.inputValue("#hairSwing"), "165");
+  assert.equal(await p.inputValue("#clothSwing"), "190");
+  await seek(4.68);
+  const points = () =>
+    p.evaluate(() => {
+      const tips = [],
+        hem = [];
+      actor.traverseVisible((m) => {
+        const pos = m.geometry?.attributes.position;
+        if (m.name === "Skirt") {
+          hem.push(...pos.array.slice(-181 * 3));
+        } else if (m.geometry?.attributes.hairFlow && m.name.includes("后发外层")) {
+          const tip = ((pos.count - 2) / 24) * 13 + 6;
+          tips.push(pos.getX(tip), pos.getY(tip), pos.getZ(tip));
+        }
+      });
+      return [tips, hem];
+    });
+  const rest = await points();
+  const amplitude = async (preset) => {
+    await p.click('[data-swing="' + preset + '"]');
+    assert.equal(await p.inputValue("#seek"), "4.68");
+    return (await points()).map((a, k) => Math.hypot(...a.map((v, i) => v - rest[k][i])));
+  };
+  const standard = await amplitude("100,100"),
+    dance = await amplitude("165,190");
+  console.log(
+    "Swing ratios",
+    dance.map((v, i) => v / standard[i])
+  );
+  for (let i = 0; i < 2; i++) assert.ok(standard[i] > 0 && dance[i] > 1.1 * standard[i]);
+  await p.locator("#clothSwing").fill("250");
+  assert.equal(await p.inputValue("#hairSwing"), "165");
+  assert.equal(await p.locator("[data-swing][aria-pressed=true]").count(), 0);
+  await p.click('[data-swing="165,190"]');
   const mid = await change(14.4);
   assert.ok(mid !== first);
   if (process.argv.includes("--hd")) {
@@ -95,16 +139,23 @@ async function verify(p) {
   await p.click("#play");
   await p.click("#lock");
   await p.click("#lock");
+  await p.locator("#hairSwing").fill("155");
+  await p.locator("#clothSwing").fill("215");
   await p.click("#store");
   await p.waitForFunction(() => document.querySelector("#saved").options.length === 2);
+  await p.click('[data-swing="100,100"]');
   await p.selectOption("#saved", { index: 1 });
   await p.waitForFunction(
     () => document.querySelector("#detect").disabled && !document.querySelector("#play").disabled
   );
+  assert.equal(await p.inputValue("#hairSwing"), "155");
+  assert.equal(await p.inputValue("#clothSwing"), "215");
   assert.ok((await change(14.4)) === mid);
   const [out] = await Promise.all([p.waitForEvent("download"), p.click("#export")]);
   const path = await out.path();
   const data = JSON.parse(await require("fs/promises").readFile(path, "utf8"));
+  assert.equal(data.settings.hairSwing, 1.55);
+  assert.equal(data.settings.clothSwing, 2.15);
   assert.equal(data.data.frames.length, 750);
   assert.equal(data.data.duration, 30);
   await p.setInputFiles("#import", path);

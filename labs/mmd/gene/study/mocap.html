@@ -127,6 +127,21 @@
         <label><input type="checkbox" id="clothMotion" checked /> 裙摆物理</label>
         <small id="physics"></small>
       </div>
+      <div class="bar" id="swing">
+        <b>摆幅</b>
+        <button data-swing="100,100">标准</button>
+        <button data-swing="165,190">舞蹈</button>
+        <button data-swing="210,235">加强</button>
+        <label
+          >头发 <input type="range" id="hairSwing" min="50" max="250" step="5" value="165" />
+          <output id="hairSwingVal" for="hairSwing">165%</output></label
+        >
+        <label
+          >裙摆 <input type="range" id="clothSwing" min="50" max="250" step="5" value="190" />
+          <output id="clothSwingVal" for="clothSwing">190%</output></label
+        >
+        <small>播放时实时调整，暂停后可对比同一帧。</small>
+      </div>
       <div class="bar">
         <b>动作库</b
         ><input id="clipName" aria-label="动作名" maxlength="60" placeholder="动作名称" /><button

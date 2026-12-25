@@ -237,16 +237,18 @@ async function character() {
     invalidate() {
       last = undefined;
     },
-    draw(sample, angle, playing, fps) {
+    draw(sample, angle, playing, fps, render = true) {
       // Use clip time, not the browser clock. Redrawing a paused frame or
       // orbiting the camera must not inject velocity into the simulation.
       if (last !== sample.index) {
         const simulate =
           last !== undefined &&
           sample.index > last &&
-          sample.index - last <= Math.max(1, fps * 0.15);
+          sample.index - last <= Math.max(1, fps * (playing ? 0.3 : 0.15));
         const hairMotion = $("hairMotion").checked && !!hair;
         const clothMotion = $("clothMotion").checked && !!cloth;
+        dynamics.hairSwing = +$("hairSwing").value / 100;
+        dynamics.clothSwing = +$("clothSwing").value / 100;
         const state = pose(
           {
             pose: "capture",
@@ -276,7 +278,7 @@ async function character() {
             .join(" · ") || "骨骼跟随";
         last = sample.index;
       }
-      view.draw(angle, $("shot").value);
+      if (render) view.draw(angle, $("shot").value);
     },
   };
 }
@@ -364,13 +366,26 @@ async function start() {
     joint: $("joint").checked,
     hairMotion: $("hairMotion").checked,
     clothMotion: $("clothMotion").checked,
+    hairSwing: +$("hairSwing").value / 100,
+    clothSwing: +$("clothSwing").value / 100,
     travel: $("travel").checked,
   });
+  const swingIds = ["hairSwing", "clothSwing"];
+  function updateSwing() {
+    for (const id of swingIds) {
+      $(id + "Val").textContent = $(id).value + "%";
+      $(id).disabled = !$(id === "hairSwing" ? "hairMotion" : "clothMotion").checked;
+    }
+    const current = swingIds.map((id) => $(id).value).join(",");
+    for (const el of document.querySelectorAll("[data-swing]"))
+      el.setAttribute("aria-pressed", String(el.dataset.swing === current));
+  }
   function busy(on) {
     for (const e of document.querySelectorAll("button,select,input"))
       if (e.id !== "cancel") e.disabled = on;
     if (!on) {
       model.availability();
+      updateSwing();
       $("nextHand").disabled = !fit || !fit.frames.some((f) => f.matched.some(Boolean));
       $("roll").disabled = !$("lock").checked;
       $("detect").disabled = !video;
@@ -486,6 +501,8 @@ async function start() {
         $(id).value = settings[key] * 100;
         $(id + "Val").textContent = $(id).value + "%";
       }
+      for (const id of swingIds)
+        $(id).value = Number.isFinite(settings[id]) ? settings[id] * 100 : $(id).defaultValue;
       for (const id of ["lock", "travel", "fast"]) $(id).checked = !!settings[id];
       for (const id of ["roll", "joint", "hairMotion", "clothMotion", "digits"])
         $(id).checked = settings[id] !== false;
@@ -652,8 +669,31 @@ async function start() {
     $(id).onchange = refit;
   }
   for (const id of ["lock", "travel", "fast", "roll", "joint", "digits"]) $(id).onchange = refit;
+  // During playback the next sample reads the new range without
+  // dropping velocity. When paused, replay a short lead-in in clip
+  // time so both settings can be compared on exactly the same pose.
+  function previewSwing() {
+    if (playing || !fit || previous < 0) return;
+    model.invalidate();
+    const start = Math.max(0, previous - Math.ceil(data.fps * 0.4));
+    for (let i = start; i < previous; i++)
+      model.draw(fit.sample(i / data.fps), 0, false, data.fps, false);
+    show(time, true);
+  }
+  for (const id of swingIds) {
+    $(id).oninput = updateSwing;
+    $(id).onchange = previewSwing;
+  }
+  for (const el of document.querySelectorAll("[data-swing]"))
+    el.onclick = () => {
+      const values = el.dataset.swing.split(",");
+      swingIds.forEach((id, i) => ($(id).value = values[i]));
+      updateSwing();
+      previewSwing();
+    };
   for (const id of ["hairMotion", "clothMotion"])
     $(id).onchange = () => {
+      updateSwing();
       model.invalidate();
       show(time, true);
     };

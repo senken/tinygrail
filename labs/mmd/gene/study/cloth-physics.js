@@ -222,8 +222,10 @@ function sheet(mesh, closed) {
       ty,
     };
   }
-  function solve(options, wind, contacts) {
-    const spring = (closed ? 110 : 165) * options.fabric;
+  function solve(options, wind, contacts, flare) {
+    const extra = clamp(options.clothSwing ?? 1, 0.5, 2.5) - 1;
+    const spring = ((closed ? 110 : 165) * options.fabric) / (1 + 0.25 * extra);
+    const travel = (closed ? 65 : 32) * (1 + 0.35 * extra);
     // Dampen short waves by restoring the curvature of the fitted pose.
     // Read last step's offsets so this stays independent of sweep order.
     if (closed) bendGrid("offset", "v", dt * 180 * (options.bend ?? 1));
@@ -232,6 +234,11 @@ function sheet(mesh, closed) {
       n.p.copy(n.base);
       if (!n.weight) continue;
       n.v.multiplyScalar(damping).addScaledVector(n.offset, -spring * dt);
+      if (closed && flare) {
+        const force = dt * n.weight * flare;
+        n.v.x += n.base.x * force;
+        n.v.z += n.base.z * force;
+      }
       if (options.wind) {
         wind.apply(n.v, n.base, n.weight, dt * (closed ? 7100 : 4500), scale);
         // Slipstream lifts the free edge. The fitted bell already includes
@@ -256,7 +263,7 @@ function sheet(mesh, closed) {
       for (const n of nodes) {
         if (!n.weight) continue;
         const d = delta.subVectors(n.p, n.base);
-        d.clampLength(0, n.weight * (closed ? 65 : 32));
+        d.clampLength(0, n.weight * travel);
         if (!closed) {
           d.x = clamp(d.x, -15 * n.weight, 15 * n.weight);
           d.z = Math.max(0, d.z);
@@ -492,13 +499,22 @@ export function clothPhysics(root) {
     if (options.wind) wind.orient(relative, options);
     relative.multiply(previous);
     previous.copy(frame);
+    // Scale the motion of the belt, not the static fit over the legs.
+    // The apron already rides the skirt, so only amplify its flutter a little.
+    const swing = clamp(options.clothSwing ?? 1, 0.5, 2.5);
+    // The fabric fans out with angular speed squared. Cap the speed
+    // so a dropped frame or a bad tracking sample cannot kick the hem.
+    const yaw = Math.atan2(relative.elements[8], relative.elements[10]);
+    const flare = Math.min(64, (yaw / elapsed) ** 2) * Math.max(0, swing - 1) * 0.7;
     for (const g of grids)
       for (const n of g.nodes) {
         n.lag
           .copy(n.previous)
           .applyMatrix4(relative)
           .sub(n.base)
-          .multiplyScalar((n.weight * (g === main ? 0.62 : 0.27)) / steps);
+          .multiplyScalar(
+            (n.weight * (g === main ? 0.62 * swing : 0.27 * Math.sqrt(swing))) / steps
+          );
         n.previous.copy(n.base);
       }
     active = true;
@@ -506,7 +522,7 @@ export function clothPhysics(root) {
     for (let step = 0; step < steps; step++) {
       if (options.wind) wind.sample(now / 1000 - (steps - 1 - step) * dt);
       energy = 0;
-      for (const g of grids) energy = Math.max(energy, g.solve(options, wind, contacts));
+      for (const g of grids) energy = Math.max(energy, g.solve(options, wind, contacts, flare));
     }
     if (!options.wind && energy < 0.003) {
       reset(angle);
