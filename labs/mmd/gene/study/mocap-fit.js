@@ -1,5 +1,6 @@
 import { Vector3 as V, Quaternion as Q, Matrix4 as M, MathUtils } from "three";
 import { anchors, elbowSweep } from "./rig.js";
+import { prepareHands, constrainHands } from "./mocap-contact.js";
 import { solveBody } from "./mocap-ik.js";
 import { plantFeet } from "./mocap-support.js";
 import { fitHands } from "./mocap-hands.js";
@@ -272,7 +273,7 @@ function legPose(a, leg, frame, q) {
   else if (leg.planted) foot.slerp(inverse.multiply(leg.planted), leg.lock);
   q[a.name + "足首"] = shin.invert().multiply(foot);
 }
-export function fitCapture(data, params, binding, options) {
+export function fitCapture(data, params, binding, options, surface) {
   const joints = anchors(params),
     sides = joints.sides;
   const pivot = mid(sides[0].hip, sides[1].hip);
@@ -443,6 +444,7 @@ export function fitCapture(data, params, binding, options) {
         })
     );
   }
+  if (surface && options.contact !== false) prepareHands(frames, data, joints, binding);
   // Suppress isolated palm flips in a fast turn. Bound both directions
   // so a one-frame outlier cannot drag the remainder of a hand track.
   if (options.digits !== false)
@@ -456,6 +458,8 @@ export function fitCapture(data, params, binding, options) {
         }
       }
     }
+  // Resolve contacts against the final palm orientation used by the renderer.
+  if (surface && options.contact !== false) constrainHands(frames, data, joints, surface, chain);
   const mix = (a, b, t) =>
     Object.fromEntries(Object.keys(a).map((k) => [k, a[k].clone().slerp(b[k], t)]));
   function sample(time) {

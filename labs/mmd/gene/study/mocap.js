@@ -5,6 +5,7 @@ import { fingers } from "./preset-body.js";
 import { animateBody } from "./rig.js";
 import { hairPhysics } from "./hair-physics.js";
 import { clothPhysics } from "./cloth-physics.js";
+import { contactGeometry } from "./mocap-contact.js";
 import { fitCapture } from "./mocap-fit.js";
 import { loadVideo, detectVideo, region, matchHands } from "./mocap-detect.js";
 
@@ -121,7 +122,12 @@ function skeleton(frame, angle) {
   const side = handSide();
   const measured = frame.matched?.[side];
   $("handStatus").textContent = frame.handStatus
-    .map((t, j) => (j ? "左手" : "右手") + " · " + ($("digits").checked ? t : "关闭"))
+    .map(
+      (t, j) =>
+        (j ? "左手" : "右手") +
+        " · " +
+        (frame.waist?.[j] > 0.5 ? "扶腰推断" : $("digits").checked ? t : "关闭")
+    )
     .join("　");
   if (side >= 0 && measured) {
     const pts = measured.map((p) => [
@@ -199,6 +205,7 @@ async function character() {
   const view = viewer($("dancer")),
     binding = await fingers(),
     params = r[2]?.params;
+  const surface = contactGeometry(root, params, binding);
   const pose = animateBody(root, params, binding),
     cloth = clothPhysics(root),
     hair = hairPhysics(root);
@@ -233,6 +240,7 @@ async function character() {
   return {
     params,
     binding,
+    surface,
     availability,
     invalidate() {
       last = undefined;
@@ -362,6 +370,7 @@ async function start() {
     lock: $("lock").checked,
     fast: $("fast").checked,
     digits: $("digits").checked,
+    contact: $("contact").checked,
     roll: $("roll").checked,
     joint: $("joint").checked,
     hairMotion: $("hairMotion").checked,
@@ -488,7 +497,7 @@ async function start() {
     if (!data) return;
     stop();
     model.invalidate();
-    fit = fitCapture(data, model.params, model.binding, options());
+    fit = fitCapture(data, model.params, model.binding, options(), model.surface);
     show(time, true);
   }
   function activate(raw, name, source, settings) {
@@ -504,7 +513,7 @@ async function start() {
       for (const id of swingIds)
         $(id).value = Number.isFinite(settings[id]) ? settings[id] * 100 : $(id).defaultValue;
       for (const id of ["lock", "travel", "fast"]) $(id).checked = !!settings[id];
-      for (const id of ["roll", "joint", "hairMotion", "clothMotion", "digits"])
+      for (const id of ["roll", "joint", "hairMotion", "clothMotion", "digits", "contact"])
         $(id).checked = settings[id] !== false;
       model.availability();
     }
@@ -668,7 +677,8 @@ async function start() {
     $(id).oninput = () => ($(id + "Val").textContent = $(id).value + "%");
     $(id).onchange = refit;
   }
-  for (const id of ["lock", "travel", "fast", "roll", "joint", "digits"]) $(id).onchange = refit;
+  for (const id of ["lock", "travel", "fast", "roll", "joint", "digits", "contact"])
+    $(id).onchange = refit;
   // During playback the next sample reads the new range without
   // dropping velocity. When paused, replay a short lead-in in clip
   // time so both settings can be compared on exactly the same pose.

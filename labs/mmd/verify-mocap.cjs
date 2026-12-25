@@ -34,6 +34,37 @@ async function verify(p) {
     return pixel();
   };
   const first = await pixel();
+  // Inspect the rendered hand, not just the IK target: the wrist can be
+  // outside the dress while the fingers still cut through the apron.
+  const palmCenter = () =>
+    p.evaluate(() => {
+      const pos = actor.getObjectByName("VRoidHands").geometry.attributes.position;
+      let x = 0,
+        z = 0,
+        count = 0;
+      for (let i = 0; i < pos.count; i++)
+        if (pos.getX(i) > 0) {
+          x += pos.getX(i);
+          z += pos.getZ(i);
+          count++;
+        }
+      return [(x * 500) / count, (z * 500) / count];
+    });
+  const checkWaist = async () => {
+    await seek(0);
+    assert.match(await p.innerText("#handStatus"), /左手 · 扶腰推断/);
+    const [x, z] = await palmCenter();
+    await p.uncheck("#contact");
+    const [ox, oz] = await palmCenter();
+    assert.ok(x > ox + 20 && z < oz - 15, "palm stays in front of apron");
+    await p.check("#contact");
+    assert.deepEqual(await palmCenter(), [x, z]);
+    await seek(1.24);
+    assert.doesNotMatch(await p.innerText("#handStatus"), /扶腰/);
+    await seek(10.8);
+    assert.match(await p.innerText("#handStatus"), /左手 · 扶腰推断/);
+  };
+  await checkWaist();
   assert.equal(await p.inputValue("#hairSwing"), "165");
   assert.equal(await p.inputValue("#clothSwing"), "190");
   await seek(4.68);
@@ -80,6 +111,8 @@ async function verify(p) {
     );
     assert.equal(await p.inputValue("#seek"), "14.4");
     assert.ok((await pixel()) !== mid);
+    await checkWaist();
+    await seek(14.4);
     await p.click("#example");
     await p.waitForFunction(
       () =>
@@ -158,6 +191,7 @@ async function verify(p) {
   assert.equal(data.settings.clothSwing, 2.15);
   assert.equal(data.data.frames.length, 750);
   assert.equal(data.data.duration, 30);
+  assert.equal(data.settings.contact, true);
   await p.setInputFiles("#import", path);
   await p.waitForFunction(() => +document.querySelector("#seek").value === 0);
   assert.ok((await pixel()) === first);

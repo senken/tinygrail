@@ -349,7 +349,7 @@ function weights(mesh, joints) {
   });
 }
 
-function fingerRig(binding, joints) {
+export function fingerRig(binding, joints) {
   const transforms = new Map();
   const digit = new Map();
   for (const bone of binding.bones) {
