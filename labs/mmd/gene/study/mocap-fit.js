@@ -3,6 +3,7 @@ import { anchors, elbowSweep } from "./rig.js";
 import { prepareHands, constrainHands } from "./mocap-contact.js";
 import { solveSpine, spinePose } from "./spine.js";
 import { solveBody } from "./mocap-ik.js";
+import { planHops, applyFlight } from "./mocap-jump.js";
 import { plantFeet } from "./mocap-support.js";
 import { fitHands } from "./mocap-hands.js";
 const { clamp, smoothstep } = MathUtils,
@@ -292,6 +293,7 @@ export function fitCapture(data, params, binding, options, surface) {
       frames.map((f) => f.hip.y - Math.min(...f.feet.map((v) => v.y))),
       0.5
     );
+  if (options.hops !== false) planHops(frames, data.fps, scale);
   const origin = frames[0].hip.x;
   // Regularize torso axes separately. A short profile view can make
   // the projected shoulder span vanish even with high landmark confidence.
@@ -355,7 +357,7 @@ export function fitCapture(data, params, binding, options, surface) {
       return { knee, goal, toe, lock: 0 };
     });
     const jump = clamp(Math.min(...frame.feet.map((v) => v.y)) - floor - 0.085, 0, 0.45) * scale;
-    offset.y = jump - Math.min(...frame.legs.map((l) => l.goal.y));
+    offset.y = jump * (1 - (frame.hop?.weight ?? 0)) - Math.min(...frame.legs.map((l) => l.goal.y));
     for (const leg of frame.legs) leg.goal.y += offset.y;
   });
   const vertical = filter(
@@ -425,6 +427,7 @@ export function fitCapture(data, params, binding, options, surface) {
     });
   }
   for (const f of frames) {
+    if (f.hop) f.offset.y = Math.min(f.offset.y, -f.hop.dip);
     // Lower the pelvis when needed so the stance ankle is still reachable.
     for (const [j, leg] of f.legs.entries()) {
       const a = sides[j],
@@ -504,6 +507,7 @@ export function fitCapture(data, params, binding, options, surface) {
       solveSpine(f, joints);
       f.spine = spinePose(joints, f.q);
     }
+  applyFlight(frames);
   if (surface && options.contact !== false) prepareHands(frames, data, joints, binding);
   // Suppress isolated palm flips in a fast turn. Bound both directions
   // so a one-frame outlier cannot drag the remainder of a hand track.

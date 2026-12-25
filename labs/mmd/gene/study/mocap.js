@@ -1,5 +1,14 @@
+import { CanvasTexture, Sprite, SpriteMaterial } from "three";
 import { motionContext, $, download } from "./workflow.js";
-import { assemble, getBody, fitOutfit, viewer, nativeRecord } from "./character-model.js";
+import {
+  assemble,
+  getBody,
+  fitOutfit,
+  viewer,
+  nativeRecord,
+  height,
+  scale,
+} from "./character-model.js";
 import { unpackModel } from "./model-store.js";
 import { fingers } from "./preset-body.js";
 import { animateBody } from "./rig.js";
@@ -178,6 +187,39 @@ function skeleton(frame, angle) {
           })
           .join("　");
 }
+// A faint mark on the fixed floor distinguishes a short hop from
+// straightening the knees. Keep it out of the rig and its physics.
+function footShadows(scene) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gradient.addColorStop(0, "#25375b");
+  gradient.addColorStop(1, "#25375b00");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 64, 64);
+  const map = new CanvasTexture(canvas);
+  const spots = [0, 1].map(() => {
+    const shade = new Sprite(new SpriteMaterial({ map, depthWrite: false }));
+    shade.scale.set(405, 51, 1);
+    scene.add(shade);
+    return shade;
+  });
+  return (sample, angle, shot) => {
+    const a = (angle * Math.PI) / 180;
+    spots.forEach((spot, j) => {
+      const leg = sample.frame.legs[j];
+      spot.visible = shot === "dance";
+      spot.position.set(
+        leg.goal.x * scale - 320 * Math.sin(a),
+        height(1094) - 5,
+        leg.goal.z * scale - 320 * Math.cos(a)
+      );
+      spot.material.opacity = 0.31 / (1 + Math.max(0, leg.goal.y) / 35);
+    });
+  };
+}
+
 async function character() {
   const ctx = await motionContext(),
     { records: r } = ctx;
@@ -237,6 +279,7 @@ async function character() {
   }
   availability();
   view.mount(root, r[3]?.params, hairParams);
+  const shadows = footShadows(root.parent);
   $("modelName").textContent = r[1]?.params.name || "鲸蓝";
   return {
     params,
@@ -287,7 +330,10 @@ async function character() {
             .join(" · ") || "骨骼跟随";
         last = sample.index;
       }
-      if (render) view.draw(angle, $("shot").value);
+      if (render) {
+        shadows(sample, angle, $("shot").value);
+        view.draw(angle, $("shot").value);
+      }
     },
   };
 }
@@ -375,6 +421,7 @@ async function start() {
     roll: $("roll").checked,
     joint: $("joint").checked,
     spine: $("spine").value === "ik",
+    hops: $("hops").checked,
     hairMotion: $("hairMotion").checked,
     clothMotion: $("clothMotion").checked,
     hairSwing: +$("hairSwing").value / 100,
@@ -397,6 +444,7 @@ async function start() {
     if (!on) {
       model.availability();
       updateSwing();
+      $("nextHop").disabled = !fit?.frames.some((f) => f.lift && f.hop.peak);
       $("nextHand").disabled = !fit || !fit.frames.some((f) => f.matched.some(Boolean));
       $("roll").disabled = !$("lock").checked;
       $("detect").disabled = !video;
@@ -422,6 +470,7 @@ async function start() {
       sample.frame.matched
     );
     skeleton(sample.frame, angle);
+    if (sample.frame.lift && handSide() < 0) $("feet").textContent += "　· 短跳";
     const { input, output } = torsoAngles(sample.frame, fit.joints);
     $("torso").textContent =
       "识别估计 → 模型　" +
@@ -507,11 +556,13 @@ async function start() {
     stop();
     model.invalidate();
     fit = fitCapture(data, model.params, model.binding, options(), model.surface);
+    $("nextHop").disabled = !fit.frames.some((f) => f.lift && f.hop.peak);
     show(time, true);
   }
   function activate(raw, name, source, settings) {
     validate(raw);
     if (settings) {
+      $("hops").checked = settings.hops === true;
       $("spine").value = settings.spine ? "ik" : "legacy";
       for (const [id, key] of [
         ["smooth", "smoothing"],
@@ -685,6 +736,11 @@ async function start() {
   };
   $("refit").onclick = refit;
   $("spine").onchange = refit;
+  $("hops").onchange = refit;
+  $("nextHop").onclick = () => {
+    const peaks = fit.frames.flatMap((f, i) => (f.lift && f.hop.peak ? [i] : []));
+    if (peaks.length) seek((peaks.find((i) => i > previous) ?? peaks[0]) / data.fps);
+  };
   for (const button of document.querySelectorAll("[data-beat]"))
     button.onclick = () => seek(+button.dataset.beat);
   for (const id of ["smooth", "depth"]) {
@@ -787,6 +843,7 @@ async function start() {
   const query = new URLSearchParams(location.search);
   const shot = query.get("hand");
   if (shot === "right" || shot === "left") $("shot").value = shot + "Wrist";
+  if (query.get("hops") === "0") $("hops").checked = false;
   if (query.get("spine") === "legacy") $("spine").value = "legacy";
   await example(location.hash === "#hd");
   const at = Number(query.get("t"));

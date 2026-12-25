@@ -209,8 +209,10 @@ export function solveBody(frames, joints, fps, options, solveLegs, solveArms) {
     for (let iter = 0; iter < 26; iter++) {
       for (let k = 0; k < path.length; k++) {
         const i = iter % 2 ? path.length - 1 - k : k;
-        let sum = goals[i].y;
-        let weight = 1;
+        // Give the short observed knee compression enough weight
+        // to survive the pelvis acceleration penalty.
+        let weight = 1 + 4 * (frames[i].hop?.weight ?? 0);
+        let sum = goals[i].y * weight;
         for (let j = Math.max(1, i - 1); j <= Math.min(path.length - 2, i + 1); j++) {
           const c = i === j ? -2 : 1;
           const accel = path[j - 1].y - 2 * path[j].y + path[j + 1].y;

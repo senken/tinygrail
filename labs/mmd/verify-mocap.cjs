@@ -108,6 +108,17 @@ async function verify(p) {
     assert.match(await p.innerText("#handStatus"), /左手 · 扶腰推断/);
   };
   await checkWaist();
+  await p.click('[data-beat="23.4"]');
+  const airborne = await pixel();
+  await p.uncheck("#hops");
+  assert.ok(await p.isDisabled("#nextHop"));
+  assert.equal(await p.inputValue("#seek"), "23.4");
+  assert.notEqual(await pixel(), airborne);
+  await p.check("#hops");
+  assert.equal(await pixel(), airborne);
+  await p.click("#nextHop");
+  assert.match(await p.innerText("#feet"), /短跳/);
+  await seek(0);
   assert.equal(await p.inputValue("#hairSwing"), "165");
   assert.equal(await p.inputValue("#clothSwing"), "190");
   await seek(4.68);
@@ -237,6 +248,7 @@ async function verify(p) {
   assert.equal(data.data.duration, 30);
   assert.equal(data.settings.contact, true);
   assert.equal(data.settings.spine, true);
+  assert.equal(data.settings.hops, true);
   await p.setInputFiles("#import", path);
   await p.waitForFunction(() => +document.querySelector("#seek").value === 0);
   assert.ok((await pixel()) === first);
@@ -436,6 +448,40 @@ async function verify(p) {
           } else prev[j] = null;
         });
       }
+      const withoutHops = fitCapture(raw, {}, b, { ...options, hops: false });
+      const altitude = (f) =>
+        Math.min(...joints.sides.flatMap((a, j) => sole(f, a, j).map((p) => p.y)));
+      // Locate the accent using achieved heel/toe positions. A free foot
+      // phase or a high ankle alone does not establish ground clearance.
+      const from = Math.round(23.12 * raw.fps);
+      const heights = track.frames.slice(from, Math.round(23.72 * raw.fps)).map(altitude);
+      const top = Math.max(...heights),
+        idx = from + heights.indexOf(top);
+      const jump = {
+        time: idx / raw.fps,
+        top,
+        old: altitude(withoutHops.frames[idx]),
+        rise: track.frames[idx].offset.y - track.frames[from + 1].offset.y,
+      };
+      if (
+        Math.abs(jump.time - 23.4) > 0.05 ||
+        top < 8 ||
+        jump.rise < 38 ||
+        altitude(track.frames[Math.round(23.56 * raw.fps)]) > 2
+      )
+        throw Error("missed takeoff or landing " + JSON.stringify(jump));
+      if (track.frames.some((f) => f.lift && f.legs.some((l) => l.lock > 0)))
+        throw Error("planted jump");
+      const { planHops } = await import("/gene/study/mocap-jump.js");
+      for (const still of [0, 1]) {
+        const fake = track.frames.map((f) => ({
+          ...f,
+          hop: null,
+          soles: f.soles.map((s, j) => (j === still ? { ...s, toe: { y: 0 } } : s)),
+        }));
+        planHops(fake, raw.fps, 500);
+        if (fake.some((f) => f.hop)) throw Error("single foot lift classified as jump");
+      }
       const hole = structuredClone(raw);
       for (let i = 21; i < 28; i++) hole.frames[i].body = null;
       const recovered = fitCapture(hole, {}, b, options).sample(1);
@@ -451,6 +497,8 @@ async function verify(p) {
         phases: phases.size,
         torsoBefore,
         torsoAfter,
+        jump,
+        preHopSlip: metrics(withoutHops).slip,
         legacySlip: metrics(legacy).slip,
         before: metrics(baseline),
         after: metrics(track),
@@ -459,6 +507,7 @@ async function verify(p) {
     console.log(stats);
     assert.equal(stats.phases, 5);
     assert.ok(stats.torsoAfter.every((v, k) => v < 0.65 * stats.torsoBefore[k]));
+    assert.ok(stats.after.slip <= stats.preHopSlip * 1.01, "jump increased foot drift");
     assert.ok(stats.after.slip <= stats.legacySlip * 1.01, "foot drift increased");
     assert.ok(stats.after.n > 200 && stats.before.n === stats.after.n);
     for (const key of ["slip", "accel", "pelvis"])
