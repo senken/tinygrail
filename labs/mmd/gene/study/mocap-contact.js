@@ -1,4 +1,5 @@
 import { Vector3 as V, Quaternion as Q, MathUtils } from "three";
+import { bodicePoint } from "./spine.js";
 import { fingerRig, anchors } from "./rig.js";
 import { height, scale } from "./neck.js";
 import { palmFrame } from "./thinking.js";
@@ -169,7 +170,9 @@ function waistPose(a, joints, binding) {
         const key = a.name + finger + "指" + id;
         f.q[key].slerp(new Q().setFromAxisAngle(across, -a.s * [0.1, 0.18, 0.12][k]), t * 0.85);
       }
-    return move(wrist.clone(), joints.waist, local);
+    return f.spine
+      ? wrist.clone().applyMatrix4(f.spine.chest.clone().invert())
+      : move(wrist.clone(), joints.waist, local);
   };
 }
 
@@ -205,14 +208,44 @@ function probe(surface, joints, f, cloud, wrist) {
     head = f.q.頭,
     back = head.clone().invert();
   const hit = { normal: new V(), depth: 0 };
+  const target = new V(),
+    bind = new V(),
+    scratch = new V();
+  const topPoint = new V(),
+    topHit = { normal: new V(), depth: 0 };
   const v = new V(),
     tmp = new V();
   for (let i = -1; i < cloud.length; i++) {
     v.copy(wrist);
     if (i >= 0) v.add(cloud[i]);
     const margin = i < 0 ? 15 : 2.5;
-    surface.top?.(v, margin, hit);
-    surface.skirt?.(move(tmp.copy(v), joints.waist, chest), margin, hit, inv);
+    if (f.spine) {
+      target.copy(v).applyMatrix4(f.spine.chest);
+      surface.skirt?.(target, margin, hit, inv);
+      // Invert the same blended bodice skinning as the renderer near
+      // the belt. Above the blend the probe is already in chest space.
+      if (v.y >= joints.upperChest.y + 20) surface.top?.(v, margin, hit);
+      else if (target.y >= joints.waist.y - 50) {
+        bind.copy(v);
+        for (let pass = 0; pass < 3; pass++) {
+          bodicePoint(topPoint, bind, joints, f.spine, scratch);
+          bind.sub(topPoint.sub(target));
+        }
+        topHit.depth = hit.depth;
+        surface.top?.(bind, margin, topHit);
+        if (topHit.depth > hit.depth) {
+          hit.depth = topHit.depth;
+          // Map the escape direction through the local cloth blend.
+          bodicePoint(topPoint, bind, joints, f.spine, scratch);
+          bind.add(topHit.normal);
+          bodicePoint(tmp, bind, joints, f.spine, scratch);
+          hit.normal.copy(tmp).sub(topPoint).normalize().applyQuaternion(inv);
+        }
+      }
+    } else {
+      surface.top?.(v, margin, hit);
+      surface.skirt?.(move(tmp.copy(v), joints.waist, chest), margin, hit, inv);
+    }
     surface.head?.(move(tmp.copy(v), joints.neck, back), margin, hit, head);
   }
   return hit;
@@ -275,13 +308,36 @@ function separate(clouds, goals, hint, cuff, contacts) {
   }
   return correction;
 }
-function project(surface, joints, f, goals, hint) {
+function project(surface, joints, f, goals, hint, chain) {
   surface.fingers.update(f.q, 1);
   const clouds = joints.sides.map((a, j) => offsets(surface, a, f, j));
   const pair = new V();
-  for (let pass = 0; pass < 6; pass++) {
+  // The IK chain clamps an unreachable target. Keep the projected
+  // contacts inside that same sphere so a fully extended wrist cannot
+  // snap back through the apron after separation.
+  const limits =
+    f.spine &&
+    joints.sides.map((a, j) => ({
+      origin: move(a.arm.clone(), a.collar, f.arms[j].collar),
+      length: a.arm.distanceTo(a.elbow) + a.elbow.distanceTo(a.wrist) - 0.05,
+    }));
+  for (let pass = 0; pass < (limits ? 14 : 6); pass++) {
+    if (limits)
+      for (const [j, { origin, length }] of limits.entries())
+        goals[j].sub(origin).clampLength(0, length).add(origin);
     let moved = false;
-    const correction = separate(clouds, goals, hint, surface.cuff, f.contacts);
+    const elbows = limits
+      ? joints.sides.map((a, j) => ({
+          elbow: chain(
+            limits[j].origin,
+            goals[j],
+            f.contacts[j].elbow,
+            a.arm.distanceTo(a.elbow),
+            a.elbow.distanceTo(a.wrist)
+          )[0],
+        }))
+      : f.contacts;
+    const correction = separate(clouds, goals, hint, surface.cuff, elbows);
     if (correction.lengthSq() > 0.01) {
       goals[0].addScaledVector(correction, -0.5);
       goals[1].addScaledVector(correction, 0.5);
@@ -303,15 +359,19 @@ function project(surface, joints, f, goals, hint) {
       sgn = j ? 1 : -1;
     let gap = Infinity;
     for (const p of clouds[j]) {
-      const v = move(p.clone().add(goals[j]), joints.waist, q);
+      const v = p.clone().add(goals[j]);
+      if (f.spine) v.applyMatrix4(f.spine.chest);
+      else move(v, joints.waist, q);
       const x = surface.edges[j].get(Math.round(v.y / 4) * 1024 + Math.round(v.z / 4));
       if (x) gap = Math.min(gap, sgn * v.x - x);
     }
     if (Number.isFinite(gap))
       goals[j].add(
-        new V(sgn * clamp(-1 - gap, -24, 24) * smoothstep(t, 0.5, 0.97), 0, 0).applyQuaternion(
-          q.clone().invert()
-        )
+        new V(
+          sgn * clamp((f.spine ? 0.5 : -1) - gap, -24, 24) * smoothstep(t, 0.5, 0.97),
+          0,
+          0
+        ).applyQuaternion(q.clone().invert())
       );
   }
   return pair;
@@ -358,7 +418,7 @@ export function constrainHands(frames, data, joints, surface, chain) {
   let hint = new V();
   for (const f of frames) {
     const goals = f.contacts.map((c) => c.wrist.clone());
-    hint = project(surface, joints, f, goals, hint);
+    hint = project(surface, joints, f, goals, hint, chain);
     f.contacts.forEach((c, j) => (c.shift = goals[j].sub(c.wrist).clampLength(0, 75)));
   }
   // Spread a correction into adjacent frames to approach the surface
@@ -385,7 +445,7 @@ export function constrainHands(frames, data, joints, surface, chain) {
       )
     ) {
       const direction = f.contacts[1].shift.clone().sub(f.contacts[0].shift);
-      project(surface, joints, f, goals, direction);
+      project(surface, joints, f, goals, direction, chain);
       for (const [j, a] of joints.sides.entries()) {
         const c = f.contacts[j];
         if (c.relaxed || goals[j].distanceToSquared(c.wrist) > 0.01 || f.waist[j])

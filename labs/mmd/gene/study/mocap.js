@@ -6,6 +6,7 @@ import { animateBody } from "./rig.js";
 import { hairPhysics } from "./hair-physics.js";
 import { clothPhysics } from "./cloth-physics.js";
 import { contactGeometry } from "./mocap-contact.js";
+import { torsoAngles } from "./spine.js";
 import { fitCapture } from "./mocap-fit.js";
 import { loadVideo, detectVideo, region, matchHands } from "./mocap-detect.js";
 
@@ -373,6 +374,7 @@ async function start() {
     contact: $("contact").checked,
     roll: $("roll").checked,
     joint: $("joint").checked,
+    spine: $("spine").value === "ik",
     hairMotion: $("hairMotion").checked,
     clothMotion: $("clothMotion").checked,
     hairSwing: +$("hairSwing").value / 100,
@@ -420,6 +422,12 @@ async function start() {
       sample.frame.matched
     );
     skeleton(sample.frame, angle);
+    const { input, output } = torsoAngles(sample.frame, fit.joints);
+    $("torso").textContent =
+      "识别估计 → 模型　" +
+      ["髋倾", "侧弯", "扭转"]
+        .map((name, k) => name + " " + input[k].toFixed(1) + "° → " + output[k].toFixed(1) + "°")
+        .join("　");
     model.draw(sample, angle, playing, data.fps);
   }
   function stop() {
@@ -486,6 +494,7 @@ async function start() {
       URL.revokeObjectURL(video.src);
     }
     sampleName = null;
+    $("hipExamples").hidden = true;
     video = next;
     if (video)
       video.onseeked = () => {
@@ -503,6 +512,7 @@ async function start() {
   function activate(raw, name, source, settings) {
     validate(raw);
     if (settings) {
+      $("spine").value = settings.spine ? "ik" : "legacy";
       for (const [id, key] of [
         ["smooth", "smoothing"],
         ["depth", "depth"],
@@ -568,6 +578,7 @@ async function start() {
         await loadVideo(new Blob([await a.arrayBuffer()], { type: "video/mp4" }))
       );
       sampleName = filename;
+      $("hipExamples").hidden = false;
       if (previousTime) seek(previousTime);
     } catch (e) {
       fail(e);
@@ -673,6 +684,9 @@ async function start() {
     message("当前侧未检出手部，请切换左右手或重新识别");
   };
   $("refit").onclick = refit;
+  $("spine").onchange = refit;
+  for (const button of document.querySelectorAll("[data-beat]"))
+    button.onclick = () => seek(+button.dataset.beat);
   for (const id of ["smooth", "depth"]) {
     $(id).oninput = () => ($(id + "Val").textContent = $(id).value + "%");
     $(id).onchange = refit;
@@ -773,6 +787,7 @@ async function start() {
   const query = new URLSearchParams(location.search);
   const shot = query.get("hand");
   if (shot === "right" || shot === "left") $("shot").value = shot + "Wrist";
+  if (query.get("spine") === "legacy") $("spine").value = "legacy";
   await example(location.hash === "#hd");
   const at = Number(query.get("t"));
   if (fit && Number.isFinite(at) && at > 0) seek(at);

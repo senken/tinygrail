@@ -1,6 +1,7 @@
 import { Vector3 as V, Quaternion as Q, Matrix4 as M, MathUtils } from "three";
 import { anchors, elbowSweep } from "./rig.js";
 import { prepareHands, constrainHands } from "./mocap-contact.js";
+import { solveSpine, spinePose } from "./spine.js";
 import { solveBody } from "./mocap-ik.js";
 import { plantFeet } from "./mocap-support.js";
 import { fitHands } from "./mocap-hands.js";
@@ -204,9 +205,11 @@ function applyArm(a, l, pose) {
 }
 
 function footHeading(frame, leg) {
-  const toe = leg.toe.clone().applyQuaternion(frame.rotation.clone().invert());
+  const reference = frame.footBase ?? frame.rotation;
+  const toe = leg.toe.clone().applyQuaternion(reference.clone().invert());
   const heading = clamp(Math.atan2(toe.x, Math.max(0.04, toe.z)), -0.85, 0.85);
-  return new Q().setFromAxisAngle(Y, heading * 0.75);
+  const q = new Q().setFromAxisAngle(Y, heading * 0.75);
+  return frame.footBase ? frame.rotation.clone().invert().multiply(reference).multiply(q) : q;
 }
 
 // Identify runs of stationary ankles near the floor and blend in a fixed
@@ -298,7 +301,7 @@ export function fitCapture(data, params, binding, options, surface) {
   const hips = filter(axes, data.fps * options.smoothing * 0.17);
   const shoulders = filter(
     frames.map(({ points: p }) => delta(p[12], p[11])),
-    data.fps * options.smoothing * 0.14
+    data.fps * options.smoothing * (options.spine === false ? 0.14 : 0.105)
   );
   // Modest scale change over a long window estimates fore/aft motion
   // for a fixed camera. Suppress zoom noise from isolated torso tilts.
@@ -369,6 +372,58 @@ export function fitCapture(data, params, binding, options, surface) {
       if (options.roll !== false) plantFeet(frames, joints, j, data.fps, footHeading);
       else contacts(frames, j, data.fps, floor);
     }
+  if (options.spine !== false) {
+    // Establish world-space foot goals before changing the pelvis. Retain
+    // the old heading as a fallback for collapsed or occluded hip pairs.
+    const independent = filter(
+      frames.map(({ points: p }) => delta(p[24], p[23])),
+      data.fps * options.smoothing * 0.105
+    );
+    // Test the world span before image fusion. Perspective can shrink
+    // a reliable pair even when both landmarks are plainly visible.
+    const confidence = filter(
+      data.frames.map(({ body: p }) => {
+        if (!p) return new V();
+        const a = p[23],
+          b = p[24];
+        const span = Math.hypot(a[4] - b[4], a[6] - b[6]);
+        return new V(
+          smoothstep(Math.min(a[3], b[3]), 0.35, 0.82) * smoothstep(span, 0.115, 0.16),
+          0,
+          0
+        );
+      }),
+      data.fps * 0.12
+    );
+    const rotations = frames.map((f, i) => {
+      const axis = independent[i];
+      // Short gaps have already been interpolated by landmarks().
+      const trust =
+        smoothstep(confidence[i].x, 0.04, 0.64) *
+        smoothstep(Math.hypot(axis.x, axis.z), 0.045, 0.095);
+      const pelvis = basis(axis, Y);
+      const swing = pelvis.angleTo(f.rotation);
+      // Do not follow a left/right swap through a profile turn.
+      const gain = trust * (1 - smoothstep(swing, 0.55, 1.15));
+      return f.rotation.clone().slerp(pelvis, gain);
+    });
+    frames.forEach((f, i) => {
+      f.footBase = f.rotation;
+      f.rotation = rotations[i].clone();
+      // Near a fast profile turn the apparent axis can jump even with
+      // high visibility. Limit angular acceleration without delaying beats.
+      if (i && i + 1 < frames.length) {
+        const prev = rotations[i - 1],
+          next = rotations[i + 1];
+        const speed = Math.max(prev.angleTo(f.rotation), next.angleTo(f.rotation)) * data.fps;
+        f.rotation.slerp(prev.clone().slerp(next, 0.5), 0.52 * smoothstep(speed, 6, 15));
+      }
+      f.q.上半身 = limit(
+        f.rotation.clone().invert().multiply(f.footBase).multiply(f.q.上半身),
+        1.15
+      );
+    });
+  }
   for (const f of frames) {
     // Lower the pelvis when needed so the stance ankle is still reachable.
     for (const [j, leg] of f.legs.entries()) {
@@ -444,6 +499,11 @@ export function fitCapture(data, params, binding, options, surface) {
         })
     );
   }
+  if (options.spine !== false && options.joint === false)
+    for (const f of frames) {
+      solveSpine(f, joints);
+      f.spine = spinePose(joints, f.q);
+    }
   if (surface && options.contact !== false) prepareHands(frames, data, joints, binding);
   // Suppress isolated palm flips in a fast turn. Bound both directions
   // so a one-frame outlier cannot drag the remainder of a hand track.
@@ -479,5 +539,5 @@ export function fitCapture(data, params, binding, options, surface) {
     };
     return { capture, q, vmd: true, frame: a, index: i };
   }
-  return { frames, sample };
+  return { frames, sample, joints };
 }

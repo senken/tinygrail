@@ -11,7 +11,16 @@ async function verify(p) {
     const response = await route.fetch();
     await route.fulfill({
       response,
-      body: (await response.text()).replace("view.mount(root", "window.actor=root;view.mount(root"),
+      body: (await response.text())
+        .replace("view.mount(root", "window.actor=root;window.surface=surface;view.mount(root")
+        .replace("fit = fitCapture", "fit = window.track = fitCapture"),
+    });
+  });
+  await p.route("**/mocap-contact.js", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: (await response.text()) + "\nwindow.inspection={probe,offsets,endpoints};",
     });
   });
   await p.goto(origin + "/gene/study/action.html");
@@ -34,6 +43,15 @@ async function verify(p) {
     return pixel();
   };
   const first = await pixel();
+  assert.equal(await p.inputValue("#spine"), "ik");
+  await p.click('[data-beat="9.52"]');
+  const hip = await pixel();
+  await p.selectOption("#spine", "legacy");
+  assert.equal(await p.inputValue("#seek"), "9.52");
+  assert.notEqual(await pixel(), hip);
+  await p.selectOption("#spine", "ik");
+  assert.equal(await pixel(), hip);
+  await seek(0);
   // Inspect the rendered hand, not just the IK target: the wrist can be
   // outside the dress while the fingers still cut through the apron.
   const palmCenter = () =>
@@ -59,6 +77,31 @@ async function verify(p) {
     assert.ok(x > ox + 20 && z < oz - 15, "palm stays in front of apron");
     await p.check("#contact");
     assert.deepEqual(await palmCenter(), [x, z]);
+    // Check the achieved poses after clamping reach, not the requested
+    // targets. The hand on the belt uses actual side panels instead of
+    // the conservative convex clearance checked for free gestures.
+    const clearance = await p.evaluate(() => {
+      const { probe, offsets, endpoints } = window.inspection;
+      const { joints, frames } = window.track;
+      const surface = window.surface;
+      let gap = Infinity,
+        residual = 0;
+      for (const f of frames) {
+        surface.fingers.update(f.q, 1);
+        const palms = joints.sides.map((a, j) => {
+          const { wrist } = endpoints(a, f.arms[j]);
+          const cloud = offsets(surface, a, f, j);
+          if (f.waist[j] <= 0.5)
+            residual = Math.max(residual, probe(surface, joints, f, cloud, wrist).depth);
+          return cloud.map((v) => v.add(wrist));
+        });
+        if (palms[0][0].distanceTo(palms[1][0]) < 220)
+          for (const a of palms[0]) for (const b of palms[1]) gap = Math.min(gap, a.distanceTo(b));
+      }
+      return { gap, residual };
+    });
+    console.log("Palm samples and free hand clearance", clearance);
+    assert.ok(clearance.gap > 4 && clearance.residual < 0.15);
     await seek(1.24);
     assert.doesNotMatch(await p.innerText("#handStatus"), /扶腰/);
     await seek(10.8);
@@ -177,6 +220,7 @@ async function verify(p) {
   await p.click("#store");
   await p.waitForFunction(() => document.querySelector("#saved").options.length === 2);
   await p.click('[data-swing="100,100"]');
+  await p.selectOption("#spine", "legacy");
   await p.selectOption("#saved", { index: 1 });
   await p.waitForFunction(
     () => document.querySelector("#detect").disabled && !document.querySelector("#play").disabled
@@ -192,6 +236,7 @@ async function verify(p) {
   assert.equal(data.data.frames.length, 750);
   assert.equal(data.data.duration, 30);
   assert.equal(data.settings.contact, true);
+  assert.equal(data.settings.spine, true);
   await p.setInputFiles("#import", path);
   await p.waitForFunction(() => +document.querySelector("#seek").value === 0);
   assert.ok((await pixel()) === first);
@@ -209,6 +254,58 @@ async function verify(p) {
       const { shoePoints } = await import("/gene/study/mocap-support.js");
       const { massCenter } = await import("/gene/study/mocap-ik.js");
       const track = fitCapture(raw, {}, b, options);
+      const legacy = fitCapture(raw, {}, b, { ...options, spine: false });
+      const { torsoAngles } = await import("/gene/study/spine.js");
+      const { solvePose } = await import("/gene/study/rig.js");
+      const errors = (t) => {
+        const sum = [0, 0, 0];
+        let count = 0;
+        for (const [i, f] of t.frames.entries()) {
+          const p = f.points;
+          if (
+            ![11, 23].every(
+              (k) =>
+                p[k]
+                  .clone()
+                  .sub(p[k + 1])
+                  .normalize().x > 0.7
+            )
+          )
+            continue;
+          const { input, output } = torsoAngles(f, joints);
+          const pose = solvePose(joints, { strength: 100, phase: 0 }, t.sample(i / raw.fps));
+          if (f.spine) {
+            if (
+              !pose.spine ||
+              pose.chest.elements.some((v, n) => Math.abs(v - f.spine.chest.elements[n]) > 1e-6)
+            )
+              throw Error("spine sample drift");
+            for (const [pivot, a, b] of [
+              [joints.waist, pose.spine.lumbar, pose.spine.thorax],
+              [joints.upperChest, pose.spine.thorax, pose.chest],
+            ])
+              if (pivot.clone().applyMatrix4(a).distanceTo(pivot.clone().applyMatrix4(b)) > 1e-5)
+                throw Error("detached spine");
+          }
+          output.forEach((v, j) => (sum[j] += Math.abs(v - input[j])));
+          count++;
+        }
+        if (count < 400) throw Error("too few frontal samples");
+        return sum.map((v) => v / count);
+      };
+      const torsoBefore = errors(legacy),
+        torsoAfter = errors(track);
+      if (clip === "kz30-hd") {
+        for (const [i, k] of [
+          [238, 0],
+          [363, 1],
+          [550, 2],
+        ]) {
+          const { input, output } = torsoAngles(track.frames[i], joints);
+          if (!(output[k] / input[k] > 0.7 && output[k] / input[k] < 1.3))
+            throw Error("missing accent " + i);
+        }
+      }
       const baseline = fitCapture(raw, {}, b, { ...options, roll: false, joint: false });
       const phases = new Set();
       const count = (t) => t.frames.filter((f) => f.matched.some(Boolean)).length;
@@ -352,12 +449,17 @@ async function verify(p) {
         initial,
         measured,
         phases: phases.size,
+        torsoBefore,
+        torsoAfter,
+        legacySlip: metrics(legacy).slip,
         before: metrics(baseline),
         after: metrics(track),
       };
     }, clip);
     console.log(stats);
     assert.equal(stats.phases, 5);
+    assert.ok(stats.torsoAfter.every((v, k) => v < 0.65 * stats.torsoBefore[k]));
+    assert.ok(stats.after.slip <= stats.legacySlip * 1.01, "foot drift increased");
     assert.ok(stats.after.n > 200 && stats.before.n === stats.after.n);
     for (const key of ["slip", "accel", "pelvis"])
       assert.ok(stats.after[key] < stats.before[key], key);

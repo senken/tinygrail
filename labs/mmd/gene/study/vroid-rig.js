@@ -121,8 +121,11 @@ export function bindVRoid(binding, joints) {
   });
   const skull = byName.get("J_Bip_C_Head");
   const headId = nodes.indexOf(skull);
-  function update({ limbs, chest, head }, q, strength) {
-    rotate("C_Chest", chest);
+  const identity = new Matrix4();
+  function update({ limbs, chest, head, spine }, q, strength) {
+    rotate("C_Spine", spine?.lumbar ?? identity);
+    rotate("C_Chest", spine?.thorax ?? chest, spine?.lumbar);
+    rotate("C_UpperChest", spine ? chest : identity, spine?.thorax);
     // Follow the fitted head seam, whose pivot differs from the source neck.
     local.copy(chest).invert().multiply(head);
     skull.quaternion.setFromRotationMatrix(local);

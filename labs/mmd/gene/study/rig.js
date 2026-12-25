@@ -1,4 +1,5 @@
 import * as T from "three";
+import { spinePose, bodicePoint } from "./spine.js";
 import { bindThinking } from "./thinking.js";
 import { bindVRoid } from "./vroid-rig.js";
 import { skirtOpening } from "./cloth-mask.js";
@@ -43,7 +44,14 @@ export function anchors(params) {
     knee: at(34.11 * s, 767.98, 2.35),
     ankle: at(27.9 * s, 1016.77, -10.36),
   });
-  return { at, waist: at(0, 432.56, 22.64), neck: at(0, 261, 0), sides: [side(-1), side(1)] };
+  return {
+    at,
+    spine: at(0, 500.949186, 14.137444),
+    upperChest: at(0, 358.094736, 14.453214),
+    waist: at(0, 432.56, 22.64),
+    neck: at(0, 261, 0),
+    sides: [side(-1), side(1)],
+  };
 }
 
 // Recover the direction of the source limb in its 34 degree A pose,
@@ -491,7 +499,8 @@ export function solvePose(joints, p, { q, legacy, vmd, breath = 0, ik }, gaze = 
   const gain = (f * (p.geneIK ?? 0)) / 100;
   if (ik && gain) headQ.premultiply(blend(ik.head, gain));
   headQ.multiply(new Q().setFromEuler(new T.Euler(-gaze.y * 0.13, gaze.x * 0.21, 0)));
-  const chest = rotateAbout(joints.waist, upper);
+  const spine = q.腰椎 ? spinePose(joints, q, upper, f) : null;
+  const chest = spine?.chest ?? rotateAbout(joints.waist, upper);
   const head = chest.clone().multiply(rotateAbout(joints.neck, headQ));
   const limbs = joints.sides.map((a, i) =>
     limb(
@@ -508,7 +517,7 @@ export function solvePose(joints, p, { q, legacy, vmd, breath = 0, ik }, gaze = 
       gain
     )
   );
-  return { chestQ, chest, head, limbs };
+  return { chestQ, chest, head, limbs, spine };
 }
 
 export function animateBody(root, params, binding) {
@@ -684,7 +693,8 @@ export function animateBody(root, params, binding) {
           if (w.arm < 1) out.lerp(v, 1 - w.arm);
           out.applyMatrix4(chest);
         } else {
-          if (w.chest) out.applyMatrix4(chest).lerp(v, 1 - w.chest);
+          if (bodice && solved.spine) bodicePoint(out, v, joints, solved.spine, temp);
+          else if (w.chest) out.applyMatrix4(chest).lerp(v, 1 - w.chest);
           if (w.neck) out.lerp(temp.copy(v).applyMatrix4(head), w.neck);
         }
         pos.setXYZ(i, out.x * 0.002, out.y * 0.002, out.z * 0.002);

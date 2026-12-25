@@ -107,6 +107,19 @@
         <button id="refit">重新拟合</button>
       </div>
       <div class="bar">
+        <b>腰胯</b>
+        <select id="spine" aria-label="躯干算法">
+          <option value="ik">独立骨盆 + 分段脊柱 IK</option>
+          <option value="legacy">旧版 · 肩髋混合</option>
+        </select>
+        <small id="torso"></small>
+        <span id="hipExamples" hidden>
+          <button data-beat="9.52">侧顶胯 9.52 s</button>
+          <button data-beat="14.52">侧弯 14.52 s</button>
+          <button data-beat="22">扭腰 22 s</button>
+        </span>
+      </div>
+      <div class="bar">
         <b>手部</b>
         <select id="shot" aria-label="手部特写">
           <option value="dance">全身</option>

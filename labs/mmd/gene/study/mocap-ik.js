@@ -1,4 +1,5 @@
 import { Vector3 as V, Vector4, Quaternion as Q, MathUtils } from "three";
+import { solveSpine, spinePose } from "./spine.js";
 import { shoePoints } from "./mocap-support.js";
 
 // Minimize sum(w |x - observed|² + lambda |x[i-1]-2x[i]+x[i+1]|²).
@@ -67,9 +68,11 @@ function ceiling(f, joints) {
 // include the shoulder pivot. Leg centres use the current bent knees.
 export function massCenter(f, joints) {
   const { waist, neck, sides } = joints;
-  const upper = (p) => relative(p, waist, f.q.上半身);
+  const upper = (p) =>
+    f.spine ? p.clone().applyMatrix4(f.spine.chest) : relative(p, waist, f.q.上半身);
   const head = upper(new V(0, 85, 0).applyQuaternion(f.q.頭).add(neck));
-  const torso = upper(waist.clone().lerp(neck, 0.4));
+  const center = waist.clone().lerp(neck, 0.4);
+  const torso = f.spine ? center.applyMatrix4(f.spine.thorax) : upper(center);
   const mass = f.pivot
     .clone()
     .multiplyScalar(0.17)
@@ -180,6 +183,10 @@ export function solveBody(frames, joints, fps, options, solveLegs, solveArms) {
     });
     f.q.上半身 = chest[i];
     f.q.頭 = head[i];
+    if (options.spine !== false) {
+      solveSpine(f, joints);
+      f.spine = spinePose(joints, f.q);
+    }
     // Preserve observed wrists in world space while pelvis and chest move.
     f.targets = targets;
   });
