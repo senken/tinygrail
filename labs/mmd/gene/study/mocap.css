@@ -147,7 +147,11 @@ label {
   min-width: 4ch;
   color: #77e4d0;
 }
-#swing button[aria-pressed="true"] {
+#volume {
+  width: 82px;
+}
+#swing button[aria-pressed="true"],
+section.bar button[aria-pressed="true"] {
   border-color: #74e2cf;
   background: #214b59;
   color: #a1ffed;

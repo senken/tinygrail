@@ -25,9 +25,15 @@
       <span id="status" role="status">正在装配角色…</span>
     </div>
     <section class="bar">
-      <button id="example">480p 样片</button>
-      <button id="exampleHD" title="4K 原片右侧裁切，保留 1600 × 2160">4K 源样片</button>
+      <button id="example">480p · 30 秒</button>
+      <button id="exampleHD" title="4K 原片右侧裁切，保留 1600 × 2160">4K 源样片 · 30 秒</button>
       <button id="exampleFull" title="右侧全身机位 · 480p · 25 帧/秒">完整舞蹈 · 10:06</button>
+      <button
+        id="exampleMix"
+        title="完整原声连续播放；前 30 秒使用 4K 源画面与识别数据，后续使用 480p"
+      >
+        4K 开场 + 完整舞蹈
+      </button>
       <label class="file">导入视频<input type="file" id="source" accept="video/*" /></label>
       <select id="crop" aria-label="裁切">
         <option value="full">完整画面</option>
@@ -73,6 +79,8 @@
         <option value=".5">0.5×</option>
         <option value="1" selected>1×</option>
       </select>
+      <label><input type="checkbox" id="sound" checked /> 原声</label>
+      <input type="range" id="volume" min="0" max="100" value="75" aria-label="原声音量" />
       <label><input type="checkbox" id="loop" checked /> 循环</label>
     </div>
     <div class="row meta">

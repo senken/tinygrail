@@ -430,6 +430,7 @@ function validate(data) {
 async function start() {
   const model = await character();
   let video,
+    intro,
     data,
     fit,
     blinks,
@@ -479,6 +480,7 @@ async function start() {
       $("nextHand").disabled = !fit || !fit.frames.some((f) => f.matched.some(Boolean));
       $("roll").disabled = !$("lock").checked;
       $("detect").disabled = !video;
+      updateSound();
       $("crop").disabled = $("fps").disabled = $("faces").disabled = $("hands").disabled = !video;
       for (const id of ["play", "prev", "next", "seek", "refit", "store", "export"])
         $(id).disabled = !fit;
@@ -511,9 +513,10 @@ async function start() {
         ? "　左眼 " + Math.round(lids[0] * 100) + "%　右眼 " + Math.round(lids[1] * 100) + "%"
         : "");
     $("time").textContent = time.toFixed(2) + " / " + data.duration.toFixed(2) + " s";
+    const source = intro && time < intro.duration ? intro : video;
     sourceView(
-      video,
-      video && region(video, data.crop),
+      source,
+      source && region(source, data.crop),
       data.frames[sample.index],
       sample.frame.matched
     );
@@ -549,9 +552,34 @@ async function start() {
         .join("　");
     model.draw(sample, angle, playing, data.fps);
   }
+  function updateSound() {
+    $("sound").disabled = !video;
+    $("volume").disabled = !video || !$("sound").checked;
+    if (!video) return;
+    video.muted = !$("sound").checked;
+    video.volume = Number($("volume").value) / 100;
+  }
+  $("sound").onchange = updateSound;
+  $("volume").oninput = updateSound;
+
+  // Only the full video supplies sound and drives the motion clock.
+  // The optional higher resolution opening is a muted reference layer.
+  function syncIntro(t, play) {
+    if (!intro) return;
+    if (t >= intro.duration) {
+      intro.pause();
+      return;
+    }
+    if (!play || Math.abs(intro.currentTime - t) > 0.065) intro.currentTime = t;
+    if (play && intro.paused)
+      intro.play().catch((e) => {
+        if (e.name !== "AbortError") fail(e);
+      });
+  }
   function stop() {
     playing = false;
     video?.pause();
+    intro?.pause();
     cancelAnimationFrame(raf);
     $("play").textContent = "播放";
   }
@@ -561,6 +589,7 @@ async function start() {
     if (!step) model.invalidate();
     const target = Math.max(0, Math.min(t, data.duration));
     if (video) video.currentTime = Math.min(target + 0.0001, video.duration - 0.0001);
+    syncIntro(target + 0.0001, false);
     show(target, true);
   }
   function tick(now) {
@@ -574,10 +603,14 @@ async function start() {
       }
       if (video) {
         video.currentTime = 0;
+        syncIntro(0, true);
         video.play().catch(fail);
       }
       show(0, true);
-    } else show(t);
+    } else {
+      syncIntro(t, true);
+      show(t);
+    }
     raf = requestAnimationFrame(tick);
   }
   $("play").onclick = async () => {
@@ -589,7 +622,11 @@ async function start() {
     try {
       if (video) {
         video.playbackRate = +$("speed").value;
-        await video.play();
+        if (intro) intro.playbackRate = video.playbackRate;
+        const current = video;
+        await current.play();
+        if (current !== video || current.paused) return;
+        syncIntro(current.currentTime, true);
       }
       playing = true;
       clock = performance.now();
@@ -602,6 +639,7 @@ async function start() {
   };
   $("speed").onchange = () => {
     if (video) video.playbackRate = +$("speed").value;
+    if (intro) intro.playbackRate = +$("speed").value;
   };
   $("chapter").onchange = (e) => seek(+e.target.value);
   $("seek").oninput = (e) => seek(+e.target.value);
@@ -613,9 +651,18 @@ async function start() {
       video.onseeked = null;
       URL.revokeObjectURL(video.src);
     }
+    if (intro) {
+      intro.onseeked = null;
+      URL.revokeObjectURL(intro.src);
+      intro = null;
+    }
+    for (const id of ["example", "exampleHD", "exampleFull", "exampleMix"])
+      $(id).setAttribute("aria-pressed", "false");
+    $("detect").title = "";
     sampleName = null;
     $("turnExample").hidden = $("hipExamples").hidden = true;
     video = next;
+    updateSound();
     if (video)
       video.onseeked = () => {
         if (!playing && !controller && fit) show(time, true);
@@ -711,56 +758,89 @@ async function start() {
     message("已就绪 · " + name);
   }
   let sampleName;
-  async function example(hd = false, full = false) {
+  async function readSample(filename) {
+    const [a, b, faces] = await Promise.all([
+      fetch("gene/mocap/" + filename + ".mp4"),
+      fetch("gene/mocap/" + filename + "-detail.json").then((r) =>
+        r.ok ? r : fetch("gene/mocap/" + filename + ".json")
+      ),
+      filename === "kz-full"
+        ? null
+        : fetch("gene/mocap/" + filename + "-face.json")
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+    ]);
+    if (!a.ok || !b.ok) throw Error("本机没有预置样片，请导入视频或动作 JSON");
+    const raw = await b.json();
+    if (
+      faces &&
+      faces.width === raw.width &&
+      faces.height === raw.height &&
+      faces.fps === raw.fps &&
+      faces.faces?.length === raw.frames.length
+    )
+      raw.frames.forEach((f, i) => {
+        f.face = faces.faces[i];
+        if (f.face && faces.eyes?.length === raw.frames.length) f.eyes = faces.eyes[i];
+      });
+    validate(raw);
+    return { raw, blob: await a.blob() };
+  }
+  async function example(mode = "example") {
     const previousTime = sampleName && video ? time : 0;
+    const mix = mode === "exampleMix",
+      full = mode === "exampleFull" || mix,
+      hd = mode === "exampleHD";
     const filename = full ? "kz-full" : hd ? "kz30-hd" : "kz30";
     stop();
     busy(true);
     message(full ? "读取完整舞蹈与动作缓存…" : "读取本机样片…");
+    let opening;
     try {
-      const [a, b, faces] = await Promise.all([
-        fetch("gene/mocap/" + filename + ".mp4"),
-        fetch("gene/mocap/" + filename + "-detail.json").then((r) =>
-          r.ok ? r : fetch("gene/mocap/" + filename + ".json")
-        ),
-        full
-          ? null
-          : fetch("gene/mocap/" + filename + "-face.json")
-              .then((r) => (r.ok ? r.json() : null))
-              .catch(() => null),
+      const [{ raw, blob }, first] = await Promise.all([
+        readSample(filename),
+        mix ? readSample("kz30-hd") : null,
       ]);
-      if (!a.ok || !b.ok) throw Error("本机没有预置样片，请导入视频或动作 JSON");
-      const raw = await b.json();
-      if (
-        faces &&
-        faces.width === raw.width &&
-        faces.height === raw.height &&
-        faces.fps === raw.fps &&
-        faces.faces?.length === raw.frames.length
-      )
-        raw.frames.forEach((f, i) => {
-          f.face = faces.faces[i];
-          if (f.face && faces.eyes?.length === raw.frames.length) f.eyes = faces.eyes[i];
-        });
-      await activate(
-        raw,
-        full
-          ? "舞蹈 · 右侧全身 完整版 · 480p"
-          : "舞蹈 · 右侧全身 30s" + (hd ? " · 4K 源" : " · 480p"),
-        await loadVideo(await a.blob())
-      );
+      if (first) {
+        // Both crops store normalized image points and metric world points.
+        if (
+          first.raw.fps !== raw.fps ||
+          first.raw.duration >= raw.duration ||
+          Math.abs(first.raw.width / first.raw.height - raw.width / raw.height) > 0.01
+        )
+          throw Error("开场与全片机位不匹配");
+        opening = await loadVideo(first.blob);
+        if (Math.abs(opening.duration - first.raw.duration) > 0.01)
+          throw Error("开场时长与动作缓存不匹配");
+        raw.frames.splice(0, first.raw.frames.length, ...first.raw.frames);
+      }
+      const name = mix
+        ? "完整版 · 前 30 秒 4K 源，后续 480p"
+        : full
+          ? "完整版 · 480p"
+          : hd
+            ? "30s · 4K 源"
+            : "30s · 480p";
+      await activate(raw, "舞蹈 · 右侧全身 " + name, await loadVideo(blob));
+      if (opening) {
+        intro = opening;
+        opening = null;
+        intro.onseeked = video.onseeked;
+        $("detect").title = "重新识别将使用完整的 480p 视频";
+      }
       sampleName = filename;
+      $(mode).setAttribute("aria-pressed", "true");
       $("turnExample").hidden = $("hipExamples").hidden = false;
-      if (previousTime && previousTime < raw.duration) seek(previousTime);
+      seek(previousTime < raw.duration ? previousTime : 0);
     } catch (e) {
       fail(e);
     } finally {
+      if (opening) URL.revokeObjectURL(opening.src);
       busy(false);
     }
   }
-  $("example").onclick = () => example();
-  $("exampleHD").onclick = () => example(true);
-  $("exampleFull").onclick = () => example(false, true);
+  for (const id of ["example", "exampleHD", "exampleFull", "exampleMix"])
+    $(id).onclick = () => example(id);
   $("source").onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -998,7 +1078,9 @@ async function start() {
   updateShot();
   if (query.get("hops") === "0") $("hops").checked = false;
   if (query.get("spine") === "legacy") $("spine").value = "legacy";
-  await example(location.hash === "#hd", location.hash === "#full");
+  await example(
+    { "#mix": "exampleMix", "#hd": "exampleHD", "#full": "exampleFull" }[location.hash]
+  );
   const at = Number(query.get("t"));
   if (fit && Number.isFinite(at) && at > 0) seek(at);
   await list();

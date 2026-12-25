@@ -12,6 +12,7 @@ async function verify(p) {
     await route.fulfill({
       response,
       body: (await response.text())
+        .replace("function stop() {", "window.media = () => [video, intro]; function stop() {")
         .replace("view.mount(root", "window.actor=root;window.surface=surface;view.mount(root")
         .replace("fit = fitCapture", "fit = window.track = fitCapture")
         .replace("fit = await fitLongCapture", "fit = window.track = await fitLongCapture"),
@@ -651,6 +652,43 @@ async function verify(p) {
     await seek(605.56);
     assert.match(await p.innerText("#feet"), /脚部不可见/);
     assert.match(await p.innerText("#time"), /605.56 . 605.60/);
+    if (process.argv.includes("--hd")) {
+      await seek(29.4);
+      await p.click("#exampleMix");
+      await p.waitForFunction(
+        () => window.media()[1] && !document.querySelector("#play").disabled,
+        null,
+        { timeout: 90000 }
+      );
+      assert.equal(await p.inputValue("#seek"), "29.4");
+      await p.selectOption("#speed", ".5");
+      await p.click("#play");
+      await p.waitForFunction(() => window.media()[0].currentTime > 30.15);
+      await p.click("#play");
+      assert.ok(
+        await p.evaluate(() => {
+          const [main, opening] = window.media();
+          return (
+            main.paused &&
+            opening.paused &&
+            !main.muted &&
+            opening.muted &&
+            main.webkitAudioDecodedByteCount > 0 &&
+            main.playbackRate === 0.5 &&
+            opening.playbackRate === 0.5
+          );
+        })
+      );
+      await p.uncheck("#sound");
+      assert.ok(await p.evaluate(() => window.media()[0].muted));
+      await p.check("#sound");
+      await p.selectOption("#speed", "1");
+      await seek(1.68);
+      await p.waitForFunction(() =>
+        window.media().every((v) => !v.seeking && Math.abs(v.currentTime - 1.68) < 0.01)
+      );
+      await seek(605.56);
+    }
     await p.click("#example");
     await p.waitForFunction(
       () => +document.querySelector("#seek").max === 30 && !document.querySelector("#play").disabled
