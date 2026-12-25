@@ -13,7 +13,10 @@ async function verify(p) {
       response,
       body: (await response.text())
         .replace("function stop() {", "window.media = () => [video, intro]; function stop() {")
-        .replace("view.mount(root", "window.actor=root;window.surface=surface;view.mount(root")
+        .replace(
+          "view.mount(root",
+          "window.cam=view.camera;window.actor=root;window.surface=surface;view.mount(root"
+        )
         .replace("fit = fitCapture", "fit = window.track = fitCapture")
         .replace("fit = await fitLongCapture", "fit = window.track = await fitLongCapture"),
     });
@@ -62,6 +65,31 @@ async function verify(p) {
   assert.equal(await visibleRig(), false);
   await p.check("#showSkeleton");
   assert.equal(await visibleRig(), true);
+  const rigImage = () => p.locator("#rigOverlay").evaluate((c) => c.toDataURL());
+  const projection = () =>
+    p.evaluate(() => [...window.cam.matrixWorld.elements, ...window.cam.projectionMatrix.elements]);
+  const frontCamera = await projection();
+  const frontRig = await rigImage();
+  const cx = dancerBox.x + dancerBox.width / 2,
+    cy = dancerBox.y + dancerBox.height / 2;
+  const dragCamera = async (button, dx, dy) => {
+    await p.mouse.move(cx, cy);
+    await p.mouse.down({ button });
+    await p.mouse.move(cx + dx, cy + dy);
+    await p.mouse.up({ button });
+  };
+  await dragCamera("left", 0, 65);
+  const tilted = await rigImage();
+  assert.ok(tilted !== frontRig && (await pixel()) !== first);
+  assert.equal(await p.inputValue("#angle"), "0");
+  await dragCamera("right", 40, -20);
+  const shifted = await rigImage();
+  assert.ok(shifted !== tilted);
+  await p.mouse.wheel(0, -200);
+  await p.waitForFunction(() => document.querySelector("#degrees").textContent.includes("135%"));
+  assert.ok((await rigImage()) !== shifted);
+  await p.click("#resetCamera");
+  assert.deepEqual(await projection(), frontCamera);
   await p.uncheck("#showSkeleton");
   assert.equal(await visibleRig(), false);
   // A dropout must not be interpreted as either an eyelid or a wink.

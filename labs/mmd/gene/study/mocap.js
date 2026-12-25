@@ -243,22 +243,24 @@ function footShadows(scene) {
     scene.add(shade);
     return shade;
   });
-  return (sample, angle, shot) => {
+  return (sample, angle, shot, pitch) => {
+    const elevation = (pitch * Math.PI) / 180;
+    const depth = 320 * Math.cos(elevation);
     const a = (angle * Math.PI) / 180;
     spots.forEach((spot, j) => {
       const leg = sample.frame.legs[j];
       spot.visible = shot === "dance";
       spot.position.set(
-        leg.goal.x * scale - 320 * Math.sin(a),
-        height(1094) - 5,
-        leg.goal.z * scale - 320 * Math.cos(a)
+        leg.goal.x * scale - depth * Math.sin(a),
+        height(1094) - 5 - 320 * Math.sin(elevation),
+        leg.goal.z * scale - depth * Math.cos(a)
       );
       spot.material.opacity = 0.31 / (1 + Math.max(0, leg.goal.y) / 35);
     });
   };
 }
 
-async function character() {
+async function character(framing) {
   const ctx = await motionContext(),
     { records: r } = ctx;
   let root,
@@ -380,8 +382,8 @@ async function character() {
       }
       if (render) {
         paint?.({ eyes: sample.blink ?? [0, 0] });
-        shadows(sample, angle, $("shot").value);
-        view.draw(angle, $("shot").value);
+        shadows(sample, angle, $("shot").value, framing.pitch);
+        view.draw(angle, $("shot").value, false, framing);
         drawRig(sample.frame.legs);
       }
     },
@@ -461,7 +463,8 @@ function validate(data) {
     throw Error("动作文件格式无效");
 }
 async function start() {
-  const model = await character();
+  const framing = { pitch: 0, zoom: 1, panX: 0, panY: 0 };
+  const model = await character(framing);
   const sampleModes = {
     "#sd": "example",
     "#hd": "exampleHD",
@@ -981,11 +984,16 @@ async function start() {
     }
   };
   $("cancel").onclick = () => controller?.abort();
+  let currentShot;
   function updateShot() {
+    if (currentShot !== $("shot").value) {
+      currentShot = $("shot").value;
+      Object.assign(framing, { zoom: 1, panX: 0, panY: 0 });
+    }
     const face = $("shot").value === "face";
     $("faceShot").textContent = face ? "返回全身" : "头部特写";
     $("faceShot").setAttribute("aria-pressed", String(face));
-    if (fit) show(time, true);
+    refreshCamera();
   }
   $("showSkeleton").onchange = $("overlay").onchange = $("shot").onchange = updateShot;
   $("faceShot").onclick = () => {
@@ -1090,26 +1098,87 @@ async function start() {
       model.invalidate();
       show(time, true);
     };
-  const angle = (value) => {
-    $("angle").value = value;
-    $("degrees").textContent = $("angle").value + "°";
+  const canvas = $("dancer");
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  function refreshCamera(yaw = +$("angle").value) {
+    $("angle").value = yaw;
+    $("degrees").textContent =
+      $("angle").value +
+      "° · 俯仰 " +
+      Math.round(framing.pitch) +
+      "° · " +
+      Math.round(framing.zoom * 100) +
+      "%";
     show(time, true);
-  };
-  $("angle").oninput = (e) => angle(e.target.value);
-  for (const el of document.querySelectorAll("[data-view]"))
-    el.onclick = () => angle(el.dataset.view);
-  {
-    const el = $("dancer");
-    let x, a;
-    el.onpointerdown = (e) => {
-      x = e.clientX;
-      a = +$("angle").value;
-      el.setPointerCapture(e.pointerId);
-    };
-    el.onpointermove = (e) => {
-      if (el.hasPointerCapture(e.pointerId)) angle(a + x - e.clientX);
-    };
   }
+  function resetCamera(yaw) {
+    Object.assign(framing, { pitch: 0, zoom: 1, panX: 0, panY: 0 });
+    refreshCamera(yaw);
+  }
+  $("angle").oninput = () => refreshCamera();
+  $("resetCamera").onclick = () => resetCamera(0);
+  for (const el of document.querySelectorAll("[data-view]"))
+    el.onclick = () => resetCamera(+el.dataset.view);
+
+  // object-fit: contain can leave horizontal gutters outside the rendered image.
+  function viewportHeight() {
+    return Math.min(canvas.clientHeight, (canvas.clientWidth * canvas.height) / canvas.width);
+  }
+  let drag;
+  canvas.oncontextmenu = (e) => e.preventDefault();
+  canvas.onpointerdown = (e) => {
+    if (drag || (e.button !== 0 && e.button !== 2)) return;
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    drag = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      pan: e.button === 2,
+      yaw: +$("angle").value,
+    };
+    canvas.style.cursor = drag.pan ? "move" : "grabbing";
+  };
+  canvas.onlostpointercapture = (e) => {
+    if (drag?.id !== e.pointerId) return;
+    drag = null;
+    canvas.style.cursor = "";
+  };
+  canvas.onpointermove = (e) => {
+    if (drag?.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    const h = viewportHeight();
+    if (drag.pan) {
+      framing.panX += (dx * canvas.height) / (h * canvas.width);
+      framing.panY += dy / h;
+    } else {
+      drag.yaw -= dx;
+      if (Math.abs(drag.yaw) > 180) drag.yaw = ((((drag.yaw + 180) % 360) + 360) % 360) - 180;
+      framing.pitch = clamp(framing.pitch + (dy * 150) / h, -85, 85);
+    }
+    refreshCamera(drag.yaw);
+  };
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      const box = canvas.getBoundingClientRect(),
+        h = viewportHeight();
+      const x = ((e.clientX - box.left - box.width / 2) * canvas.height) / (h * canvas.width);
+      const y = (e.clientY - box.top - box.height / 2) / h;
+      const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? h : 1);
+      const zoom = clamp(framing.zoom * Math.exp(-delta * 0.0015), 0.25, 8);
+      const ratio = zoom / framing.zoom;
+      framing.panX = x + (framing.panX - x) * ratio;
+      framing.panY = y + (framing.panY - y) * ratio;
+      framing.zoom = zoom;
+      refreshCamera();
+    },
+    { passive: false }
+  );
   const record = () => ({
     name: $("clipName").value.trim() || "未命名动作",
     settings: options(),

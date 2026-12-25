@@ -256,7 +256,7 @@ export function viewer(canvas) {
     const span = box.max.y - box.min.y;
     return [Math.max(540, span + 190), box.min.y + span * 0.5 + 24];
   }
-  function draw(angle = 0, shot = "full", inspect = false) {
+  function draw(angle = 0, shot = "full", inspect = false, framing = {}) {
     const a = T.MathUtils.degToRad(angle),
       s = Math.sin(a),
       c = Math.cos(a);
@@ -277,8 +277,13 @@ export function viewer(canvas) {
             leftElbow: [470, -500],
             rightElbow: [470, -500],
           }[shot];
-    camera.left = -(camera.right = (size * 0.5 * canvas.width) / canvas.height);
-    camera.bottom = -(camera.top = size * 0.5);
+    // Pan in screen space so tracked close-ups keep following their joint.
+    const { pitch = 0, zoom = 1, panX = 0, panY = 0 } = framing;
+    const h = size / zoom, w = (h * canvas.width) / canvas.height;
+    camera.left = w * (-0.5 - panX);
+    camera.right = w * (0.5 - panX);
+    camera.bottom = h * (-0.5 + panY);
+    camera.top = h * (0.5 + panY);
     const focus = target.userData.focus;
     const center = new T.Vector3(0, y, 0);
     if (shot === "face" && focus) center.copy(focus);
@@ -289,7 +294,9 @@ export function viewer(canvas) {
     )
       center.copy(target.userData[shot]);
     if (shot === "hair" && focus) center.add(focus);
-    camera.position.set(4000 * s, 0, 4000 * c).add(center);
+    const elevation = T.MathUtils.degToRad(pitch);
+    const radius = 4000 * Math.cos(elevation);
+    camera.position.set(radius * s, 4000 * Math.sin(elevation), radius * c).add(center);
     key.position.set(4 * s - 3 * c, 5, 4 * c + 3 * s);
     camera.lookAt(center);
     camera.updateProjectionMatrix();
