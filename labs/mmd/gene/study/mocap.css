@@ -33,6 +33,7 @@ article > div {
 button,
 select,
 .file,
+#biliUrl,
 #clipName {
   color: #e9f1ff;
   background: #2a3d5e;
@@ -72,6 +73,23 @@ button.primary {
 }
 .file:focus-within {
   outline: 2px solid #49cfbf;
+}
+#biliForm {
+  margin: 10px 0;
+}
+#biliUrl {
+  flex: 2 1 240px;
+  min-width: 0;
+  cursor: text;
+}
+#biliUrl::placeholder {
+  color: #b2c4de;
+}
+#videoLibrary {
+  flex: 1 1 230px;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
 }
 #panes {
   display: grid;

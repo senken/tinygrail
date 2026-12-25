@@ -1,3 +1,5 @@
+import { downloadVideo, cachedVideo, capture, videoList } from "./video-library.js";
+import { validate } from "./capture-format.mjs";
 import { shoePoints } from "./mocap-support.js";
 import { Vector3, CanvasTexture, Sprite, SpriteMaterial } from "three";
 import { motionContext, $, download } from "./workflow.js";
@@ -426,44 +428,6 @@ async function list() {
     return req;
   });
 }
-function validate(data) {
-  const valid = (list, n) =>
-    Array.isArray(list) &&
-    list.length === n &&
-    list.every(
-      (p) =>
-        Array.isArray(p) &&
-        p.length === 7 &&
-        p.every((v) => Number.isFinite(v) && Math.abs(v) < 100)
-    );
-  if (
-    data?.version !== 1 ||
-    ![10, 15, 25, 30].includes(data.fps) ||
-    !(data.duration > 0 && data.duration <= 900) ||
-    ![data.width, data.height].every((x) => Number.isInteger(x) && x > 0 && x <= 16384) ||
-    !Array.isArray(data.frames) ||
-    data.frames.length !== Math.ceil(data.duration * data.fps - 1e-6) ||
-    !data.frames.some((f) => f.body) ||
-    !data.frames.every(
-      (f) =>
-        (!f.body || valid(f.body, 33)) &&
-        (f.face == null ||
-          (Array.isArray(f.face) &&
-            f.face.length === 4 &&
-            f.face.every(Number.isFinite) &&
-            Math.abs(1 - Math.hypot(...f.face)) < 0.01)) &&
-        (f.eyes == null ||
-          (f.face &&
-            Array.isArray(f.eyes) &&
-            f.eyes.length === 4 &&
-            f.eyes.every((v) => Number.isFinite(v) && v >= 0 && v <= 1))) &&
-        Array.isArray(f.palms) &&
-        f.palms.length <= 2 &&
-        f.palms.every((p) => valid(p, 21))
-    )
-  )
-    throw Error("动作文件格式无效");
-}
 async function start() {
   const framing = { pitch: 0, zoom: 1, panX: 0, panY: 0 };
   const model = await character(framing);
@@ -474,7 +438,8 @@ async function start() {
     "#4k": "example4K",
     "#mix": "exampleMix",
   };
-  let video,
+  let activeVideo,
+    video,
     intro,
     data,
     fit,
@@ -546,7 +511,7 @@ async function start() {
       $("roll").disabled = !$("lock").checked;
       $("detect").disabled = !video;
       updateSound();
-      $("crop").disabled = $("fps").disabled = $("faces").disabled = $("hands").disabled = !video;
+
       for (const id of ["play", "prev", "next", "seek", "refit", "store", "export"])
         $(id).disabled = !fit;
     }
@@ -711,6 +676,7 @@ async function start() {
   $("prev").onclick = () => seek((previous - 1) / data.fps);
   $("next").onclick = () => seek((previous + 1) / data.fps, true);
   function replaceVideo(next) {
+    selectVideo(null);
     stop();
     if (video && video !== next) {
       video.onseeked = null;
@@ -918,30 +884,57 @@ async function start() {
     }
   }
   for (const id of Object.values(sampleModes)) $(id).onclick = () => example(id);
+  const library = $("videoLibrary");
+  const refreshLibrary = () => videoList(library, activeVideo?.key);
+  const defaultCredit = $("credit").href,
+    defaultLabel = $("credit").textContent;
+  function selectVideo(item) {
+    activeVideo = item;
+    library.value = item?.key ?? "";
+    $("credit").href = item?.link ?? defaultCredit;
+    $("credit").textContent = item ? "B 站原视频 ↗" : defaultLabel;
+    if (item) {
+      $("credit").hidden = false;
+      $("biliUrl").value = item.link;
+    }
+  }
+  function previewVideo(next, name, crop) {
+    replaceVideo(next);
+    data = fit = blinks = null;
+    $("chapter").hidden = true;
+    $("blinkStatus").textContent = "";
+    time = 0;
+    $("credit").hidden = true;
+    $("clipName").value = name.slice(0, 60);
+    $("crop").value = crop;
+    $("info").textContent =
+      "选择裁切范围并开始识别 · " + video.videoWidth + " × " + video.videoHeight;
+    $("seek").value = 0;
+    $("time").textContent = "0.00 s";
+    $("detect").textContent = "开始识别";
+    clearRig();
+    $("dancer").style.visibility = "hidden";
+    $("headStatus").textContent = $("feet").textContent = $("handStatus").textContent = "";
+    sourceView(video, region(video, crop));
+    message(name);
+  }
+  $("syncVideos").onclick = () => refreshLibrary().catch(fail);
+  $("biliForm").onsubmit = (e) => {
+    e.preventDefault();
+    runCapture({ url: $("biliUrl").value });
+  };
+  library.onchange = () => {
+    const item = library.selectedOptions[0]?.item;
+    if (item) runCapture({ item });
+    else library.value = activeVideo?.key ?? "";
+  };
   $("source").onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
     stop();
     busy(true);
     try {
-      replaceVideo(await loadVideo(file));
-      data = fit = blinks = null;
-      $("chapter").hidden = true;
-      $("blinkStatus").textContent = "";
-      time = 0;
-      $("credit").hidden = true;
-      $("clipName").value = file.name.slice(0, 60);
-      $("crop").value = "full";
-      $("info").textContent =
-        "选择裁切范围并开始识别 · " + video.videoWidth + " × " + video.videoHeight;
-      $("seek").value = 0;
-      $("time").textContent = "0.00 s";
-      $("detect").textContent = "开始识别";
-      clearRig();
-      $("dancer").style.visibility = "hidden";
-      $("headStatus").textContent = $("feet").textContent = $("handStatus").textContent = "";
-      sourceView(video, region(video, $("crop").value));
-      message(file.name);
+      previewVideo(await loadVideo(file), file.name, "full");
     } catch (e) {
       fail(e);
     } finally {
@@ -956,39 +949,106 @@ async function start() {
       message("裁切预览 · 重新识别后生效");
     }
   };
-  $("detect").onclick = async () => {
+  $("detect").onclick = () => runCapture({});
+  async function runCapture({ url, item }) {
+    if (controller) return;
     stop();
     busy(true);
     controller = new AbortController();
+    const { signal } = controller;
+    const settings = {
+      crop: $("crop").value,
+      fps: +$("fps").value,
+      hands: $("hands").checked,
+      faces: $("faces").checked,
+      limit: +$("clipLimit").value,
+    };
     $("cancel").hidden = $("progress").hidden = false;
-    $("progress").value = 0;
-    message("加载本地识别模型…");
+    $("progress").removeAttribute("value");
+    let next;
     try {
+      if (url) {
+        message("正在解析 B 站视频…");
+        item = await downloadVideo(url, signal, ({ bytes, total }) => {
+          if (total) $("progress").value = bytes / total;
+          message(
+            "下载中 · " +
+              (bytes / 1048576).toFixed(1) +
+              " MB" +
+              (total ? " / " + (total / 1048576).toFixed(1) + " MB" : "")
+          );
+        });
+        await refreshLibrary();
+      }
+      if (item) {
+        message("读取缓存 · " + item.title);
+        next = await loadVideo(await cachedVideo(item.key, signal));
+        signal.throwIfAborted();
+        const saved = item.track;
+        if (saved && (!url || Object.keys(settings).every((k) => settings[k] === saved[k]))) {
+          message("恢复已识别动作…");
+          const record = await capture(item.key, signal);
+          validate(record.data);
+          if (record.data.duration > next.duration + 0.05) throw Error("识别时长与视频不匹配");
+          $("hands").checked = record.hands;
+          $("faces").checked = record.faces;
+          $("clipLimit").value = record.limit;
+          $("cancel").hidden = $("progress").hidden = true;
+          await activate(record.data, item.title.slice(0, 60), next);
+          selectVideo(item);
+          return;
+        }
+        previewVideo(next, item.title, settings.crop);
+        selectVideo(item);
+        if (!url) {
+          message("已缓存 · 选择裁切范围后开始识别");
+          return;
+        }
+      }
+      $("progress").value = 0;
+      message("加载本地识别模型…");
       const raw = await detectVideo(video, {
-        crop: $("crop").value,
-        fps: +$("fps").value,
-        hands: $("hands").checked,
-        faces: $("faces").checked,
-        signal: controller.signal,
+        ...settings,
+        signal,
         progress: (i, n, c, row) => {
           $("progress").value = i / n;
           message("正在识别 " + i + " / " + n + " 帧");
           sourceView(c, [0, 0, c.width, c.height], row);
         },
       });
+      signal.throwIfAborted();
       $("cancel").hidden = $("progress").hidden = true;
+      const current = activeVideo;
+      let warning;
+      if (current) {
+        message("保存识别结果…");
+        try {
+          await capture(current.key, signal, { ...settings, data: raw });
+          await refreshLibrary();
+        } catch (e) {
+          warning = "识别完成，缓存保存失败 · " + e.message;
+        }
+      }
       await activate(raw, $("clipName").value, video);
-      $("detect").textContent = "重新识别";
+      if (current) selectVideo(current);
+      if (warning) message(warning, true);
     } catch (e) {
       if (fit) seek(time);
-      if (e.name === "AbortError") message("已取消识别");
+      else if (video) {
+        video.currentTime = 0;
+        sourceView(video, region(video, $("crop").value));
+      }
+      if (e.name === "AbortError")
+        message(activeVideo ? "已取消 · 视频缓存已保留" : url ? "已取消下载" : "已取消识别");
       else fail(e);
     } finally {
+      if (next && next !== video) URL.revokeObjectURL(next.src);
+      library.value = activeVideo?.key ?? "";
       controller = null;
       $("cancel").hidden = $("progress").hidden = true;
       busy(false);
     }
-  };
+  }
   $("cancel").onclick = () => controller?.abort();
   let currentShot;
   function updateShot() {
@@ -1238,6 +1298,9 @@ async function start() {
   updateShot();
   if (query.get("hops") === "0") $("hops").checked = false;
   if (query.get("spine") === "legacy") $("spine").value = "legacy";
+  refreshLibrary().catch(() => {
+    library.options[0].textContent = "视频缓存暂不可用";
+  });
   await example(sampleModes[location.hash]);
   const at = Number(query.get("t"));
   if (fit && Number.isFinite(at) && at > 0) seek(at);

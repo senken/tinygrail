@@ -1,3 +1,4 @@
+import { bili } from "./bili.mjs";
 import { join } from "node:path";
 import { startLan } from "./lan.mjs";
 import { startVision } from "./vision.mjs";
@@ -11,6 +12,7 @@ createServer(async (req, res) => {
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
   const path = req.url.split("?")[0].slice(1) || "index.html";
+  if (path.startsWith("bili/")) return bili(path, req, res);
   if (path.startsWith("jobs/")) return api(path, req, res);
   if (path.startsWith("ref/")) return reference(path, req, res);
   const asset =

@@ -192,7 +192,15 @@ export async function faceCrops(files, FaceLandmarker) {
 
 export async function detectVideo(
   video,
-  { crop = "full", fps = 25, hands = true, faces = true, signal, progress = () => {} } = {}
+  {
+    crop = "full",
+    fps = 25,
+    limit = 0,
+    hands = true,
+    faces = true,
+    signal,
+    progress = () => {},
+  } = {}
 ) {
   const { FilesetResolver, PoseLandmarker, HandLandmarker, FaceLandmarker } = await import(
     base + "vision_bundle.mjs"
@@ -203,7 +211,7 @@ export async function detectVideo(
     runningMode: "VIDEO",
   });
   const rect = region(video, crop),
-    duration = Math.min(900, video.duration);
+    duration = Math.min(limit || 900, 900, video.duration);
   const canvas = document.createElement("canvas"),
     ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
   const scale = Math.min(1, 960 / Math.max(rect[2], rect[3]));

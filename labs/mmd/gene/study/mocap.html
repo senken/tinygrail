@@ -24,6 +24,29 @@
       <h1>视频动捕 <small>单人 · 全身 IK</small></h1>
       <span id="status" role="status">正在装配角色…</span>
     </div>
+    <form id="biliForm" class="bar">
+      <input
+        id="biliUrl"
+        type="text"
+        inputmode="url"
+        autocomplete="off"
+        required
+        maxlength="2048"
+        placeholder="粘贴 B 站视频地址、分享链接或 BV 号"
+        aria-label="B 站视频地址"
+      />
+      <select id="clipLimit" aria-label="识别时长">
+        <option value="0">全片 · 最长 15 分钟</option>
+        <option value="5">前 5 秒</option>
+        <option value="30">前 30 秒</option>
+        <option value="60">前 1 分钟</option>
+      </select>
+      <button class="primary" id="biliRun" type="submit">下载并识别</button>
+      <select id="videoLibrary" aria-label="已缓存和已识别的视频">
+        <option value="">视频缓存</option>
+      </select>
+      <button type="button" id="syncVideos" title="刷新视频列表">刷新列表</button>
+    </form>
     <section class="bar">
       <button id="example">480p · 30 秒</button>
       <button id="exampleHD" title="4K 原片右侧裁切，保留 1600 × 2160">4K 源样片 · 30 秒</button>

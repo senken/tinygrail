@@ -1,0 +1,29 @@
+// Optional companion for an already running lab that predates /bili/.
+import { createServer } from "node:http";
+import { lanAccess } from "./lan.mjs";
+import { bili } from "./bili.mjs";
+for (const address of ["127.0.0.1", ...process.argv.slice(2)]) {
+  const allow = address === "127.0.0.1" ? null : lanAccess(address);
+  createServer((req, res) => {
+    const host = req.headers.host;
+    const origin = req.headers.origin;
+    const local = host === "localhost:4192" && !allow ? "localhost" : address;
+    if (
+      host !== local + ":4192" ||
+      origin !== "http://" + local + ":4178" ||
+      !req.url.startsWith("/bili/") ||
+      (allow && !allow(req.socket.remoteAddress, { host: local + ":4178", origin }, "GET"))
+    )
+      return res.writeHead(403).end();
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    if (req.method === "OPTIONS") {
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      return res.writeHead(204).end();
+    }
+    req.headers.host = "127.0.0.1:4178";
+    req.headers.origin = "http://127.0.0.1:4178";
+    return bili(req.url.slice(1), req, res);
+  }).listen(4192, address);
+}
