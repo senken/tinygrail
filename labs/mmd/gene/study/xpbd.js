@@ -65,7 +65,9 @@ export function selfContact(cut) {
       const dx = points[a] - points[b],
         dy = points[a + 1] - points[b + 1],
         dz = points[a + 2] - points[b + 2];
-      const error = 0.45 * len - (x * dx + y * dy + z * dz);
+      // Keep just over half of the original tangent before the final
+      // length pass, particularly at the edge of a palm-pinned fold.
+      const error = 0.52 * len - (x * dx + y * dy + z * dz);
       if (error <= 0 || len < 1e-12) return;
       const fixed = b < width * 3;
       const r = (error / len) * (fixed ? 1 : 0.5);

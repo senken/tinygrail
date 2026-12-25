@@ -158,6 +158,7 @@ workshop(step, async (ctx) => {
       step === 6
         ? `<div class="row physics-bar">
       <label><input type="checkbox" id="hairMotion" checked/> 头发物理</label>
+      <label><input type="checkbox" id="garmentContact" checked/> 手臂与衣裙避碰</label>
       <label><input type="checkbox" id="clothMotion" checked/> <span id="clothLabel">裙摆与围裙</span></label>
       <small id="hairStatus"></small><button id="resetHair">物理归位</button>
     <button id="strainView" aria-pressed="false">拉伸热图</button>
@@ -232,7 +233,7 @@ workshop(step, async (ctx) => {
     compare = true,
     referencePose,
     referenceTime;
-  let library, physics, cloth, options, capsules, settling, drag, anim;
+  let library, physics, cloth, options, capsules, settling, drag, anim, finishPose;
   let blinkStart = null,
     repaint;
   if (step === 6) {
@@ -282,6 +283,7 @@ workshop(step, async (ctx) => {
       if (!p.look) gaze.set(0, 0);
       const frame = pose(p, sample, gaze, playing);
       capsules = frame.capsules;
+      finishPose = frame.finish;
       const bend = p.bend / 100;
       cloth?.capture(frame.chestQ, frame.reuseDrape, {
         bend,
@@ -383,8 +385,10 @@ workshop(step, async (ctx) => {
     const hair = physics && $("hairMotion").checked;
     const fabric = cloth && $("clothMotion").checked;
     const enabled = hair || fabric;
-    const hairMoving = hair && physics.advance(time, angle, options, capsules);
     const clothMoving = fabric && cloth.advance(time, angle, options);
+    finishPose?.();
+    finishPose = null;
+    const hairMoving = hair && physics.advance(time, angle, options, capsules);
     const moving = hairMoving || clothMoving;
     const state = options.wind ? "吹风中" : moving ? "摆动中" : "静止";
     const status = enabled ? (hair ? physics.count + " 束 · " : "") + state : "骨骼跟随";
@@ -524,6 +528,7 @@ workshop(step, async (ctx) => {
           "pose",
           "geneIK",
           "contactIK",
+          "garmentContact",
           "skinning",
           "hairMotion",
           "clothMotion",
@@ -718,6 +723,8 @@ workshop(step, async (ctx) => {
       update(params);
       repaint();
       resetPhysics();
+      finishPose();
+      finishPose = null;
       // packModel copies the rest buffers synchronously before wind resumes.
       requestDraw();
     }

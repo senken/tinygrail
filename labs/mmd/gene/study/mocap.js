@@ -359,6 +359,7 @@ async function character(framing) {
             skinning: "native",
             hairMotion,
             hairCollision: true,
+            garmentContact: $("contact").checked && $("garmentContact").checked,
           },
           sample,
           undefined,
@@ -368,8 +369,9 @@ async function character(framing) {
         if (!simulate || !hairMotion) hair?.reset(0);
         if (!simulate || !clothMotion) cloth?.reset(0);
         const ms = (1000 * sample.index) / fps;
-        const hairMoving = hairMotion && hair.advance(ms, 0, dynamics, state.capsules);
         const clothMoving = clothMotion && cloth.advance(ms, 0, dynamics);
+        state.finish();
+        const hairMoving = hairMotion && hair.advance(ms, 0, dynamics, state.capsules);
         $("physics").textContent =
           [
             hairMotion && hair.count + " 束" + (hairMoving ? "摆动中" : "就绪"),
@@ -490,6 +492,7 @@ async function start() {
     fast: $("fast").checked,
     digits: $("digits").checked,
     contact: $("contact").checked,
+    garmentContact: $("garmentContact").checked,
     roll: $("roll").checked,
     joint: $("joint").checked,
     spine: $("spine").value === "ik",
@@ -514,6 +517,7 @@ async function start() {
       $(id + "Val").textContent = $(id).value + "%";
       $(id).disabled = !$(id.startsWith("hair") ? "hairMotion" : "clothMotion").checked;
     }
+    $("garmentContact").disabled = !$("contact").checked;
     $("xpbd").disabled = !$("clothMotion").checked;
     $("selfCollision").disabled = $("xpbd").disabled || !$("xpbd").checked;
     for (const el of document.querySelectorAll("[data-solver]")) {
@@ -729,6 +733,7 @@ async function start() {
       };
   }
   async function refit() {
+    updateSwing();
     $("roll").disabled = !$("lock").checked;
     if (!data) return;
     stop();
@@ -780,6 +785,7 @@ async function start() {
         "clothMotion",
         "digits",
         "contact",
+        "garmentContact",
         "xpbd",
         "selfCollision",
       ])
@@ -1087,7 +1093,7 @@ async function start() {
       updateSwing();
       previewSwing();
     };
-  for (const id of ["xpbd", "selfCollision"])
+  for (const id of ["xpbd", "selfCollision", "garmentContact"])
     $(id).onchange = () => {
       updateSwing();
       previewSwing();

@@ -1,4 +1,5 @@
 import * as T from "three";
+import { garmentContact } from "./garment-contact.js";
 import { spinePose, bodicePoint } from "./spine.js";
 import { bindThinking } from "./thinking.js";
 import { bindVRoid } from "./vroid-rig.js";
@@ -555,6 +556,7 @@ export function animateBody(root, params, binding, onBind) {
       });
   }
   const skin = root.getObjectByName("VRoidBody").geometry;
+  const clearance = garmentContact(root, joints, moving, elbowSweep);
   const smoothKnees = kneeFairing(skin, moving.find((m) => m.g === skin).weights, joints);
   const mask = skin.attributes.clothMask;
   // Saved outfits may still have the older, longer coverage mask.
@@ -616,27 +618,29 @@ export function animateBody(root, params, binding, onBind) {
         .add(center)
         .sub(center.applyQuaternion(rotation));
     }
-    for (const [i, key] of ["rightElbow", "leftElbow"].entries()) {
-      const focus = (root.userData[key] ??= new V());
-      focus
-        .copy(joints.sides[i].elbow)
-        .applyMatrix4(limbs[i].humerus)
-        .applyMatrix4(chest)
-        .applyMatrix4(frame)
-        .applyQuaternion(root.quaternion)
-        .add(root.position);
-      if (sample.capture) {
-        const name = i ? "leftWrist" : "rightWrist";
-        const hand = (root.userData[name] ??= new V());
-        const a = joints.sides[i];
-        hand
-          .copy(a.wrist)
-          .addScaledVector(direction(a.elbow, a.wrist), 30)
-          .applyMatrix4(limbs[i].hand)
+    function focusArms() {
+      for (const [i, key] of ["rightElbow", "leftElbow"].entries()) {
+        const focus = (root.userData[key] ??= new V());
+        focus
+          .copy(joints.sides[i].elbow)
+          .applyMatrix4(limbs[i].humerus)
           .applyMatrix4(chest)
           .applyMatrix4(frame)
           .applyQuaternion(root.quaternion)
           .add(root.position);
+        if (sample.capture) {
+          const name = i ? "leftWrist" : "rightWrist";
+          const hand = (root.userData[name] ??= new V());
+          const a = joints.sides[i];
+          hand
+            .copy(a.wrist)
+            .addScaledVector(direction(a.elbow, a.wrist), 30)
+            .applyMatrix4(limbs[i].hand)
+            .applyMatrix4(chest)
+            .applyMatrix4(frame)
+            .applyQuaternion(root.quaternion)
+            .add(root.position);
+        }
       }
     }
     root.userData.kneeFocus = joints.sides[1].knee
@@ -662,54 +666,74 @@ export function animateBody(root, params, binding, onBind) {
     const sameChest = previousChest && chest.equals(previousChest);
     previousLegs = legs;
     previousChest = chest;
-    for (const { g, rest, weights, hands, feet, bodice, unlit, source } of moving) {
-      if (feet && sameLegs) continue;
-      if (bodice && sameChest && playing) continue;
-      const pos = g.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const w = weights[i],
-          l = limbs[w.side];
-        v.fromArray(rest, i * 3).multiplyScalar(500);
-        if (source && (mode === "native" || (mode === "legs" && source[i].leg))) {
-          native.skin(out, v, source[i]);
+    function skinPose(armsOnly = false) {
+      for (const { g, rest, weights, hands, feet, bodice, unlit, source } of moving) {
+        if (armsOnly && (feet || bodice)) continue;
+        if (feet && sameLegs) continue;
+        if (bodice && sameChest && playing) continue;
+        const pos = g.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const w = weights[i],
+            l = limbs[w.side];
+          if (armsOnly && g === skin && !w.arm) continue;
+          v.fromArray(rest, i * 3).multiplyScalar(500);
+          if (source && (mode === "native" || (mode === "legs" && source[i].leg))) {
+            native.skin(out, v, source[i]);
+            pos.setXYZ(i, out.x * 0.002, out.y * 0.002, out.z * 0.002);
+            continue;
+          }
+          if (hands && vmd) fingers.skin(v, i);
+          if (w.hem && mode === "native") v.addScaledVector(w.hem, l.cuffEase);
+          if (w.radial && vmd)
+            v.addScaledVector(w.radial, f * (0.45 + (mode === "native" ? 1.2 : 0.55) * cuff));
+          if (w.gather && l.gather) v.addScaledVector(w.gather, l.gather);
+          out.copy(v);
+          if (w.leg) {
+            if (l.flex) l.flex(out, w.kneeDistance);
+            else out.applyMatrix4(w.kneeDistance > 0 ? l.shin : l.thigh);
+            const ankle = mode === "custom" ? w.ankle : Math.max(w.ankle, w.sock);
+            if (ankle) out.lerp(temp.copy(v).applyMatrix4(l.foot), ankle);
+            if (w.hip < 1) out.lerp(v, 1 - w.hip);
+          } else if (w.arm) {
+            if (l.sweep) l.sweep(out, w.elbowDistance);
+            else out.applyMatrix4(w.elbowDistance > 0 ? l.forearm : l.humerus);
+            if (w.wrist) out.lerp(temp.copy(v).applyMatrix4(l.hand), w.wrist);
+            if (w.arm < 1) out.lerp(v, 1 - w.arm);
+            out.applyMatrix4(chest);
+          } else {
+            if (bodice && solved.spine) bodicePoint(out, v, joints, solved.spine, temp);
+            else if (w.chest) out.applyMatrix4(chest).lerp(v, 1 - w.chest);
+            if (w.neck) out.lerp(temp.copy(v).applyMatrix4(head), w.neck);
+          }
           pos.setXYZ(i, out.x * 0.002, out.y * 0.002, out.z * 0.002);
-          continue;
         }
-        if (hands && vmd) fingers.skin(v, i);
-        if (w.hem && mode === "native") v.addScaledVector(w.hem, l.cuffEase);
-        if (w.radial && vmd)
-          v.addScaledVector(w.radial, f * (0.45 + (mode === "native" ? 1.2 : 0.55) * cuff));
-        if (w.gather && l.gather) v.addScaledVector(w.gather, l.gather);
-        out.copy(v);
-        if (w.leg) {
-          if (l.flex) l.flex(out, w.kneeDistance);
-          else out.applyMatrix4(w.kneeDistance > 0 ? l.shin : l.thigh);
-          const ankle = mode === "custom" ? w.ankle : Math.max(w.ankle, w.sock);
-          if (ankle) out.lerp(temp.copy(v).applyMatrix4(l.foot), ankle);
-          if (w.hip < 1) out.lerp(v, 1 - w.hip);
-        } else if (w.arm) {
-          if (l.sweep) l.sweep(out, w.elbowDistance);
-          else out.applyMatrix4(w.elbowDistance > 0 ? l.forearm : l.humerus);
-          if (w.wrist) out.lerp(temp.copy(v).applyMatrix4(l.hand), w.wrist);
-          if (w.arm < 1) out.lerp(v, 1 - w.arm);
-          out.applyMatrix4(chest);
-        } else {
-          if (bodice && solved.spine) bodicePoint(out, v, joints, solved.spine, temp);
-          else if (w.chest) out.applyMatrix4(chest).lerp(v, 1 - w.chest);
-          if (w.neck) out.lerp(temp.copy(v).applyMatrix4(head), w.neck);
-        }
-        pos.setXYZ(i, out.x * 0.002, out.y * 0.002, out.z * 0.002);
+        if (g === skin && mode === "custom" && !armsOnly) smoothKnees(limbs);
+        pos.needsUpdate = true;
+        if (g.attributes.jaw) skinNormals(g);
+        // Unlit fabric does not read normals. Refresh them for stills and export.
+        else if (!playing || !unlit) g.computeVertexNormals();
+        g.computeBoundingSphere();
       }
-      if (g === skin && mode === "custom") smoothKnees(limbs);
-      pos.needsUpdate = true;
-      if (g.attributes.jaw) skinNormals(g);
-      // Unlit fabric does not read normals. Refresh them for stills and export.
-      else if (!playing || !unlit) g.computeVertexNormals();
-      g.computeBoundingSphere();
+    }
+    skinPose();
+    function finish() {
+      // An authored contact (the thinking pose) already pins fingers to
+      // the chin and opposite elbow with its own sleeve-aware solver.
+      if (p.garmentContact !== false && !(sample.ik?.contact && p.contactIK !== false)) {
+        if (clearance.adjust(solved)) {
+          if (mode !== "custom") native.update(solved, vmd ? q : null, f);
+          skinPose(true);
+        }
+        clearance.cuffs(solved, playing);
+      }
+      focusArms();
     }
     return {
+      finish,
       chestQ,
       reuseDrape: playing && vmd && sameLegs,
+      // Drive hair colliders from the captured pose, so changing hem
+      // waves does not feed small sleeve corrections into hair inertia.
       capsules: p.hairMotion && p.hairCollision ? hairCapsules(joints, head, chest, limbs) : [],
     };
   };

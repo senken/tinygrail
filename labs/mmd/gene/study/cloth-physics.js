@@ -31,6 +31,8 @@ function obstacles(root) {
   }
   const legs = [...sections.values()];
   const palms = [new T.Box3(), new T.Box3()];
+  // The imported hand vertices alternate sides in several batches.
+  const side = Uint8Array.from({ length: hands.count }, (_, i) => +(hands.getX(i) > 0));
   const box = new T.Box3();
   function update() {
     for (const group of legs) {
@@ -50,9 +52,7 @@ function obstacles(root) {
     }
     for (const palm of palms) palm.makeEmpty();
     for (let i = 0; i < hands.count; i++)
-      palms[+(i >= hands.count / 2)].expandByPoint(
-        tmp.fromBufferAttribute(hands, i).multiplyScalar(500)
-      );
+      palms[side[i]].expandByPoint(tmp.fromBufferAttribute(hands, i).multiplyScalar(500));
   }
   function restrict(base, point, padding = 0) {
     // Preserve the tailored clearance around fingers near the side seams.
