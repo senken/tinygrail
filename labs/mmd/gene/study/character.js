@@ -159,6 +159,7 @@ workshop(step, async (ctx) => {
         ? `<div class="row physics-bar">
       <label><input type="checkbox" id="hairMotion" checked/> 头发物理</label>
       <label><input type="checkbox" id="garmentContact" checked/> 手臂与衣裙避碰</label>
+      <label><input type="checkbox" id="handCloth" checked/> 手部压褶与摩擦</label>
       <label><input type="checkbox" id="clothMotion" checked/> <span id="clothLabel">裙摆与围裙</span></label>
       <small id="hairStatus"></small><button id="resetHair">物理归位</button>
     <button id="strainView" aria-pressed="false">拉伸热图</button>
@@ -385,8 +386,16 @@ workshop(step, async (ctx) => {
     const hair = physics && $("hairMotion").checked;
     const fabric = cloth && $("clothMotion").checked;
     const enabled = hair || fabric;
+    // Wind and orbit can advance the cloth while the pose is held. Start
+    // each contact solve from the original bones, never last frame's IK.
+    if (!finishPose && fabric && $("handCloth").checked && $("garmentContact").checked)
+      update({ ...playbackParams, phase: +$("phase").value }, true);
     const clothMoving = fabric && cloth.advance(time, angle, options);
-    finishPose?.();
+    finishPose?.(
+      fabric && $("handCloth").checked
+        ? (probes, push) => cloth.press(probes, push, time, options)
+        : undefined
+    );
     finishPose = null;
     const hairMoving = hair && physics.advance(time, angle, options, capsules);
     const moving = hairMoving || clothMoving;
@@ -490,7 +499,10 @@ workshop(step, async (ctx) => {
     }
   }
   function change(resetMotion = false) {
-    if (step === 6) $("selfCollision").disabled = !$("xpbd").checked;
+    if (step === 6) {
+      $("selfCollision").disabled = !$("xpbd").checked;
+      $("handCloth").disabled = !$("garmentContact").checked || !$("clothMotion").checked;
+    }
     for (const el of panel.querySelectorAll("[data-unit]"))
       $(el.id + "Value").value = el.value + el.dataset.unit;
     playbackParams = read();
@@ -529,6 +541,7 @@ workshop(step, async (ctx) => {
           "geneIK",
           "contactIK",
           "garmentContact",
+          "handCloth",
           "skinning",
           "hairMotion",
           "clothMotion",
@@ -723,7 +736,11 @@ workshop(step, async (ctx) => {
       update(params);
       repaint();
       resetPhysics();
-      finishPose();
+      finishPose(
+        $("clothMotion").checked && $("handCloth").checked && cloth
+          ? (probes, push) => cloth.press(probes, push, performance.now(), options)
+          : undefined
+      );
       finishPose = null;
       // packModel copies the rest buffers synchronously before wind resumes.
       requestDraw();

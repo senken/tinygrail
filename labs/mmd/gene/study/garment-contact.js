@@ -88,6 +88,7 @@ function project(s, e, w, u, v) {
 
 export function garmentContact(root, joints, moving, sweep) {
   const field = shell(root);
+  const waist = root.getObjectByName("Skirt")?.geometry.attributes.position.getY(0) * 500;
   const hands = moving.find((m) => m.hands);
   const sleeve = root.getObjectByName("Sleeves");
   const long = sleeve?.visible && sleeve.geometry.attributes.position.count > shortSleeveVertices;
@@ -95,7 +96,14 @@ export function garmentContact(root, joints, moving, sweep) {
   const sides = joints.sides.map((a, j) => {
     const ids = [];
     for (let i = 0; i < pos.count; i++) if (hands.weights[i].side === j) ids.push(i);
-    return { a, ids, axis: a.wrist.clone().sub(a.elbow).normalize() };
+    const axis = a.wrist.clone().sub(a.elbow).normalize();
+    const groups = [[], [], []];
+    const p = new V();
+    for (const i of ids) {
+      const d = p.fromBufferAttribute(pos, i).multiplyScalar(500).sub(a.wrist).dot(axis);
+      groups[d < 25 ? 0 : d < 55 ? 1 : 2].push(i);
+    }
+    return { a, ids, axis, groups: groups.filter((g) => g.length) };
   });
   const tmp = new V(),
     shift = new V(),
@@ -167,7 +175,24 @@ export function garmentContact(root, joints, moving, sweep) {
     }
     return true;
   }
-  function adjust(solved) {
+  // Track the same palm and distal finger clusters through the swing.
+  // The final hard pass below still tests every skinned finger vertex.
+  function probes(arms) {
+    const result = [];
+    for (const [j, arm] of arms.entries()) {
+      bend(arm);
+      for (const t of [0, 0.23, 0.46])
+        result.push({ center: arm.w.clone().lerp(arm.e, t), radius: long ? (t ? 36 : 30) : 15 });
+      for (const group of sides[j].groups) {
+        const center = new V();
+        for (const i of group) center.add(skinPoint(arm, i));
+        center.multiplyScalar(1 / group.length);
+        result.push({ center, radius: 15 });
+      }
+    }
+    return result;
+  }
+  function adjust(solved, press) {
     field.update();
     const { chest, limbs } = solved,
       inv = chest.clone().invert();
@@ -202,41 +227,85 @@ export function garmentContact(root, joints, moving, sweep) {
         turn: new Q(),
       };
     });
-    for (let iter = 0; iter < 14; iter++) {
-      let moved = false;
-      for (const [j, arm] of arms.entries()) {
-        bend(arm);
-        if (separate(arm, arms[1 - j], true)) moved = true;
-        if (separate(arm, arms[1 - j], false)) moved = true;
-        const { ids, e, w } = arm;
-        let depth = field.push(w, long ? 30 : 13, hit);
-        for (const id of ids) {
-          skinPoint(arm, id);
-          const d = field.push(point, 2.8, tmp);
-          if (d > depth) {
-            depth = d;
-            hit.copy(tmp);
+    let compliance;
+    function solve(iterations) {
+      for (let iter = 0; iter < iterations; iter++) {
+        let moved = false;
+        // Soft cuffs can flatten in a loaded patch. The final vertex
+        // projection still keeps the lace outside the deformed surface.
+        const ease = (p) => (compliance && long ? compliance(p) : 0);
+        for (const [j, arm] of arms.entries()) {
+          bend(arm);
+          if (separate(arm, arms[1 - j], true)) moved = true;
+          if (separate(arm, arms[1 - j], false)) moved = true;
+          const { ids, e, w } = arm;
+          let depth = field.push(w, long ? 30 - ease(w) : 13, hit);
+          for (const id of ids) {
+            skinPoint(arm, id);
+            const d = field.push(point, 2.8, tmp);
+            if (d > depth) {
+              depth = d;
+              hit.copy(tmp);
+            }
+          }
+          if (depth > 0.15) {
+            w.add(hit);
+            moved = true;
+          }
+          for (let k = 0; k < 8; k++) {
+            const t = k / 8;
+            point.copy(e).lerp(w, t);
+            const r = long ? 26 + 10 * smoothstep(t, 0.05, 0.5) - ease(point) : 15;
+            if (field.push(point, r, tmp) < 0.2) continue;
+            // A small displacement of the wrist releases the pole on
+            // nearly straight arms, avoiding an abrupt elbow flip.
+            e.addScaledVector(tmp, 0.85 * (1 - t));
+            w.addScaledVector(tmp, 0.26 + 0.64 * t);
+            moved = true;
           }
         }
-        if (depth > 0.15) {
-          w.add(hit);
-          moved = true;
+        if (!moved) break;
+        for (const { s, e, w, u, v } of arms) project(s, e, w, u, v);
+      }
+    }
+    if (press) {
+      // Predict the reachable contact for a deeply crossed arm. A raw
+      // tracked hand can be on the opposite side of the torso. Retain
+      // only the last compliant part of that approach for cloth loading.
+      const predict = arms.some((arm) => arm.w.y < waist + 95);
+      if (predict) {
+        solve(3);
+        for (const arm of arms) {
+          arm.seed = arm.w.clone();
+          arm.pole = arm.e.clone();
         }
-        for (let k = 0; k < 8; k++) {
-          const t = k / 8;
-          point.copy(e).lerp(w, t);
-          const r = long ? 26 + 10 * smoothstep(t, 0.05, 0.5) : 15;
-          if (field.push(point, r, tmp) < 0.2) continue;
-          // A small displacement of the wrist releases the pole on
-          // nearly straight arms, avoiding an abrupt elbow flip.
-          e.addScaledVector(tmp, 0.85 * (1 - t));
-          w.addScaledVector(tmp, 0.26 + 0.64 * t);
-          moved = true;
+        for (const { w, w0, e, e0 } of arms) {
+          w.lerp(w0, Math.min(1, 24 / (w.distanceTo(w0) || 1)));
+          e.lerp(e0, Math.min(1, 24 / (e.distanceTo(e0) || 1)));
         }
       }
-      if (!moved) break;
-      for (const { s, e, w, u, v } of arms) project(s, e, w, u, v);
+      compliance = press(probes(arms), field.push);
+      if (compliance) field.update();
+      for (const arm of arms) {
+        arm.w.copy(arm.w0);
+        arm.e.copy(arm.e0);
+      }
     }
+    // Re-solve from the unmodified pose, so pressure can actually
+    // reduce the arm correction rather than locking the prediction in.
+    solve(14);
+    // A small indentation can switch the nearest exit to the other
+    // side of a crease. Keep the free-cloth approach in that case and
+    // release it by at most the available contact travel before solving.
+    let flipped = false;
+    for (const arm of arms) {
+      if (!compliance || !arm.seed || arm.w.distanceTo(arm.seed) < 32) continue;
+      arm.w.copy(arm.seed).lerp(arm.w0, Math.min(1, 15 / (arm.seed.distanceTo(arm.w0) || 1)));
+      arm.e.copy(arm.pole).lerp(arm.e0, Math.min(1, 15 / (arm.pole.distanceTo(arm.e0) || 1)));
+      project(arm.s, arm.e, arm.w, arm.u, arm.v);
+      flipped = true;
+    }
+    if (flipped) solve(14);
     let changed = false;
     for (const arm of arms) {
       const { a, l, start, mid, end, e, w, e0, w0, turn } = arm;

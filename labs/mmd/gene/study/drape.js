@@ -271,7 +271,7 @@ export function apronClearance(skirt, cut) {
   const a = new V(),
     b = new V(),
     c = new V();
-  function separate() {
+  function separate(clearance) {
     bins.clear();
     for (let i = width; i < pos.count; i++) {
       const key = cell(pos.getY(i)) * 256 + cell(pos.getX(i));
@@ -302,7 +302,7 @@ export function apronClearance(skirt, cut) {
             if (u < 0 || v < 0 || u + v > 1) continue;
             const gap = pos.getZ(j) - (a.z + u * b.z + v * c.z);
             const h = waist - pos.getY(j);
-            if (h > 0) angle = Math.max(angle, (0.007 - gap) / Math.max(0.08, h));
+            if (h > 0) angle = Math.max(angle, (clearance - gap) / Math.max(0.08, h));
           }
         }
     }
@@ -324,7 +324,7 @@ export function apronClearance(skirt, cut) {
   }
   // A lifted edge can meet a different pleat. Check once more in its
   // new position instead of assuming a flat supporting surface.
-  return () => {
-    if (separate()) separate();
+  return (clearance = 0.007) => {
+    if (separate(clearance)) separate(clearance);
   };
 }

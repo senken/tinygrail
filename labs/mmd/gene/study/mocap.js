@@ -372,7 +372,11 @@ async function character(framing) {
         if (!simulate || !clothMotion) cloth?.reset(0);
         const ms = (1000 * sample.index) / fps;
         const clothMoving = clothMotion && cloth.advance(ms, 0, dynamics);
-        state.finish();
+        state.finish(
+          clothMotion && $("handCloth").checked
+            ? (probes, push) => cloth.press(probes, push, ms, dynamics)
+            : undefined
+        );
         const hairMoving = hairMotion && hair.advance(ms, 0, dynamics, state.capsules);
         $("physics").textContent =
           [
@@ -458,6 +462,7 @@ async function start() {
     digits: $("digits").checked,
     contact: $("contact").checked,
     garmentContact: $("garmentContact").checked,
+    handCloth: $("handCloth").checked,
     roll: $("roll").checked,
     joint: $("joint").checked,
     spine: $("spine").value === "ik",
@@ -483,6 +488,8 @@ async function start() {
       $(id).disabled = !$(id.startsWith("hair") ? "hairMotion" : "clothMotion").checked;
     }
     $("garmentContact").disabled = !$("contact").checked;
+    $("handCloth").disabled =
+      $("garmentContact").disabled || !$("garmentContact").checked || !$("clothMotion").checked;
     $("xpbd").disabled = !$("clothMotion").checked;
     $("selfCollision").disabled = $("xpbd").disabled || !$("xpbd").checked;
     for (const el of document.querySelectorAll("[data-solver]")) {
@@ -752,6 +759,7 @@ async function start() {
         "digits",
         "contact",
         "garmentContact",
+        "handCloth",
         "xpbd",
         "selfCollision",
       ])
@@ -1153,7 +1161,7 @@ async function start() {
       updateSwing();
       previewSwing();
     };
-  for (const id of ["xpbd", "selfCollision", "garmentContact"])
+  for (const id of ["xpbd", "selfCollision", "garmentContact", "handCloth"])
     $(id).onchange = () => {
       updateSwing();
       previewSwing();

@@ -1,6 +1,7 @@
 import * as T from "three";
 import { scale } from "./neck.js";
 import { lineHem } from "./cloth-mask.js";
+import { handDrape } from "./hand-drape.js";
 import { windField } from "./wind.js";
 import { pattern, support, apronClearance } from "./drape.js";
 import { strainView } from "./cloth-strain.js";
@@ -589,11 +590,13 @@ export function clothPhysics(root) {
   const frame = new T.Matrix4(),
     previous = new T.Matrix4(),
     relative = new T.Matrix4();
+  const hands = handDrape(root, cuts, contacts);
   let active = false,
     lastTime;
   const torso = new T.Quaternion(),
     belt = new V(0, waist, 0);
   function capture(chest, reuseDrape = false, settings = {}) {
+    hands.restore();
     // Feed a fraction of torso movement into inertia around the belt,
     // even in gestures with stationary feet. Keep the actual belt pinned.
     torso.identity().slerp(chest, 0.34);
@@ -618,7 +621,9 @@ export function clothPhysics(root) {
       .setPosition(tmp.copy(belt).applyQuaternion(torso).negate().add(belt));
     frame.multiply(relative);
   }
-  function reset(angle) {
+  function reset(angle, settle = false) {
+    hands.restore();
+    if (!settle) hands.reset();
     sample(angle);
     previous.copy(frame);
     lastTime = undefined;
@@ -692,7 +697,7 @@ export function clothPhysics(root) {
       for (const g of grids) energy = Math.max(energy, g.solve(options, wind, contacts, flare));
     }
     if (!options.wind && energy < 0.003) {
-      reset(angle);
+      reset(angle, true);
       return false;
     }
     render(options);
@@ -705,5 +710,5 @@ export function clothPhysics(root) {
     for (const s of surfaces) s.render(contacts, null, options);
     lineHem(root);
   }
-  return { advance, reset, capture, apron: !!apron, inspect: strainView(cuts) };
+  return { advance, reset, capture, press: hands.press, apron: !!apron, inspect: strainView(cuts) };
 }

@@ -1,5 +1,6 @@
 // Check final skinned triangles independently of the arm IK and cloth proxies.
-// Use --hd for the alternate capture and --before to measure the disabled solver.
+// --hd loads the alternate capture. --before disables arm clearance,
+// --rigid keeps IK only and --fast drops two frames between samples.
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 async function handChecker() {
@@ -124,14 +125,81 @@ async function handChecker() {
   };
 }
 
+// A flat swatch makes the sign of friction and the release of pressure
+// measurable independently of the captured skeleton and skirt motion.
+async function swatch() {
+  const T = await import("three");
+  const { handDrape } = await import("/gene/study/hand-drape.js");
+  const { pattern } = await import("/gene/study/drape.js");
+  const mesh = new T.Mesh(new T.PlaneGeometry(0.48, 0.48, 40, 40));
+  mesh.name = "Apron";
+  mesh.geometry.translate(0, 1, 0.24);
+  const pos = mesh.geometry.attributes.position,
+    center = 20 * 41 + 20;
+  const cut = pattern(mesh, 41);
+  const patch = handDrape(new T.Group(), new Map([[mesh, cut]]), { space: () => 100 });
+  const gap = (p, r, out) => {
+    if (Math.abs(p.x) > 48) return 0;
+    const d = Math.max(0, 120 + r - p.z);
+    out.set(0, 0, d);
+    return d;
+  };
+  function sample(i, x) {
+    patch.restore();
+    patch.press([{ center: new T.Vector3(x, 500, 123), radius: 15 }], gap, i * 40, {});
+    return [pos.getX(center) * 500, 120 - pos.getZ(center) * 500];
+  }
+  sample(0, -9);
+  const [drag, depth] = sample(1, 0);
+  const rim = pos.getZ(center + 10) * 500 - 120;
+  const pin = pos.array.slice(0, 123).every((v, i) => v === cut.rest[i]);
+  for (let i = 2; i < 14; i++) sample(i, 0);
+  const steady = sample(14, 0)[1];
+  let released;
+  for (let i = 15; i <= 30; i++) released = sample(i, 110)[1];
+  patch.reset();
+  const start = sample(0, -86)[1];
+  const swept = sample(1, 86)[1];
+  patch.reset();
+  const jumped = sample(15, 86)[1];
+  patch.restore();
+  return {
+    drag,
+    depth,
+    rim,
+    pin,
+    steady,
+    released,
+    start,
+    swept,
+    jumped,
+    restored: pos.array.every((v, i) => v === cut.rest[i]),
+  };
+}
+
 async function inspect(p) {
   const before = process.argv.includes("--before");
+  const rigid = process.argv.includes("--rigid");
+  const stride = process.argv.includes("--fast") ? 3 : 1;
+  await p.route("**/rig.js", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(
+      "function finish(press) {",
+      `function finish(press) {
+      const read=()=>joints.sides.map((a,j)=>a.wrist.clone().applyMatrix4(limbs[j].hand).applyMatrix4(chest));
+      const initial=read(), belt=window.restBelt;
+      window.corrections=()=>read().map((p,j)=>initial[j].y<belt+15?p.distanceTo(initial[j]):null).filter(n=>n!==null);
+    `
+    );
+    await route.fulfill({ response, body });
+  });
   await p.route("**/mocap.js", async (r) => {
     const response = await r.fetch();
     const body = (await response.text())
       .replace(
         "view.mount(root",
         `window.demo=root;
+      window.restBelt=root.getObjectByName("Skirt").geometry.attributes.position.getY(0)*500;
       {const p=root.getObjectByName("VRoidHands").geometry.attributes.position;
        window.handSides=Array.from({length:p.count},(_,i)=>+(p.getX(i)>0))}
       view.mount(root`
@@ -150,31 +218,56 @@ async function inspect(p) {
   await p.goto(url.href);
   await p.waitForFunction(() => document.getElementById("status").textContent.includes("已就绪"));
   assert(await p.isChecked("#garmentContact"));
+  assert(await p.isChecked("#handCloth"));
+  const result = await p.evaluate(swatch);
+  console.log("Contact swatch", result);
+  assert(result.pin && result.restored);
+  assert(result.depth > 5 && result.drag > 0 && result.rim > 0);
+  assert(Math.abs(result.steady - result.depth) < 2 && result.released < 0.01);
+  assert(result.start < 0.01 && result.swept > 1 && result.jumped < 0.01);
   if (before) await p.uncheck("#garmentContact");
+  if (rigid) await p.uncheck("#handCloth");
   await p.evaluate(handChecker);
   const failures = [],
     counts = {};
-  for (let start = 0; start < 750; start += 25) {
-    const hits = await p.evaluate((start) => {
-      const out = [];
-      for (let i = start; i < start + 25; i++) {
-        window.sampleFrame(i);
-        const pairs = Object.keys(window.checkHands());
-        if (pairs.length) out.push({ i, pairs });
-      }
-      return out;
-    }, start);
+  const wrists = [];
+  for (let start = 0; start < 750; start += 25 * stride) {
+    const { hits, distances } = await p.evaluate(
+      ({ start, stride }) => {
+        const out = [],
+          distances = [];
+        for (let i = start; i < start + 25 * stride; i += stride) {
+          window.sampleFrame(i);
+          distances.push(...window.corrections());
+          const pairs = Object.keys(window.checkHands());
+          if (pairs.length) out.push({ i, pairs });
+        }
+        return { hits: out, distances };
+      },
+      { start, stride }
+    );
+    wrists.push(...distances);
     failures.push(...hits);
     for (const { pairs } of hits) for (const key of pairs) counts[key] = (counts[key] ?? 0) + 1;
   }
   console.log(
     url.href,
-    before ? "off" : "on",
+    before ? "off" : rigid ? "rigid" : "coupled",
     "contacts in",
     failures.length,
-    "of 750 frames",
+    "of",
+    750 / stride,
+    "frames",
     counts,
     failures.slice(0, 5)
+  );
+  assert(wrists.length && wrists.every(Number.isFinite));
+  console.log(
+    "Wrist shift near/below belt (pattern units)",
+    wrists.length,
+    wrists.reduce((s, x) => s + x, 0) / wrists.length,
+    "max",
+    Math.max(...wrists)
   );
   if (!before) assert.equal(failures.length, 0);
 }

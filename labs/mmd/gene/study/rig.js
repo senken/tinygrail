@@ -716,11 +716,11 @@ export function animateBody(root, params, binding, onBind) {
       }
     }
     skinPose();
-    function finish() {
+    function finish(press) {
       // An authored contact (the thinking pose) already pins fingers to
       // the chin and opposite elbow with its own sleeve-aware solver.
       if (p.garmentContact !== false && !(sample.ik?.contact && p.contactIK !== false)) {
-        if (clearance.adjust(solved)) {
+        if (clearance.adjust(solved, press)) {
           if (mode !== "custom") native.update(solved, vmd ? q : null, f);
           skinPose(true);
         }
