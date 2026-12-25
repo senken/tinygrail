@@ -1,3 +1,4 @@
+import { Matrix4, Quaternion } from "three";
 // Keep decoding and recognition local. Each detector sees the crop only.
 const base = new URL("../mocap/", import.meta.url).href;
 export function waitVideo(video, event, signal) {
@@ -134,11 +135,52 @@ export async function handCrops(files, HandLandmarker) {
   return { detect, close };
 }
 
+// Square, unrotated head crops keep the rotation in the camera frame.
+// IMAGE mode avoids feeding the last crop's tracking box into the next
+// moving crop. Retain just the rigid rotation, not the dense facial mesh.
+export async function faceCrops(files, FaceLandmarker) {
+  const tracker = await FaceLandmarker.createFromOptions(files, {
+    baseOptions: { modelAssetPath: base + "face_landmarker.task" },
+    runningMode: "IMAGE",
+    numFaces: 1,
+    outputFacialTransformationMatrixes: true,
+    minFaceDetectionConfidence: 0.35,
+    minFacePresenceConfidence: 0.45,
+  });
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 256;
+  const ctx = tile.getContext("2d", { alpha: false, willReadFrequently: true });
+  function detect(video, [x, y, w, h], p) {
+    if (!p || p[0][3] < 0.28) return null;
+    const torso = Math.hypot(
+      ((p[11][0] + p[12][0] - p[23][0] - p[24][0]) * w) / 2,
+      ((p[11][1] + p[12][1] - p[23][1] - p[24][1]) * h) / 2
+    );
+    const size = Math.min(w, h, Math.max(h * 0.14, torso * 0.86));
+    const center = (k) => p[0][k] * 0.5 + (p[7][k] + p[8][k]) * 0.25;
+    const u = Math.max(0, Math.min(w - size, center(0) * w - size / 2));
+    const v = Math.max(0, Math.min(h - size, center(1) * h - size * 0.55));
+    ctx.drawImage(video, x + u, y + v, size, size, 0, 0, 256, 256);
+    const r = tracker.detect(tile);
+    const m = r.facialTransformationMatrixes[0]?.data,
+      nose = r.faceLandmarks[0]?.[1];
+    if (
+      !m ||
+      !nose ||
+      Math.hypot(u + size * nose.x - w * p[0][0], v + size * nose.y - h * p[0][1]) > size * 0.27
+    )
+      return null;
+    const q = new Quaternion().setFromRotationMatrix(new Matrix4().fromArray(m)).normalize();
+    return q.toArray().every(Number.isFinite) ? q.toArray().map(round) : null;
+  }
+  return { detect, close: () => tracker.close() };
+}
+
 export async function detectVideo(
   video,
-  { crop = "full", fps = 25, hands = true, signal, progress = () => {} } = {}
+  { crop = "full", fps = 25, hands = true, faces = true, signal, progress = () => {} } = {}
 ) {
-  const { FilesetResolver, PoseLandmarker, HandLandmarker } = await import(
+  const { FilesetResolver, PoseLandmarker, HandLandmarker, FaceLandmarker } = await import(
     base + "vision_bundle.mjs"
   );
   const files = await FilesetResolver.forVisionTasks(base + "wasm");
@@ -155,7 +197,7 @@ export async function detectVideo(
   canvas.height = Math.round(rect[3] * scale);
   const frames = [],
     count = Math.ceil(duration * fps - 1e-6);
-  let pose, hand, crops;
+  let pose, hand, crops, face;
   try {
     pose = await PoseLandmarker.createFromOptions(files, {
       ...options("pose_landmarker_full"),
@@ -163,6 +205,7 @@ export async function detectVideo(
       minPoseDetectionConfidence: 0.4,
       minTrackingConfidence: 0.45,
     });
+    if (faces) face = await faceCrops(files, FaceLandmarker);
     if (hands) {
       crops = await handCrops(files, HandLandmarker);
       hand = await HandLandmarker.createFromOptions(files, {
@@ -185,13 +228,18 @@ export async function detectVideo(
         : null;
       const fingers = hand?.detectForVideo(canvas, t * 1000);
       const palms = fingers?.landmarks.map((pts, j) => pack(pts, fingers.worldLandmarks[j])) ?? [];
-      frames.push({ body, palms: crops ? crops.detect(video, rect, body, t * 1000, palms) : [] });
+      frames.push({
+        body,
+        face: face?.detect(video, rect, body),
+        palms: crops ? crops.detect(video, rect, body, t * 1000, palms) : [],
+      });
       progress(i + 1, count, canvas, frames[i]);
     }
     if (!frames.some((f) => f.body))
       throw Error("未识别到人体，请检查裁切范围或换用清晰的全身视频");
     return { version: 1, duration, fps, crop, width: rect[2], height: rect[3], frames };
   } finally {
+    face?.close();
     crops?.close();
     hand?.close();
     pose?.close();

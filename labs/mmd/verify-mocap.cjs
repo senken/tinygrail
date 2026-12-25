@@ -43,6 +43,46 @@ async function verify(p) {
     return pixel();
   };
   const first = await pixel();
+  // Read the actual head pivot after skinning. A plausible face overlay
+  // is not sufficient if the rotation never reaches the rendered model.
+  const checkHead = async (hd) => {
+    if (!(await p.evaluate(() => window.track.frames.some((f) => f.headMeasured)))) return;
+    await p.click("#turnExample");
+    assert.equal(await p.inputValue("#shot"), "face");
+    const heading = () =>
+      p.evaluate(async () => {
+        const { Euler, Quaternion } = await import("three");
+        const face = actor.getObjectByName("Face");
+        const orientation = face.parent.getWorldQuaternion(new Quaternion());
+        return new Euler()
+          .setFromQuaternion(orientation, "YXZ")
+          .toArray()
+          .slice(0, 3)
+          .map((x) => (x * 180) / Math.PI);
+      });
+    const current = await heading(),
+      fitted = await pixel();
+    await p.uncheck("#head");
+    const previous = await heading();
+    assert.equal(await p.inputValue("#seek"), "2.16");
+    assert.notEqual(await pixel(), fitted);
+    await p.check("#head");
+    assert.equal(await pixel(), fitted);
+    console.log("2.16s head pitch, yaw, roll", previous, current);
+    assert.ok(current[1] < -14 && Math.abs(current[2]) < 7 && current[1] < previous[1] - 5);
+    await seek(4.8);
+    assert.match(await p.innerText("#headStatus"), /转身推断/);
+    assert.ok(Math.abs((await heading())[1]) > 140);
+    if (hd) {
+      await seek(7.36);
+      assert.ok((await heading())[0] > 14);
+      await seek(7.88);
+      assert.ok((await heading())[2] < -10);
+    }
+    await p.click("#faceShot");
+    await seek(0);
+  };
+  await checkHead(false);
   assert.equal(await p.inputValue("#spine"), "ik");
   await p.click('[data-beat="9.52"]');
   const hip = await pixel();
@@ -165,6 +205,7 @@ async function verify(p) {
     );
     assert.equal(await p.inputValue("#seek"), "14.4");
     assert.ok((await pixel()) !== mid);
+    await checkHead(true);
     await checkWaist();
     await seek(14.4);
     await p.click("#example");
@@ -249,6 +290,9 @@ async function verify(p) {
   assert.equal(data.settings.contact, true);
   assert.equal(data.settings.spine, true);
   assert.equal(data.settings.hops, true);
+  assert.equal(data.settings.head, true);
+  if (data.data.frames.some((f) => f.face))
+    assert.ok(data.data.frames.filter((f) => f.face?.length === 4).length > 600);
   await p.setInputFiles("#import", path);
   await p.waitForFunction(() => +document.querySelector("#seek").value === 0);
   assert.ok((await pixel()) === first);
@@ -260,6 +304,11 @@ async function verify(p) {
       const original = await (await fetch("/gene/mocap/" + clip + ".json")).json();
       const detail = await fetch("/gene/mocap/" + clip + "-detail.json");
       const raw = detail.ok ? await detail.json() : original;
+      const cache = await fetch("/gene/mocap/" + clip + "-face.json");
+      if (cache.ok) {
+        const { faces } = await cache.json();
+        raw.frames.forEach((f, i) => (f.face = faces[i]));
+      }
       const b = await fingers(),
         joints = anchors({});
       const options = { smoothing: 0.58, depth: 0.82, lock: true, travel: true, fast: true };
@@ -324,6 +373,22 @@ async function verify(p) {
       const measured = count(track);
       const initial = count(fitCapture(original, {}, b, options));
       if (detail.ok && measured <= initial) throw Error("no gain in hand coverage");
+      if (cache.ok) {
+        const bodyOnly = fitCapture(raw, {}, b, { ...options, head: false });
+        let fitErr = 0,
+          oldErr = 0,
+          step = 0;
+        const head = (f) => f.rotation.clone().multiply(f.q.上半身).multiply(f.q.頭);
+        for (const [i, f] of track.frames.entries()) {
+          if (i) step = Math.max(step, head(f).angleTo(head(track.frames[i - 1])));
+          if (!raw.frames[i].face) continue;
+          const q = f.q.頭.clone().fromArray(raw.frames[i].face).normalize();
+          fitErr += head(f).angleTo(q);
+          oldErr += head(bodyOnly.frames[i]).angleTo(q);
+        }
+        if (!(fitErr < oldErr * 0.45 && step < 0.68))
+          throw Error("head drift or snap " + [fitErr, oldErr, step]);
+      }
       const digits = Object.keys(track.frames[0].q).filter((k) => k.includes("指"));
       if (digits.length !== 30) throw Error("missing finger bones");
       for (const j of [0, 1]) {

@@ -39,6 +39,7 @@
         <option>15</option>
         <option>10</option></select
       >帧/秒
+      <label><input type="checkbox" id="faces" checked /> 面部局部识别</label>
       <label><input type="checkbox" id="hands" checked /> 手部局部识别</label>
       <button id="detect" disabled>重新识别</button><button id="cancel" hidden>取消</button>
       <small>仅在本机处理前 30 秒</small>
@@ -125,9 +126,17 @@
         </span>
       </div>
       <div class="bar">
-        <b>手部</b>
-        <select id="shot" aria-label="手部特写">
+        <b>头部</b>
+        <label><input type="checkbox" id="head" checked /> 面部朝向拟合</label>
+        <button id="faceShot" aria-pressed="false">头部特写</button>
+        <button id="turnExample" hidden>左转头 2.16 s</button>
+        <small id="headStatus"></small>
+      </div>
+      <div class="bar">
+        <b>镜头</b>
+        <select id="shot" aria-label="动作特写">
           <option value="dance">全身</option>
+          <option value="face">头部特写</option>
           <option value="rightWrist">右手特写</option>
           <option value="leftWrist">左手特写</option>
         </select>

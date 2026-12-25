@@ -103,6 +103,11 @@ if (process.argv.includes("--mocap")) {
     [google + "pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"]
   );
   await fetchFile(
+    "gene/mocap/face_landmarker.task",
+    "64184E229B263107BC2B804C6625DB1341FF2BB731874B0BCC2FE6544E0BC9FF",
+    [google + "face_landmarker/face_landmarker/float16/1/face_landmarker.task"]
+  );
+  await fetchFile(
     "gene/mocap/hand_landmarker.task",
     "FBC2A30080C3C557093B5DDFC334698132EB341044CCEE322CCF8BCF3607CDE1",
     [google + "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"]

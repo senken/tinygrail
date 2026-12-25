@@ -2,6 +2,7 @@ import { Vector3 as V, Quaternion as Q, Matrix4 as M, MathUtils } from "three";
 import { anchors, elbowSweep } from "./rig.js";
 import { prepareHands, constrainHands } from "./mocap-contact.js";
 import { solveSpine, spinePose } from "./spine.js";
+import { headTrack, aimHead } from "./mocap-head.js";
 import { solveBody } from "./mocap-ik.js";
 import { planHops, applyFlight } from "./mocap-jump.js";
 import { plantFeet } from "./mocap-support.js";
@@ -473,6 +474,7 @@ export function fitCapture(data, params, binding, options, surface) {
       for (const key of ["up", "fore", "palm"]) soften((f) => f.arms[j][key], j);
     soften((f) => f.q.頭);
   }
+  if (options.head !== false) headTrack(data, frames, options.smoothing);
   if (options.joint !== false) {
     solveBody(
       frames,
@@ -502,6 +504,7 @@ export function fitCapture(data, params, binding, options, surface) {
         })
     );
   }
+  if (options.joint === false) for (const f of frames) aimHead(f);
   if (options.spine !== false && options.joint === false)
     for (const f of frames) {
       solveSpine(f, joints);

@@ -1,4 +1,5 @@
 import { Vector3 as V, Vector4, Quaternion as Q, MathUtils } from "three";
+import { aimHead } from "./mocap-head.js";
 import { solveSpine, spinePose } from "./spine.js";
 import { shoePoints } from "./mocap-support.js";
 
@@ -183,6 +184,7 @@ export function solveBody(frames, joints, fps, options, solveLegs, solveArms) {
     });
     f.q.上半身 = chest[i];
     f.q.頭 = head[i];
+    aimHead(f);
     if (options.spine !== false) {
       solveSpine(f, joints);
       f.spine = spinePose(joints, f.q);

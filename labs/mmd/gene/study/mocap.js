@@ -15,6 +15,7 @@ import { animateBody } from "./rig.js";
 import { hairPhysics } from "./hair-physics.js";
 import { clothPhysics } from "./cloth-physics.js";
 import { contactGeometry } from "./mocap-contact.js";
+import { cameraAngles } from "./mocap-head.js";
 import { torsoAngles } from "./spine.js";
 import { fitCapture } from "./mocap-fit.js";
 import { loadVideo, detectVideo, region, matchHands } from "./mocap-detect.js";
@@ -101,14 +102,18 @@ function sourceView(source, rect, row, matched) {
   }
   const j = handSide();
   const hands = matched ?? (row?.body ? matchHands(row.body, row.palms, rect[2], rect[3]) : []);
-  const focus = j >= 0 && row?.body && (hands[j]?.[9] ?? row.body[16 - j]);
+  const closeUp = $("shot").value === "face";
+  const focus =
+    closeUp && row?.body
+      ? [0, 1].map((k) => row.body[0][k] * 0.5 + (row.body[7][k] + row.body[8][k]) * 0.25)
+      : j >= 0 && row?.body && (hands[j]?.[9] ?? row.body[16 - j]);
   const k = focus ? c.width / (rect[3] * 0.215) : Math.min(c.width / rect[2], c.height / rect[3]),
     w = k * rect[2],
     h = k * rect[3],
     x = c.width / 2 - (focus ? focus[0] : 0.5) * w,
     y = c.height / 2 - (focus ? focus[1] : 0.5) * h;
   ctx.drawImage(source, ...rect, x, y, w, h);
-  if (!$("overlay").checked || !row?.body) return;
+  if (closeUp || !$("overlay").checked || !row?.body) return;
   const xy = (p) => [x + p[0] * w, y + p[1] * h];
   if (!focus || !hands[j]) bones(ctx, row.body.map(xy), true);
   hands.forEach((p, i) => {
@@ -393,6 +398,11 @@ function validate(data) {
     !data.frames.every(
       (f) =>
         (!f.body || valid(f.body, 33)) &&
+        (f.face == null ||
+          (Array.isArray(f.face) &&
+            f.face.length === 4 &&
+            f.face.every(Number.isFinite) &&
+            Math.abs(1 - Math.hypot(...f.face)) < 0.01)) &&
         Array.isArray(f.palms) &&
         f.palms.length <= 2 &&
         f.palms.every((p) => valid(p, 21))
@@ -422,6 +432,7 @@ async function start() {
     joint: $("joint").checked,
     spine: $("spine").value === "ik",
     hops: $("hops").checked,
+    head: $("head").checked,
     hairMotion: $("hairMotion").checked,
     clothMotion: $("clothMotion").checked,
     hairSwing: +$("hairSwing").value / 100,
@@ -448,7 +459,7 @@ async function start() {
       $("nextHand").disabled = !fit || !fit.frames.some((f) => f.matched.some(Boolean));
       $("roll").disabled = !$("lock").checked;
       $("detect").disabled = !video;
-      $("crop").disabled = $("fps").disabled = $("hands").disabled = !video;
+      $("crop").disabled = $("fps").disabled = $("faces").disabled = $("hands").disabled = !video;
       for (const id of ["play", "prev", "next", "seek", "refit", "store", "export"])
         $(id).disabled = !fit;
     }
@@ -471,6 +482,25 @@ async function start() {
     );
     skeleton(sample.frame, angle);
     if (sample.frame.lift && handSide() < 0) $("feet").textContent += "　· 短跳";
+    const f = sample.frame;
+    const camera = f.rotation.clone().multiply(f.q.上半身).multiply(f.q.頭);
+    const status = !$("head").checked
+      ? "旧版 · 身体关键点"
+      : !f.headWeight
+        ? "身体估计"
+        : f.headTurn
+          ? "转身推断"
+          : f.headWeight < 0.99
+            ? "过渡"
+            : f.headMeasured
+              ? "面部识别"
+              : "短时插值";
+    $("headStatus").textContent =
+      status +
+      "　" +
+      cameraAngles(camera)
+        .map((v, j) => ["水平", "俯仰", "侧倾"][j] + " " + v.toFixed(1) + "°")
+        .join("　");
     const { input, output } = torsoAngles(sample.frame, fit.joints);
     $("torso").textContent =
       "识别估计 → 模型　" +
@@ -543,7 +573,7 @@ async function start() {
       URL.revokeObjectURL(video.src);
     }
     sampleName = null;
-    $("hipExamples").hidden = true;
+    $("turnExample").hidden = $("hipExamples").hidden = true;
     video = next;
     if (video)
       video.onseeked = () => {
@@ -562,6 +592,7 @@ async function start() {
   function activate(raw, name, source, settings) {
     validate(raw);
     if (settings) {
+      $("head").checked = settings.head === true;
       $("hops").checked = settings.hops === true;
       $("spine").value = settings.spine ? "ik" : "legacy";
       for (const [id, key] of [
@@ -600,6 +631,8 @@ async function start() {
       data.frames.filter((f) => f.body).length +
       " / " +
       data.frames.length +
+      " 帧　/　面部 " +
+      data.frames.filter((f) => f.face).length +
       " 帧　/　手部与腕点匹配 " +
       counts.filter(Boolean).length +
       " 帧　/　双手 " +
@@ -616,20 +649,32 @@ async function start() {
     busy(true);
     message("读取本机样片…");
     try {
-      const [a, b] = await Promise.all([
+      const [a, b, faces] = await Promise.all([
         fetch("gene/mocap/" + filename + ".mp4"),
         fetch("gene/mocap/" + filename + "-detail.json").then((r) =>
           r.ok ? r : fetch("gene/mocap/" + filename + ".json")
         ),
+        fetch("gene/mocap/" + filename + "-face.json")
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
       ]);
       if (!a.ok || !b.ok) throw Error("本机没有预置样片，请导入视频或动作 JSON");
+      const raw = await b.json();
+      if (
+        faces &&
+        faces.width === raw.width &&
+        faces.height === raw.height &&
+        faces.fps === raw.fps &&
+        faces.faces?.length === raw.frames.length
+      )
+        raw.frames.forEach((f, i) => (f.face = faces.faces[i]));
       activate(
-        await b.json(),
+        raw,
         "舞蹈 · 右侧全身 30s" + (hd ? " · 4K 源" : " · 480p"),
         await loadVideo(new Blob([await a.arrayBuffer()], { type: "video/mp4" }))
       );
       sampleName = filename;
-      $("hipExamples").hidden = false;
+      $("turnExample").hidden = $("hipExamples").hidden = false;
       if (previousTime) seek(previousTime);
     } catch (e) {
       fail(e);
@@ -658,7 +703,7 @@ async function start() {
       $("detect").textContent = "开始识别";
       $("skeleton").getContext("2d").clearRect(0, 0, 600, 720);
       $("dancer").style.visibility = "hidden";
-      $("feet").textContent = $("handStatus").textContent = "";
+      $("headStatus").textContent = $("feet").textContent = $("handStatus").textContent = "";
       sourceView(video, region(video, $("crop").value));
       message(file.name);
     } catch (e) {
@@ -687,6 +732,7 @@ async function start() {
         crop: $("crop").value,
         fps: +$("fps").value,
         hands: $("hands").checked,
+        faces: $("faces").checked,
         signal: controller.signal,
         progress: (i, n, c, row) => {
           $("progress").value = i / n;
@@ -707,7 +753,23 @@ async function start() {
     }
   };
   $("cancel").onclick = () => controller?.abort();
-  $("overlay").onchange = $("shot").onchange = () => show(time, true);
+  function updateShot() {
+    const face = $("shot").value === "face";
+    $("faceShot").textContent = face ? "返回全身" : "头部特写";
+    $("faceShot").setAttribute("aria-pressed", String(face));
+    if (fit) show(time, true);
+  }
+  $("overlay").onchange = $("shot").onchange = updateShot;
+  $("faceShot").onclick = () => {
+    $("shot").value = $("shot").value === "face" ? "dance" : "face";
+    updateShot();
+  };
+  $("turnExample").onclick = () => {
+    $("shot").value = "face";
+    updateShot();
+    seek(2.16);
+  };
+  $("head").onchange = refit;
   $("nextHand").onclick = () => {
     if (!fit) return;
     const j = handSide(),
@@ -843,6 +905,9 @@ async function start() {
   const query = new URLSearchParams(location.search);
   const shot = query.get("hand");
   if (shot === "right" || shot === "left") $("shot").value = shot + "Wrist";
+  if (query.get("shot") === "face") $("shot").value = "face";
+  if (query.get("head") === "0") $("head").checked = false;
+  updateShot();
   if (query.get("hops") === "0") $("hops").checked = false;
   if (query.get("spine") === "legacy") $("spine").value = "legacy";
   await example(location.hash === "#hd");
