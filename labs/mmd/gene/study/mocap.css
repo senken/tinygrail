@@ -211,6 +211,8 @@ output {
 label {
   white-space: nowrap;
 }
+#projectOption[hidden],
+#projectSummary[hidden],
 #powerOption[hidden],
 #legOption[hidden],
 #armOption[hidden],
@@ -251,6 +253,16 @@ section.bar button[aria-pressed="true"] {
 }
 progress {
   width: 100%;
+}
+#edgeCommand {
+  width: 100%;
+  box-sizing: border-box;
+}
+#gpuHelp summary {
+  cursor: pointer;
+}
+#computeState {
+  overflow-wrap: anywhere;
 }
 #feet {
   font-size: 12px;

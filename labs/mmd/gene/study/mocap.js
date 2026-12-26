@@ -715,12 +715,88 @@ async function start() {
         if (!playing && !controller && fit) show(time, true);
       };
   }
+  function reportProjection({ history, count, events, parts, final }) {
+    const el = $("projectEvents");
+    $("projectSummary").hidden = false;
+    $("projectStats").textContent = count
+      ? "反投影 · " +
+        count +
+        " 个肢体帧 · 平均偏差占肢长 " +
+        history.map((x) => (x * 100).toFixed(1) + "%").join(" → ") +
+        " · 接触修正后 " +
+        (100 * final).toFixed(1) +
+        "%"
+      : "未发现连续可信的偏差";
+    $("projectStats").title = parts
+      .map(
+        ([n, b, a], j) =>
+          (j ? "腿" : "臂") +
+          " · " +
+          n +
+          " 个肢体帧 · " +
+          (b * 100).toFixed(1) +
+          "% → " +
+          (a * 100).toFixed(1) +
+          "%"
+      )
+      .join(" / ");
+    el.length = 0;
+    el.add(new Option("定位修正 / 待复查片段", ""));
+    const peaks = [];
+    for (const ev of events.sort((a, b) => b.before - b.after - (a.before - a.after))) {
+      if (
+        peaks.some(
+          (p) =>
+            p.k === ev.k && p.unresolved === ev.unresolved && Math.abs(ev.i - p.i) < data.fps * 0.65
+        )
+      )
+        continue;
+      peaks.push(ev);
+    }
+    for (const p of peaks.sort((a, b) => a.i - b.i)) {
+      const t = p.i / data.fps;
+      el.add(
+        new Option(
+          t.toFixed(2) +
+            " s · " +
+            ["右臂", "左臂", "右腿", "左腿"][p.k] +
+            " " +
+            Math.round(p.before * 100) +
+            "% → " +
+            Math.round(p.after * 100) +
+            (p.unresolved ? "% · 待复查" : "%"),
+          t
+        )
+      );
+    }
+    el.hidden = !peaks.length;
+  }
+  $("projectEvents").onchange = ({ target }) => {
+    if (target.value) {
+      stop();
+      seek(+target.value);
+      target.value = "";
+    }
+  };
+  $("rounds").onchange = () => refit();
   async function refit() {
     updateSwing();
     $("roll").disabled = !$("lock").checked;
     if (!data) return;
     stop();
     model.invalidate();
+    $("projectSummary").hidden = true;
+    const config = options();
+    const rounds = +$("rounds").value;
+    if (rounds && !$("projectOption").hidden)
+      config.projection = {
+        ...review.lower,
+        width: data.width,
+        height: data.height,
+        rounds,
+        hands: config.fast && $("armFusion").checked,
+        report: reportProjection,
+      };
     if (data.frames.length > 1500) {
       busy(true);
       try {
@@ -728,7 +804,7 @@ async function start() {
           data,
           model.params,
           model.binding,
-          options(),
+          config,
           model.surface,
           (stage) => message(stage + " · " + data.frames.length + " 帧")
         );
@@ -740,7 +816,7 @@ async function start() {
       } finally {
         busy(false);
       }
-    } else fit = fitCapture(data, model.params, model.binding, options(), model.surface);
+    } else fit = fitCapture(data, model.params, model.binding, config, model.surface);
     $("nextHop").disabled = !fit.frames.some((f) => f.lift && f.hop.peak);
     show(time, true);
   }
@@ -943,7 +1019,9 @@ async function start() {
   }
   function previewVideo(next, name, crop) {
     replaceVideo(next);
-    $("powerOption").hidden =
+    $("projectSummary").hidden =
+      $("projectOption").hidden =
+      $("powerOption").hidden =
       $("legOption").hidden =
       $("armOption").hidden =
       $("flowOption").hidden =
@@ -1006,6 +1084,7 @@ async function start() {
   function reviewedMotion(raw) {
     const use = review?.lower && $("legFusion").checked;
     $("powerOption").hidden = !use || !$("joint").checked;
+    $("projectOption").hidden = $("powerOption").hidden || !$("power").checked;
     if (!use) return raw;
     const legs = lowerTrack(raw, review.lower);
     return $("power").checked && $("joint").checked
@@ -1030,6 +1109,25 @@ async function start() {
         await refit();
         updateCounts();
       };
+  const command = $("edgeCommand");
+  if (/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(location.origin)) {
+    command.value =
+      'msedge.exe --user-data-dir="%LOCALAPPDATA%\\TinyGrail\\MocapEdge" --force-high-performance-gpu --no-first-run --app=' +
+      location.origin +
+      "/gene/study/mocap.html";
+    command.onclick = () => command.select();
+  } else $("gpuHelp").hidden = true;
+  const device = $("compute");
+  try {
+    const saved = localStorage.getItem("mocap.device");
+    if ([...device.options].some((o) => o.value === saved)) device.value = saved;
+  } catch {}
+  device.onchange = () => {
+    try {
+      localStorage.setItem("mocap.device", device.value);
+    } catch {}
+    $("computeState").textContent = "待识别 · " + device.selectedOptions[0].text;
+  };
   $("detect").onclick = () => runCapture({});
   $("reviewSaved").onclick = () =>
     runCapture({ item: library.selectedOptions[0]?.item ?? activeVideo, manual: true });
@@ -1121,8 +1219,13 @@ async function start() {
       settings.fps = samplingRate(video.sourceFps, settings.fps);
       $("progress").value = 0;
       message("加载本地识别模型…");
+      $("computeState").textContent = "初始化 · " + device.selectedOptions[0].text;
       const raw = await detectVideo(video, {
         ...settings,
+        device: device.value,
+        onDevice: (name) => {
+          $("computeState").textContent = "最近识别设备 · " + name;
+        },
         signal,
         progress: (i, n, c, row) => {
           $("progress").value = i / n;

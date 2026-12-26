@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow] [--auto-arms] [--legs] [--power]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow] [--auto-arms] [--legs] [--power] [--project] [--device] [--discrete]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -12,6 +12,12 @@ async function verify(p) {
     await route.fulfill({
       response,
       body: (await response.text())
+        // Run the same observations in audit-only mode for the baseline.
+        .replace(
+          "report: reportProjection,",
+          "report: result=>{window.audit=result;reportProjection(result)},"
+        )
+        .replace(/if\s*\(rounds\s*&&/, process.argv.includes("--project") ? "if (true &&" : "$&")
         .replace(
           "function stop() {",
           "window.rawCapture = () => data;window.media = () => [video, intro]; function stop() {"
@@ -34,7 +40,51 @@ async function verify(p) {
   await p.goto(origin + "/gene/study/action.html");
   await p.waitForSelector("#saveStep:enabled");
   await p.click('a[href$="mocap.html"]');
-  await p.waitForFunction(() => document.querySelector("#status")?.textContent.includes("已就绪"));
+  await p
+    .waitForFunction(
+      () => document.querySelector("#status")?.textContent.includes("已就绪"),
+      null,
+      { timeout: 90000 }
+    )
+    .catch(async (e) => {
+      console.error(await p.innerText("#status"), errors);
+      throw e;
+    });
+  if (process.argv.includes("--device")) {
+    for (const device of ["high-performance", "low-power", "cpu", "default"]) {
+      await p.selectOption("#compute", device);
+      const result = await p.evaluate(async (device) => {
+        const { detectVideo } = await import("/gene/study/mocap-detect.js");
+        const v = window.media()[0],
+          names = [];
+        const orig = OffscreenCanvas.prototype.getContext;
+        if (device === "default")
+          OffscreenCanvas.prototype.getContext = function (type, ...args) {
+            return type === "webgl2" && args[0]?.powerPreference === "default"
+              ? null
+              : orig.call(this, type, ...args);
+          };
+        try {
+          const capture = await detectVideo(v, {
+            device,
+            crop: window.rawCapture().crop,
+            limit: 0.35,
+            fps: 10,
+            onDevice: (s) => names.push(s),
+          });
+          return { names, frames: capture.frames.filter((f) => f.body).length };
+        } finally {
+          OffscreenCanvas.prototype.getContext = orig;
+        }
+      }, device);
+      console.log(device, result);
+      assert.ok(result.frames > 0);
+      if (device === "cpu") assert.deepEqual(result.names, ["CPU"]);
+      if (device === "default") assert.match(result.names.at(-1), /改用 CPU/);
+    }
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.argv.includes("--auto-arms")) {
     const key = "BV1KzUDzbEiu-1";
     await p.waitForSelector('#videoLibrary option[value="' + key + '"]', { state: "attached" });
@@ -148,31 +198,70 @@ async function verify(p) {
       ),
     };
   }
-  const power = process.argv.includes("--power");
+  const project = process.argv.includes("--project");
+  const power = project || process.argv.includes("--power");
   if (power || process.argv.includes("--legs")) {
     await p.selectOption("#videoLibrary", "BV149CjzpEih-1-q64");
     await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
+    if (project) assert.equal(await p.inputValue("#rounds"), "6");
+    await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
     const stats = {};
+    const audits = {};
+    let sample = [];
     for (const mode of ["new", "old"]) {
       if (mode === "old") {
-        await p.uncheck(power ? "#power" : "#legFusion");
+        if (project) await p.selectOption("#rounds", "0");
+        else await p.uncheck(power ? "#power" : "#legFusion");
         await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
+      }
+      if (project) audits[mode] = await p.evaluate(() => window.audit);
+      if (project)
+        console.log(
+          mode,
+          await p.innerText("#projectStats"),
+          await p.getAttribute("#projectStats", "title")
+        );
+      if (project && mode === "new") {
+        const events = await p.locator("#projectEvents option").evaluateAll((els) =>
+          els
+            .slice(1)
+            .map((el) => ({
+              i: Math.round(el.value * 29.997),
+              label: el.text,
+              delta: parseFloat(el.text.split(" ")[4]) - parseFloat(el.text.split(" ")[6]),
+            }))
+            .sort((a, b) => b.delta - a.delta)
+        );
+        const top = ["臂", "腿"].flatMap((s) =>
+          events.filter((e) => e.label.includes(s)).slice(0, 5)
+        );
+        sample = top.map((e) => e.i);
+        assert.equal(sample.length, 10);
+        const t = await p.locator("#projectEvents option").nth(1).getAttribute("value");
+        await p.selectOption("#projectEvents", t);
+        assert.ok(Math.abs(+(await p.inputValue("#seek")) - Number(t)) < 0.05);
+        console.log(top.map((e) => e.i + " " + e.label));
       }
       stats[mode] = await p.evaluate(report);
       console.log(mode, stats[mode], errors);
-      for (const i of power
-        ? [144, 888, 913, 1404, 1717, 2676, 2712, 2987, 3245, 3536, 3931, 4003]
-        : [1200, 1290, 1565, 1951, 2092, 2164, 2602, 2646, 2951, 3573, 3615, 3750]) {
+      for (const i of project
+        ? [144, 2676, 2759, 1532, ...sample]
+        : power
+          ? [144, 888, 913, 1404, 1717, 2676, 2712, 2987, 3245, 3536, 3931, 4003]
+          : [1200, 1290, 1565, 1951, 2092, 2164, 2602, 2646, 2951, 3573, 3615, 3750]) {
         await p.locator("#seek").evaluate((el, i) => {
           el.value = i / 29.997 + 0.003;
           el.dispatchEvent(new Event("input"));
         }, i);
         await p.waitForTimeout(150);
-        await p
-          .locator("#panes")
-          .screenshot({
-            path: process.env.TEMP + (power ? "/power-" : "/legs-") + mode + i + ".png",
-          });
+        await p.locator("#panes").screenshot({
+          path:
+            process.env.TEMP +
+            (project ? "/project-" : power ? "/power-" : "/legs-") +
+            mode +
+            i +
+            ".png",
+        });
       }
     }
     assert.deepEqual(errors, []);
@@ -180,6 +269,19 @@ async function verify(p) {
     assert.ok(stats.new.turn.slice(1).every((a) => Math.abs(a) > 115));
     assert.ok(stats.new.real.every((y) => y > 5));
     assert.ok(Math.abs(stats.new.revolution) > 290);
+    if (project) {
+      const { history, parts, count, final } = audits.new;
+      assert.ok(count === audits.old.count && count > 1500);
+      assert.ok(history.length === 7 && history.slice(1).every((v, i) => v <= history[i]));
+      assert.ok(
+        final < audits.old.final * 0.85 && parts.every((p, k) => p[2] < audits.old.parts[k][2])
+      );
+      assert.ok(stats.new.reach[0] > stats.old.reach[0] + 10);
+      assert.deepEqual(stats.new.toeSlip, stats.old.toeSlip);
+      assert.deepEqual(stats.new.real, stats.old.real);
+      assert.ok(stats.new.wristBursts <= stats.old.wristBursts + 2);
+      return;
+    }
     if (power) {
       const total = (values) => values.reduce((sum, x) => sum + x, 0);
       assert.ok(
@@ -1244,7 +1346,10 @@ async function verify(p) {
   assert.deepEqual(errors, []);
 }
 (async () => {
-  const browser = await chromium.launch({ channel: process.env.HAIR_BROWSER ?? "msedge" });
+  const browser = await chromium.launch({
+    args: process.argv.includes("--discrete") ? ["--force-high-performance-gpu"] : [],
+    channel: process.env.HAIR_BROWSER ?? "msedge",
+  });
   try {
     await verify(await browser.newPage());
   } finally {

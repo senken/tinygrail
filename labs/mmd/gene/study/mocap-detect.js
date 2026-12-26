@@ -115,7 +115,8 @@ export function matchHands(body, palms, width, height) {
   return result;
 }
 
-export async function handCrops(files, HandLandmarker, delegate = "CPU") {
+const gpuCanvas = () => new OffscreenCanvas(1, 1);
+export async function handCrops(files, HandLandmarker, delegate = "CPU", createCanvas = gpuCanvas) {
   // Each moving crop has its own tracker. Reusing one video tracker for
   // alternating hands would propagate the previous hand into the other ROI.
   const trackers = [];
@@ -124,7 +125,7 @@ export async function handCrops(files, HandLandmarker, delegate = "CPU") {
     for (let i = 0; i < 2; i++)
       trackers.push(
         await HandLandmarker.createFromOptions(files, {
-          ...(delegate === "GPU" ? { canvas: new OffscreenCanvas(1, 1) } : {}),
+          ...(delegate === "GPU" ? { canvas: createCanvas() } : {}),
           baseOptions: { delegate, modelAssetPath: base + "hand_landmarker.task" },
           runningMode: "VIDEO",
           numHands: 1,
@@ -185,9 +186,9 @@ export async function handCrops(files, HandLandmarker, delegate = "CPU") {
 // Square, unrotated head crops keep the rotation in the camera frame.
 // IMAGE mode avoids feeding the last crop's tracking box into the next
 // moving crop. Retain only rotation and lid measurements.
-export async function faceCrops(files, FaceLandmarker, delegate = "CPU") {
+export async function faceCrops(files, FaceLandmarker, delegate = "CPU", createCanvas = gpuCanvas) {
   const tracker = await FaceLandmarker.createFromOptions(files, {
-    ...(delegate === "GPU" ? { canvas: new OffscreenCanvas(1, 1) } : {}),
+    ...(delegate === "GPU" ? { canvas: createCanvas() } : {}),
     baseOptions: { delegate, modelAssetPath: base + "face_landmarker.task" },
     runningMode: "IMAGE",
     numFaces: 1,
@@ -239,7 +240,54 @@ export async function faceCrops(files, FaceLandmarker, delegate = "CPU") {
   return { detect, close: () => tracker.close() };
 }
 
-export async function detectVideo(
+export async function detectVideo(video, settings = {}) {
+  const { device = "cpu", onDevice = () => {}, signal } = settings;
+  if (device !== "cpu") {
+    const contexts = [];
+    try {
+      const names = new Set();
+      const createCanvas = () => {
+        const canvas = gpuCanvas();
+        const gl = canvas.getContext("webgl2", {
+          powerPreference: device,
+          failIfMajorPerformanceCaveat: true,
+        });
+        if (!gl) throw Error("WebGL 2 不可用");
+        contexts.push(gl);
+        const ext = gl.getExtension("WEBGL_debug_renderer_info");
+        const name = gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+        if (/swiftshader|llvmpipe|software rasterizer/i.test(name)) throw Error("仅有软件渲染器");
+        names.add(name || "浏览器未提供设备名");
+        return canvas;
+      };
+      let retry = true;
+      try {
+        return await recognize(
+          video,
+          settings,
+          "GPU",
+          createCanvas,
+          (inference) => {
+            retry = inference;
+            if (!inference && contexts.some((gl) => gl.isContextLost())) {
+              retry = true;
+              throw Error("GPU 上下文已丢失");
+            }
+          },
+          () => onDevice("GPU · " + [...names].join(" / "))
+        );
+      } catch (e) {
+        if (!retry || signal?.aborted) throw e;
+        onDevice("GPU 失败，改用 CPU 重新识别 · " + e.message);
+      }
+    } finally {
+      for (const gl of contexts) gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+  } else onDevice("CPU");
+  return recognize(video, settings);
+}
+
+async function recognize(
   video,
   {
     crop = "full",
@@ -249,7 +297,11 @@ export async function detectVideo(
     faces = true,
     signal,
     progress = () => {},
-  } = {}
+  } = {},
+  delegate = "CPU",
+  createCanvas,
+  stage = () => {},
+  readyDevice = () => {}
 ) {
   fps = samplingRate(video.sourceFps, fps);
   const { FilesetResolver, PoseLandmarker, HandLandmarker, FaceLandmarker } = await import(
@@ -257,7 +309,8 @@ export async function detectVideo(
   );
   const files = await FilesetResolver.forVisionTasks(base + "wasm");
   const options = (name) => ({
-    baseOptions: { modelAssetPath: base + name + ".task" },
+    ...(delegate === "GPU" ? { canvas: createCanvas() } : {}),
+    baseOptions: { delegate, modelAssetPath: base + name + ".task" },
     runningMode: "VIDEO",
   });
   const rect = region(video, crop),
@@ -277,9 +330,9 @@ export async function detectVideo(
       minPoseDetectionConfidence: 0.4,
       minTrackingConfidence: 0.45,
     });
-    if (faces) face = await faceCrops(files, FaceLandmarker);
+    if (faces) face = await faceCrops(files, FaceLandmarker, delegate, createCanvas);
     if (hands) {
-      crops = await handCrops(files, HandLandmarker);
+      crops = await handCrops(files, HandLandmarker, delegate, createCanvas);
       hand = await HandLandmarker.createFromOptions(files, {
         ...options("hand_landmarker"),
         numHands: 2,
@@ -287,6 +340,8 @@ export async function detectVideo(
         minHandPresenceConfidence: 0.4,
       });
     }
+    stage(false);
+    readyDevice();
     for (let i = 0; i < count; i++) {
       signal?.throwIfAborted();
       const t = i / fps;
@@ -294,6 +349,7 @@ export async function detectVideo(
       video.currentTime = Math.min(t + 0.001, duration - 0.0001);
       await ready;
       ctx.drawImage(video, ...rect, 0, 0, canvas.width, canvas.height);
+      stage(true);
       const result = pose.detectForVideo(canvas, t * 1000);
       const body = result.landmarks.length
         ? pack(result.landmarks[0], result.worldLandmarks[0])
@@ -302,6 +358,7 @@ export async function detectVideo(
       const palms = fingers?.landmarks.map((pts, j) => pack(pts, fingers.worldLandmarks[j])) ?? [];
       const frame = { body, palms: crops ? crops.detect(video, rect, body, t * 1000, palms) : [] };
       frame.face = face?.detect(video, rect, body, frame);
+      stage(false);
       frames.push(frame);
       progress(i + 1, count, canvas, frames[i]);
     }

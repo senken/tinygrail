@@ -134,6 +134,15 @@
         <option>15</option>
         <option>10</option></select
       >帧/秒
+      <label
+        >识别设备
+        <select id="compute">
+          <option value="high-performance">GPU · 高性能优先</option>
+          <option value="low-power">GPU · 节能优先</option>
+          <option value="default">GPU · 浏览器默认</option>
+          <option value="cpu">CPU</option>
+        </select></label
+      >
       <label><input type="checkbox" id="faces" checked /> 面部局部识别（含眨眼）</label>
       <label><input type="checkbox" id="hands" checked /> 手部局部识别</label>
       <label title="B 站视频识别完成后由主机运行，已有复核结果会自动复用"
@@ -142,6 +151,19 @@
       <button id="detect" disabled>重新识别</button><button id="cancel" hidden>取消</button>
       <small>本机识别 · 最长 15 分钟</small>
     </section>
+    <div class="row meta">
+      <span id="computeState" role="status"></span
+      ><span>仅影响本浏览器下次识别 · GPU 偏好由浏览器决定 · RTMW 在实验室主机复核</span>
+    </div>
+    <details class="meta" id="gpuHelp">
+      <summary>仍在使用集显？用高性能模式启动 Edge（Windows）</summary>
+      <p>
+        按 Win +
+        R，粘贴下方命令并回车。新窗口使用独立浏览器配置，需重新配对或登录，仍可使用主机的视频缓存。选择
+        GPU 后开始识别，以页面报告的设备名为准。
+      </p>
+      <input readonly id="edgeCommand" aria-label="高性能 Edge 启动命令" />
+    </details>
     <progress id="progress" hidden></progress>
     <div id="panes">
       <article>
@@ -185,6 +207,10 @@
         id="credit"
         >样片来源 · BV1KzUDzbEiu ↗</a
       >
+    </div>
+    <div id="projectSummary" class="row meta" hidden>
+      <span id="projectStats"></span
+      ><select id="projectEvents" aria-label="定位反投影修正片段"></select>
     </div>
     <section id="tuning">
       <div class="bar">
@@ -256,6 +282,15 @@
         </select>
         <label id="powerOption" hidden
           ><input type="checkbox" id="power" checked /> 支撑脚与大幅动作</label
+        >
+        <label id="projectOption" hidden
+          >骨架反投影
+          <select id="rounds">
+            <option value="0">关闭</option>
+            <option value="1">1 轮</option>
+            <option value="3">3 轮</option>
+            <option value="6" selected>6 轮</option>
+          </select></label
         >
         <label id="legOption" hidden
           ><input type="checkbox" id="legFusion" checked /> 腿部与转身复核</label

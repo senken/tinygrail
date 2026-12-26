@@ -1,3 +1,4 @@
+import { reproject } from "./mocap-project.js";
 import { prepareKick } from "./mocap-dynamics.js";
 import { orient, ground, stabilizeFeet, swingLeg } from "./mocap-lower.js";
 import { framing, stabilize, supportPose, levelSupport } from "./mocap-framing.js";
@@ -572,34 +573,32 @@ function* solveCapture(data, params, binding, options, surface) {
     soften((f) => f.q.頭);
   }
   if (options.head !== false) headTrack(data, frames, options.smoothing);
+  let audit;
   if (options.joint !== false) {
-    yield* solveBody(
-      frames,
-      joints,
-      data.fps,
-      options,
-      (f) => sides.forEach((a, j) => legPose(a, f.legs[j], f, f.q)),
-      (f, shift) =>
-        sides.forEach((a, j) => {
-          const pose = f.arms[j],
-            target = f.targets[j];
-          const start = delta(a.collar, a.arm).applyQuaternion(pose.collar).add(a.collar);
-          const [elbow, wrist] = chain(
-            start,
-            target.wrist.clone().add(shift),
-            target.elbow,
-            a.arm.distanceTo(a.elbow),
-            a.elbow.distanceTo(a.wrist)
+    const solveLegs = (f) => sides.forEach((a, j) => legPose(a, f.legs[j], f, f.q));
+    yield* solveBody(frames, joints, data.fps, options, solveLegs, (f, shift) =>
+      sides.forEach((a, j) => {
+        const pose = f.arms[j],
+          target = f.targets[j];
+        const start = delta(a.collar, a.arm).applyQuaternion(pose.collar).add(a.collar);
+        const [elbow, wrist] = chain(
+          start,
+          target.wrist.clone().add(shift),
+          target.elbow,
+          a.arm.distanceTo(a.elbow),
+          a.elbow.distanceTo(a.wrist)
+        );
+        // Keep the source roll. Only rotate enough to reach the new goal.
+        const align = (from, to, rotation, axis) =>
+          rotation.premultiply(
+            new Q().setFromUnitVectors(unit(from, to).applyQuaternion(rotation), axis)
           );
-          // Keep the source roll. Only rotate enough to reach the new goal.
-          const align = (from, to, rotation, axis) =>
-            rotation.premultiply(
-              new Q().setFromUnitVectors(unit(from, to).applyQuaternion(rotation), axis)
-            );
-          align(a.arm, a.elbow, pose.up, unit(start, elbow));
-          align(a.elbow, a.wrist, pose.fore, unit(elbow, wrist));
-        })
+        align(a.arm, a.elbow, pose.up, unit(start, elbow));
+        align(a.elbow, a.wrist, pose.fore, unit(elbow, wrist));
+      })
     );
+    if (options.projection)
+      audit = yield* reproject(frames, joints, solveLegs, options.projection, data.fps);
   }
   if (options.joint === false) for (const f of frames) aimHead(f);
   if (options.spine !== false && options.joint === false)
@@ -628,6 +627,7 @@ function* solveCapture(data, params, binding, options, surface) {
   // Resolve contacts against the final palm orientation used by the renderer.
   if (surface && options.contact !== false)
     yield* constrainHands(frames, data, joints, surface, chain);
+  audit?.();
   const mix = (a, b, t) =>
     Object.fromEntries(Object.keys(a).map((k) => [k, a[k].clone().slerp(b[k], t)]));
   function sample(time) {
