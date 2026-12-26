@@ -60,6 +60,7 @@ const panels = {
   <p>切换衣片或调整尺寸后，自动计算衣下遮挡。可用「查看遮挡」检查袖口与裙摆。</p>`,
   6: `<h2>动作与表情</h2>
   <a href="gene/study/mocap.html" style="display:block;font-weight:600;padding:10px 0">视频动捕 · 导入视频与动作回放 →</a>
+  <a href="gene/study/realtime.html" style="display:block;font-weight:600;padding:6px 0">实时动捕 · 播放识别与离线对照 →</a>
   ${select("skinning", "素体蒙皮", { native: "VRoid 原生 · 全身", legs: "VRoid 原生 · 仅腿部", custom: "实验室 · 关节修正" })}
   ${select("pose", "当前动作", { rest: "自然站立", open: "张开双臂", hello: "抬手致意", tilt: "侧头", ...Object.fromEntries([...stills, ...cycles, ...Object.keys(motions)].map((n) => [n, n])) })}
   <div class="motion-label">全身造型</div>

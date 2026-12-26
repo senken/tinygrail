@@ -1,5 +1,5 @@
 import { readTiming, samplingRate, rate } from "./frame-rate.mjs";
-import { Matrix4, Quaternion } from "three";
+import { Matrix4, Quaternion } from "../../node_modules/three/build/three.module.min.js";
 // Keep decoding and recognition local. Each detector sees the crop only.
 const base = new URL("../mocap/", import.meta.url).href;
 export function waitVideo(video, event, signal) {
@@ -85,7 +85,7 @@ export function region(video, crop) {
 }
 const round = (x) => Math.round(x * 10000) / 10000;
 const point = ({ x, y, z }) => [round(x), round(y), round(z)];
-const pack = (points, world) =>
+export const pack = (points, world) =>
   points.map((p, i) => [...point(p), round(p.visibility ?? 1), ...point(world[i])]);
 
 // Match both hands at once. Do not let crossed wrists consume the same
@@ -136,7 +136,8 @@ export async function handCrops(files, HandLandmarker) {
     close();
     throw e;
   }
-  const tile = document.createElement("canvas");
+  const tile =
+    typeof document === "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas");
   tile.width = tile.height = 288;
   const ctx = tile.getContext("2d", { alpha: false, willReadFrequently: true });
   function detect(video, [x, y, w, h], body, time, fallback = []) {
@@ -193,7 +194,8 @@ export async function faceCrops(files, FaceLandmarker) {
     minFaceDetectionConfidence: 0.35,
     minFacePresenceConfidence: 0.45,
   });
-  const tile = document.createElement("canvas");
+  const tile =
+    typeof document === "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas");
   tile.width = tile.height = 256;
   const ctx = tile.getContext("2d", { alpha: false, willReadFrequently: true });
   function detect(video, [x, y, w, h], p, frame = {}) {

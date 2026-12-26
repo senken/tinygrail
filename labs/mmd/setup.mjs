@@ -98,6 +98,11 @@ if (process.argv.includes("--mocap")) {
   ]);
   const google = "https://storage.googleapis.com/mediapipe-models/";
   await fetchFile(
+    "gene/mocap/pose_landmarker_lite.task",
+    "59929E1D1EE95287735DDD833B19CF4AC46D29BC7AFDDBBF6753C459690D574A",
+    [google + "pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"]
+  );
+  await fetchFile(
     "gene/mocap/pose_landmarker_full.task",
     "5134A3AAD27A58B93DA0088D431F366DA362B44E3CCFBE3462B3827A839011B1",
     [google + "pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"]

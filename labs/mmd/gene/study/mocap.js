@@ -1,3 +1,4 @@
+import { readSample } from "./capture-sample.js";
 import {
   setupLogin,
   qualityName,
@@ -9,17 +10,9 @@ import {
 import { validate } from "./capture-format.mjs";
 import { shoePoints } from "./mocap-support.js";
 import { Vector3, CanvasTexture, Sprite, SpriteMaterial } from "three";
-import { motionContext, $, download } from "./workflow.js";
-import {
-  assemble,
-  getBody,
-  fitOutfit,
-  viewer,
-  nativeRecord,
-  height,
-  scale,
-} from "./character-model.js";
-import { unpackModel } from "./model-store.js";
+import { $, download } from "./workflow.js";
+import { viewer, height, scale } from "./character-model.js";
+import { captureActor } from "./capture-actor.js";
 import { fingers } from "./preset-body.js";
 import { animateBody } from "./rig.js";
 import { hairPhysics } from "./hair-physics.js";
@@ -281,30 +274,7 @@ function footShadows(scene) {
 }
 
 async function character(framing) {
-  const ctx = await motionContext(),
-    { records: r } = ctx;
-  let root,
-    hairParams = r[4]?.params;
-  if (ctx.ready && nativeRecord(r[5]) && r[4] && r[5].draftId === ctx.draftId)
-    root = await unpackModel(r[5].model);
-  else {
-    const body = await getBody(ctx);
-    ({ root, hairParams } = await assemble(ctx, body, true));
-    fitOutfit(
-      body,
-      root
-    )(
-      r[5]?.params ?? {
-        style: "whale",
-        apron: true,
-        tail: true,
-        length: 100,
-        flare: 100,
-        fit: 100,
-        dye: "#ffffff",
-      }
-    );
-  }
+  const { root, hairParams, r } = await captureActor();
   const view = viewer($("dancer")),
     binding = await fingers(),
     params = r[2]?.params;
@@ -836,34 +806,6 @@ async function start() {
     message("已就绪 · " + name);
   }
   let sampleName;
-  async function readSample(filename) {
-    const [a, b, faces] = await Promise.all([
-      fetch("gene/mocap/" + filename + ".mp4"),
-      fetch("gene/mocap/" + filename + "-detail.json").then((r) =>
-        r.ok ? r : fetch("gene/mocap/" + filename + ".json")
-      ),
-      filename.startsWith("kz-full")
-        ? null
-        : fetch("gene/mocap/" + filename + "-face.json")
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null),
-    ]);
-    if (!a.ok || !b.ok) throw Error("本机没有预置样片，请导入视频或动作 JSON");
-    const raw = await b.json();
-    if (
-      faces &&
-      faces.width === raw.width &&
-      faces.height === raw.height &&
-      faces.fps === raw.fps &&
-      faces.faces?.length === raw.frames.length
-    )
-      raw.frames.forEach((f, i) => {
-        f.face = faces.faces[i];
-        if (f.face && faces.eyes?.length === raw.frames.length) f.eyes = faces.eyes[i];
-      });
-    validate(raw);
-    return { raw, blob: await a.blob() };
-  }
   async function example(mode = "example") {
     const previousTime = sampleName && video ? time : 0;
     const mix = mode === "exampleMix",

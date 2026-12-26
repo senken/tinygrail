@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>实时动捕 · 角色实验室</title
+  ><link rel="icon" href="data:," /><base href="../../" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.min.js",
+        "three/addons/": "./node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="gene/study/realtime.css" />
+  <main>
+    <header>
+      <a href="gene/study/mocap.html">← 视频动捕与缓存</a><span>ASTRA　/　动作实验室</span>
+    </header>
+    <div class="line">
+      <h1>实时动捕</h1>
+      <span id="status" role="status">装配角色与识别模型…</span>
+    </div>
+    <fieldset id="tools" disabled>
+      <label
+        >视频
+        <select id="clip">
+          <optgroup label="B 站舞蹈 · 右侧全身">
+            <option value="kz30-hd">4K 源样片 · 30 秒</option>
+            <option value="kz30">480p 样片 · 30 秒</option>
+            <option value="kz-full-4k">4K 源全片 · 10:06</option>
+            <option value="kz-full">480p 全片 · 10:06</option>
+          </optgroup>
+        </select></label
+      >
+      <label
+        >识别长边
+        <select id="size">
+          <option>480</option>
+          <option selected>720</option>
+          <option>960</option>
+        </select></label
+      >
+      <label
+        >识别模型
+        <select id="model">
+          <option value="lite">轻量</option>
+          <option value="full" selected>标准</option>
+        </select></label
+      ><label
+        >动作缓冲
+        <select id="delay">
+          <option value="0">即时</option>
+          <option value="80">80 ms</option>
+          <option value="160">160 ms</option>
+        </select></label
+      >
+      <label><input id="hands" type="checkbox" />手指</label
+      ><label><input id="face" type="checkbox" />面部</label>
+      <label><input id="compare" type="checkbox" checked />离线对照</label>
+      <label><input id="points" type="checkbox" checked />关键点</label>
+    </fieldset>
+    <section id="panes">
+      <article>
+        <h2><b>01</b> 视频输入<small id="source"></small></h2>
+        <div class="stage">
+          <div id="crop">
+            <video id="input" playsinline preload="auto"></video><canvas id="overlay"></canvas>
+          </div>
+        </div>
+      </article>
+      <article>
+        <h2><b>02</b> 实时迁移<small id="liveTime"></small></h2>
+        <div class="stage"><canvas width="480" height="576" id="live"></canvas></div>
+      </article>
+      <article id="ref">
+        <h2><b>03</b> 离线拟合<small id="refTime"></small></h2>
+        <div class="stage">
+          <canvas width="480" height="576" id="offline"></canvas
+          ><span id="missing" hidden>此处没有离线帧</span>
+        </div>
+      </article>
+    </section>
+    <fieldset id="player" disabled>
+      <button id="play">开始播放</button><button id="restart">从头播放</button>
+      <input
+        id="seek"
+        type="range"
+        min="0"
+        max="30"
+        step=".001"
+        value="0"
+        aria-label="视频进度"
+      /><output id="clock"></output>
+      <label><input type="checkbox" id="sound" checked />原声</label>
+      <label
+        >视角
+        <select id="angle">
+          <option value="0">正面</option>
+          <option value="45">45°</option>
+          <option value="90">侧面</option>
+          <option value="180">背面</option>
+        </select></label
+      >
+    </fieldset>
+    <div class="line">
+      <h2>性能监视器</h2>
+      <span id="period">当前播放区间</span><button id="reset">重置统计</button>
+    </div>
+    <section id="metrics"></section>
+    <p id="detail">实时端只读取已播放的画面。离线角色按同一视频时间戳对照，不参与实时求解。</p>
+    <details>
+      <summary>指标口径与限制</summary>
+      <p>
+        帧率按本段播放的实际耗时计算。输入取浏览器提交的视频帧数，识别统计已完成的推理，角色统计实际提交的新姿态。未处理的画面会直接跳过，避免积压。
+      </p>
+      <p>
+        延迟从浏览器通知取得视频帧到实时角色提交绘制，包含缓冲、线程通信、识别和
+        IK，不含显示器扫描与屏幕响应。耗时为均值，绘制时间包括蒙皮及 WebGL 提交，不代表 GPU
+        完成时间。
+      </p>
+      <p>
+        青色为实时检测，金色虚线为同时间离线检测。关键点偏差按双方可见的肩、肘、腕、髋、膝、踝平均距离占画面高度计算。角度偏差按双侧上臂、前臂、大腿、小腿的局部旋转差计算。离线结果仅作参考，不能当作真实动作标注。实时页两侧均关闭发裙动力学和衣物碰撞。
+      </p>
+    </details>
+  </main>
+  <script type="module" src="gene/study/realtime.js"></script>
+</html>

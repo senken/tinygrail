@@ -126,6 +126,7 @@ function landmarks(data, smoothing, depth, palms) {
     return {
       points,
       hip: hip.multiplyScalar(ratio),
+      pixelScale: ratio,
       soles: [28, 27].map((a) => {
         const at = (k) => tracks[k].image[i].clone().multiplyScalar(ratio);
         const confidence = frame.body
@@ -368,7 +369,12 @@ function* solveCapture(data, params, binding, options, surface) {
       0.5
     );
   if (options.hops !== false) planHops(frames, data.fps, scale);
-  const origin = frames[0].hip.x;
+  // Live windows slide forward. Keep their horizontal origin at the first
+  // observed hips, in image coordinates independent of the current scale.
+  const origin =
+    options.liveOrigin == null
+      ? frames[0].hip.x
+      : options.liveOrigin * data.width * frames[0].pixelScale;
   // Regularize torso axes separately. A short profile view can make
   // the projected shoulder span vanish even with high landmark confidence.
   const axes = frames.map(({ points: p }) =>
