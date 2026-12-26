@@ -32,7 +32,18 @@ const assert = require("node:assert/strict");
       assert.equal(await p.locator("#status.error").count(), 0);
     };
     await ready();
+    assert.equal(await p.$eval("#input", (v) => v.volume), 0.2);
+    await p.$eval("#volume", (v) => {
+      v.value = 37;
+      v.dispatchEvent(new Event("input"));
+    });
+    assert.equal(await p.$eval("#input", (v) => v.volume), 0.37);
+    await p.$eval("#volume", (v) => {
+      v.value = 20;
+      v.dispatchEvent(new Event("input"));
+    });
     await p.uncheck("#sound");
+    assert.ok(await p.$eval("#input", (v) => v.muted));
     if (process.argv.includes("--single")) await p.uncheck("#compare");
     if (process.argv.includes("--cpu")) {
       await p.selectOption("#backend", "CPU");
@@ -62,7 +73,7 @@ const assert = require("node:assert/strict");
         Object.fromEntries(
           [
             ...document.querySelectorAll(
-              "#metrics strong,#status,#period,#detail,#liveTime,#refTime"
+              "#metrics strong,#status,#period,#detail,#rates,#liveTime,#refTime"
             ),
           ].map((e) => [e.id, e.innerText])
         )
@@ -71,7 +82,13 @@ const assert = require("node:assert/strict");
       if (process.env.RT_SCREEN)
         await p.screenshot({ path: process.env.RT_SCREEN + label + ".png", fullPage: true });
       assert.ok(parseFloat(stats.period) >= duration - 0.5, stats.period);
-      if (label === "compare") {
+      if (["compare", "scaled", "native"].includes(label)) {
+        assert.ok(
+          +stats["m-handsRateHit"] >= +stats["m-bothRateHit"] && +stats["m-handsRateHit"] <= 100
+        );
+        assert.ok(+stats["m-faceRateHit"] > 0 && +stats["m-faceRateHit"] <= 100);
+        if (label === "scaled") assert.match(stats.rates, /533 × 720/);
+        if (label === "native") assert.match(stats.rates, /1600 × 2160/);
         assert.ok(+stats["m-handsFps"] > 0 && +stats["m-faceFps"] > 0);
         if (!process.argv.includes("--raw") && duration >= 5)
           assert.ok(+stats["m-draw"] > +stats["m-observed"]);
@@ -81,6 +98,21 @@ const assert = require("node:assert/strict");
       assert.ok(+stats["m-draw"] > 0 && +stats["m-latency"] > 0);
       assert.equal(await p.locator("#status.error").count(), 0);
     };
+    if (process.argv.includes("--crops")) {
+      await p.uncheck("#sensitive");
+      await ready();
+      await p.uncheck("#adaptive");
+      await p.selectOption("#detailSource", "scaled");
+      await ready();
+      await play("scaled");
+      await p.selectOption("#detailSource", "native");
+      await ready();
+      await play("native");
+      await p.check("#adaptive");
+      await play("adaptive");
+      await p.check("#sensitive");
+      await ready();
+    }
     await play("compare");
     if (process.argv.includes("--modes")) {
       for (const mode of ["raw", "smooth", "predict"]) {

@@ -1,3 +1,5 @@
+import { prepareTile } from "./realtime-crop.mjs";
+import { activity, targetRate, due } from "./realtime-rate.mjs";
 import { readSample } from "./capture-sample.js";
 import { packModel, unpackModel } from "./model-store.js";
 import { $ } from "./workflow.js";
@@ -41,6 +43,11 @@ const metrics = {
   input: "输入 fps",
   detect: "识别 fps",
   draw: "角色绘制 fps",
+  handsRateHit: "手部命中 %",
+  bothRateHit: "双手命中 %",
+  faceRateHit: "面部命中 %",
+  handsGood: "手部有效 fps",
+  faceGood: "面部有效 fps",
   handsFps: "手部 fps",
   faceFps: "面部 fps",
   smooth: "绘制间隔 P95 ms",
@@ -65,12 +72,27 @@ for (const [id, title] of Object.entries(metrics)) {
   cell.append(value);
   $("metrics").append(cell);
 }
+let levels = { body: 1, hands: 1, face: 1 },
+  activeSource,
+  sourceCanvas;
+const cadence = { next: -Infinity };
+function hz(kind) {
+  return targetRate(kind, +$(kind + "Rate").value, rate || 60, levels, $("adaptive").checked);
+}
+function original() {
+  if ($("detailSource").value === "scaled" || (!lanes.has("hands") && !lanes.has("face"))) return;
+  // Retain the selected region at 1:1 without pinning a hardware decoder surface.
+  sourceCanvas ??= new OffscreenCanvas(rect[2], rect[3]);
+  sourceCanvas.getContext("2d", { alpha: false }).drawImage(video, ...rect, 0, 0, rect[2], rect[3]);
+  return sourceCanvas.transferToImageBitmap();
+}
 let pending,
   session = 0;
 let stats, started, elapsed, lastPresented;
 function reset() {
   session++;
   lastDraw = undefined;
+  pending?.source?.close();
   pending?.image.close();
   pending = null;
   stats = { input: 0, detect: 0, draw: 0, latencies: [], intervals: [], sums: {}, counts: {} };
@@ -95,6 +117,11 @@ function report() {
     draw: stats.draw / sec,
     handsFps: (stats.counts.hands ?? 0) / sec,
     faceFps: (stats.counts.face ?? 0) / sec,
+    handsRateHit: (100 * (stats.counts.handsHit ?? 0)) / stats.counts.hands,
+    bothRateHit: (100 * (stats.counts.bothHit ?? 0)) / stats.counts.hands,
+    faceRateHit: (100 * (stats.counts.faceHit ?? 0)) / stats.counts.face,
+    handsGood: (stats.counts.handsHit ?? 0) / sec,
+    faceGood: (stats.counts.faceHit ?? 0) / sec,
     observed: times.length / sec,
     smooth: stats.intervals.slice().sort((a, b) => a - b)[
       Math.ceil(stats.intervals.length * 0.95) - 1
@@ -106,13 +133,29 @@ function report() {
   for (const k of Object.keys(metrics)) $("m-" + k).textContent = fmt(readings[k] ?? mean(k));
   $("period").textContent =
     sec.toFixed(1) + " 秒 · " + stats.draw + " / " + stats.detect + " 次绘制 / 身体识别";
+  $("rates").textContent =
+    ($("adaptive").checked ? "动态" : "固定") +
+    "目标 fps　" +
+    ["body", "hands", "face"]
+      .map((k, i) => ["身体", "手部", "面部"][i] + " " + (lanes.has(k) ? fmt(hz(k)) : "—"))
+      .join("　") +
+    "　｜　手脸输入 " +
+    ($("detailSource").value !== "scaled" && rect
+      ? rect[2] + " × " + rect[3]
+      : canvas
+        ? canvas.width + " × " + canvas.height
+        : "—");
   $("detail").textContent =
     "采集 " +
     fmt(mean("copy")) +
     " ms　手部命中 " +
     (stats.counts.handsHit ?? 0) +
+    " / " +
+    (stats.counts.hands ?? 0) +
     "　面部命中 " +
     (stats.counts.faceHit ?? 0) +
+    " / " +
+    (stats.counts.face ?? 0) +
     "　对照 " +
     (stats.counts.angle ?? 0) +
     " 帧　｜　青色为实时检测，金色为同时间离线检测。";
@@ -238,6 +281,8 @@ let actor,
   current;
 function clear() {
   epoch++;
+  levels = { body: 1, hands: 1, face: 1 };
+  cadence.next = -Infinity;
   displayed = null;
   previous = shown = lastDraw = lastTick = undefined;
   refIndex = -1;
@@ -302,7 +347,17 @@ function solve(row, refresh = false) {
   const start = clock();
   if (history.length && row.time - history.at(-1).time > 0.45) history = [];
   origin ??= (row.frame.body[23][0] + row.frame.body[24][0]) / 2;
-  if (!refresh) history.push(row);
+  if (!refresh) {
+    const prev = history.at(-1);
+    levels = activity(
+      prev?.frame.body,
+      row.frame.body,
+      row.time - prev?.time,
+      rect[2] / rect[3],
+      levels
+    );
+    history.push(row);
+  }
   while (history.length > 18 || row.time - history[0].time > 0.6) history.shift();
   const delay = row.measure ? +$("delay").value / 1000 : 0;
   const index = history.findLastIndex((r) => r.time <= row.time - delay + 0.0001);
@@ -338,6 +393,7 @@ let ready = false,
   pendingPreview = false,
   lastSubmitted = -1;
 function resize() {
+  sourceCanvas = null;
   const k = Math.min(1, +$("size").value / Math.max(rect[2], rect[3]));
   canvas = new OffscreenCanvas(Math.round(rect[2] * k), Math.round(rect[3] * k));
   copy = canvas.getContext("2d", { alpha: false, willReadFrequently: false });
@@ -346,20 +402,24 @@ function resize() {
 }
 function submit(time, measure, start) {
   if (!ready || video.readyState < 2) return;
-  if (time - lastSubmitted < 1 / +$("bodyRate").value - 0.001) return;
+  if (time <= lastSubmitted || (measure && !due(cadence, time, hz("body")))) return;
   lastSubmitted = time;
   const before = clock();
+  const source = original();
   copy.drawImage(video, ...rect, 0, 0, canvas.width, canvas.height);
   const image = canvas.transferToImageBitmap();
   if (measure) add("copy", clock() - before);
   pending?.image.close();
-  pending = { time, epoch, session, measure, start, image };
+  pending?.source?.close();
+  pending = { time, epoch, session, measure, start, image, source };
   dispatch();
 }
 function dispatch() {
   if (working || !pending || !worker) return;
   working = true;
-  worker.postMessage(pending, [pending.image]);
+  const { source, ...task } = pending;
+  activeSource = source;
+  worker.postMessage(task, [task.image]);
   pending = null;
 }
 function preview() {
@@ -410,6 +470,8 @@ async function launch(kind, delegate) {
         if (!initialized) return reject(e);
         if (kind === "body") {
           working = false;
+          activeSource?.close();
+          activeSource = null;
           worker = null;
         }
         if (delegate === "GPU") {
@@ -441,11 +503,14 @@ async function launch(kind, delegate) {
           return;
         }
         lane.busy = false;
+        const source = kind === "body" ? activeSource : null;
         if (kind === "body") {
+          activeSource = null;
           working = false;
           dispatch();
         }
         if (data.epoch !== epoch || data.session !== session) {
+          source?.close();
           data.image?.close();
           if (kind === "body" && pendingPreview) {
             pendingPreview = false;
@@ -458,6 +523,7 @@ async function launch(kind, delegate) {
           if (target) Object.assign(target.frame, data.patch);
           if (data.measure) {
             add(kind, clock() - data.start);
+            if (data.patch.palms?.length === 2) add("bothHit", 1);
             if (data.patch.face || data.patch.palms?.length) add(kind + "Hit", 1);
           }
           if (target && video.paused && target === history.at(-1)) solve(target, true);
@@ -471,7 +537,7 @@ async function launch(kind, delegate) {
           }
           if (row.frame.body) {
             solve(row);
-            details(row, image);
+            details(row, image, source);
             status(
               video.ended ? "播放结束" : video.paused ? "已暂停 · 可拖动进度条" : "实时识别中"
             );
@@ -479,6 +545,7 @@ async function launch(kind, delegate) {
         } catch (e) {
           fail(e);
         } finally {
+          source?.close();
           image.close();
         }
         if (pendingPreview) {
@@ -486,7 +553,15 @@ async function launch(kind, delegate) {
           preview();
         }
       };
-      w.postMessage({ config: { kind, model: $("model").value, delegate } });
+      w.postMessage({
+        config: {
+          kind,
+          sensitive: $("sensitive").checked,
+          native: $("detailSource").value !== "scaled",
+          model: $("model").value,
+          delegate,
+        },
+      });
     });
     device();
   } catch (e) {
@@ -496,16 +571,23 @@ async function launch(kind, delegate) {
     await launch(kind, "CPU");
   }
 }
-function details(row, image) {
+function details(row, image, source) {
   for (const kind of ["hands", "face"]) {
     const lane = lanes.get(kind);
-    if (!lane || lane.busy || row.time + 0.001 < lane.next) continue;
-    const period = 1 / +$(kind + "Rate").value;
-    lane.next = lane.next + period > row.time ? lane.next + period : row.time + period;
+    if (!lane || !due(lane, row.time, hz(kind))) continue;
     lane.busy = true;
-    lane.tile ??= new OffscreenCanvas(image.width, image.height);
-    lane.tile.getContext("2d", { alpha: false }).drawImage(image, 0, 0);
-    const tile = lane.tile.transferToImageBitmap();
+    const {
+      image: tile,
+      sourceRect,
+      boxes,
+    } = prepareTile(
+      lane,
+      kind,
+      source ?? image,
+      row.frame.body,
+      !!source,
+      $("detailSource").value === "turned"
+    );
     lane.w.postMessage(
       {
         time: row.time,
@@ -514,6 +596,8 @@ function details(row, image) {
         epoch,
         measure: row.measure,
         body: row.frame.body,
+        boxes,
+        sourceRect,
         image: tile,
       },
       [tile]
@@ -522,6 +606,8 @@ function details(row, image) {
 }
 async function setupWorker() {
   for (const l of lanes.values()) l.w.terminate();
+  activeSource?.close();
+  activeSource = null;
   lanes.clear();
   working = pendingPreview = false;
   await Promise.all(
@@ -633,6 +719,7 @@ async function configure(load, init) {
   pause();
   ready = false;
   resetTrack();
+  $("sensitive").disabled = $("detailSource").value === "scaled" || !$("hands").checked;
   $("player").disabled = $("tools").disabled = true;
   status("加载识别器与视频…");
   try {
@@ -684,7 +771,17 @@ async function main() {
   const gl = $("live").getContext("webgl2");
   const info = gl?.getExtension("WEBGL_debug_renderer_info");
   if (info) gpuName = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
-  video.volume = 0.6;
+  const volume = $("volume");
+  video.volume = 0.2;
+  volume.value = "20";
+  volume.oninput = () => {
+    video.volume = +volume.value / 100;
+    $("level").value = volume.value + "%";
+    if (video.volume > 0) {
+      video.muted = false;
+      $("sound").checked = true;
+    }
+  };
   requestAnimationFrame(onDisplay);
   video.requestVideoFrameCallback(onFrame);
   video.onended = () => {
@@ -709,6 +806,11 @@ async function main() {
     if (ready && video.paused) preview();
   };
   $("sound").onchange = () => (video.muted = !$("sound").checked);
+  for (const id of ["adaptive", "bodyRate", "handsRate", "faceRate"])
+    $(id).onchange = () => {
+      resetTrack();
+      if (video.paused) preview();
+    };
   $("reset").onclick = reset;
   $("motion").onchange = () => {
     reset();
@@ -716,7 +818,7 @@ async function main() {
     schedule();
   };
   $("clip").onchange = () => configure(true, true);
-  for (const key of ["backend", "model", "face", "hands"])
+  for (const key of ["backend", "model", "face", "hands", "detailSource", "sensitive"])
     $(key).onchange = () => configure(false, true);
   $("size").onchange = () => {
     resize();

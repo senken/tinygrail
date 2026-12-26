@@ -156,6 +156,16 @@ video,
 #missing {
   color: #223857;
 }
+#volume {
+  width: 100px;
+}
+#level {
+  width: 4ch;
+  font-variant-numeric: tabular-nums;
+}
+#rates {
+  color: #72e4d0;
+}
 #seek {
   flex: 1;
   min-width: 100px;

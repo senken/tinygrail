@@ -1,11 +1,12 @@
 // Each tracker runs in its own classic worker for the local Emscripten loader.
-let pose,
+let detailed,
+  pose,
   hands,
   face,
   pack,
   stamp = 0,
   lastTime = 0;
-async function init({ kind, model, delegate }) {
+async function init({ kind, model, delegate, native, sensitive }) {
   const base = new URL("../mocap/", self.location.href).href;
   const { FilesetResolver, PoseLandmarker, HandLandmarker, FaceLandmarker } = await import(
     base + "vision_bundle.mjs"
@@ -13,7 +14,25 @@ async function init({ kind, model, delegate }) {
   const shared = await import("./mocap-detect.js");
   pack = shared.pack;
   const files = await FilesetResolver.forVisionTasks(base + "wasm");
-  if (kind === "hands") hands = await shared.handCrops(files, HandLandmarker, delegate);
+  if (kind === "hands" && native) {
+    const { recognizeHands } = await import("./realtime-crop.mjs");
+    const canvas = new OffscreenCanvas(288, 288);
+    const trackers = [];
+    for (let i = 0; i < 2; i++)
+      trackers.push(
+        await HandLandmarker.createFromOptions(files, {
+          ...(delegate === "GPU" ? { canvas: new OffscreenCanvas(1, 1) } : {}),
+          baseOptions: { delegate, modelAssetPath: base + "hand_landmarker.task" },
+          runningMode: "VIDEO",
+          numHands: 1,
+          minHandDetectionConfidence: sensitive ? 0.08 : 0.16,
+          minHandPresenceConfidence: sensitive ? 0.2 : 0.32,
+          minTrackingConfidence: 0.38,
+        })
+      );
+    detailed = (image, body, boxes, w, h) =>
+      recognizeHands(trackers, canvas, image, body, boxes, w, h, stamp, pack, shared.matchHands);
+  } else if (kind === "hands") hands = await shared.handCrops(files, HandLandmarker, delegate);
   else if (kind === "face") face = await shared.faceCrops(files, FaceLandmarker, delegate);
   else
     pose = await PoseLandmarker.createFromOptions(files, {
@@ -31,7 +50,7 @@ async function init({ kind, model, delegate }) {
   postMessage({ ready: true });
 }
 self.onmessage = async ({ data }) => {
-  const { config, image, body, ...tag } = data;
+  const { config, image, body, boxes, sourceRect, ...tag } = data;
   try {
     if (config) {
       await init(config);
@@ -48,8 +67,9 @@ self.onmessage = async ({ data }) => {
       };
       postMessage({ ...tag, frame, image, bodyMs: performance.now() - start }, [image]);
     } else {
-      const rect = [0, 0, image.width, image.height],
+      const rect = sourceRect ?? [0, 0, image.width, image.height],
         patch = {};
+      if (detailed) patch.palms = detailed(image, body, boxes, rect[2], rect[3]);
       if (hands) patch.palms = hands.detect(image, rect, body, stamp);
       if (face) patch.face = face.detect(image, rect, body, patch);
       postMessage({ ...tag, patch, ms: performance.now() - start });

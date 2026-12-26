@@ -89,6 +89,17 @@
           <option value="160">160 ms</option>
         </select></label
       >
+      <label
+        >手脸来源<select id="detailSource">
+          <option value="native">原图 · 宽框</option>
+          <option value="turned">原图 · 手部转正</option>
+          <option value="scaled">全身缩略图</option>
+        </select></label
+      >
+      <label><input type="checkbox" id="adaptive" checked />动态调频</label>
+      <label title="仅适用于原图裁剪。降低手部检测和存在置信度阈值，可能增加误检"
+        ><input type="checkbox" id="sensitive" checked />手部高灵敏度</label
+      >
       <label><input id="hands" checked type="checkbox" />手指</label
       ><label><input id="face" checked type="checkbox" />面部</label>
       <label><input id="compare" type="checkbox" checked />离线对照</label>
@@ -125,8 +136,14 @@
         step=".001"
         value="0"
         aria-label="视频进度"
-      /><output id="clock"></output>
-      <label><input type="checkbox" id="sound" checked />原声</label>
+      /><output id="clock"></output> <label><input type="checkbox" id="sound" checked />原声</label
+      ><label
+        >音量<input id="volume" type="range" min="0" max="100" step="1" value="20" /><output
+          id="level"
+          for="volume"
+          >20%</output
+        ></label
+      >
       <label
         >视角
         <select id="angle">
@@ -143,13 +160,16 @@
     </div>
     <p id="device"></p>
     <section id="metrics"></section>
+    <p id="rates"></p>
     <p id="detail">实时端只读取已播放的画面。离线角色按同一视频时间戳对照，不参与实时求解。</p>
     <details>
       <summary>指标口径与限制</summary>
       <p>
         帧率按本段播放的实际耗时计算。输入取浏览器提交的视频帧数，识别统计已完成的推理，角色统计实际绘制提交次数，含插值和预测帧。60
         fps
-        模式使用独立时钟，屏幕实际可见更新受浏览器刷新限制。手脸频率统计推理完成次数，命中另计。未处理的画面会直接跳过，避免积压。
+        模式使用独立时钟，屏幕实际可见更新受浏览器刷新限制。手脸频率统计推理完成次数，命中另计。未处理的画面会直接跳过，避免积压。手部命中表示至少一只手通过腕点匹配，双手命中要求两只手同时通过。面部命中表示头部姿态通过校验。宽框保留手部原始方向，手部转正模式按腕指方向旋转裁剪框。高灵敏度将手部检测阈值由
+        0.16 降至 0.08，手部存在阈值由 0.32 降至
+        0.20，可能增加误检。分母均为对应线程完成的推理次数，命中率不衡量指尖或表情的准确度。动态调频根据关键点速度调节各路目标频率，实际频率也受输入、上限与推理速度限制。
       </p>
       <p>
         延迟从浏览器通知取得视频帧到该观测首次参与实时绘制，补帧不重复计入延迟。绘制间隔 P95
