@@ -1,3 +1,4 @@
+import { lowerTrack } from "./mocap-lower.js";
 import { armReview } from "./mocap-arms.js";
 import { readSample } from "./capture-sample.js";
 import {
@@ -562,6 +563,8 @@ async function start() {
           : f.kneel > 0
             ? "跪姿过渡 · 推断"
             : "近景 · 下肢估计，暂停位移";
+    if (handSide() < 0 && f.turn?.weight > 0.5 && !f.hidden)
+      $("feet").textContent += Math.cos(f.turn.angle) < -0.5 ? "　· 背身推断" : "　· 转向推断";
     const camera = f.rotation.clone().multiply(f.q.上半身).multiply(f.q.頭);
     const status = !$("head").checked
       ? "旧版 · 身体关键点"
@@ -773,7 +776,9 @@ async function start() {
     $("flowOption").hidden = !review?.dual;
     $("flowFusion").checked = true;
     $("armFusion").checked = true;
-    data = arms?.enhanced ?? raw;
+    $("legOption").hidden = !arms?.lower;
+    $("legFusion").checked = true;
+    data = arms?.lower ? lowerTrack(arms.enhanced, arms.lower) : (arms?.enhanced ?? raw);
     blinks = fitBlinks(raw);
     $("chapter").hidden = data.duration <= 60;
     $("chapter").length = 0;
@@ -815,10 +820,15 @@ async function start() {
       " 帧　/　双手 " +
       counts.filter((n) => n === 2).length +
       " 帧" +
-      (review && data !== review.original
-        ? "　/　RTMW 手臂复核 " + (data === review.dual ? review.dualCount : review.count) + " 帧"
+      (review && $("armFusion").checked
+        ? "　/　RTMW 手臂复核 " +
+          (review.dual && !$("flowFusion").checked ? review.dualCount : review.count) +
+          " 帧"
         : "") +
-      (review?.dual && data === review.enhanced ? "　/　光流补点 " + review.flowCount + " 帧" : "");
+      (review?.dual && $("armFusion").checked && $("flowFusion").checked
+        ? "　/　光流补点 " + review.flowCount + " 帧"
+        : "") +
+      (data.lowerReview ? "　/　腿部与转身复核" : "");
   }
   let sampleName;
   async function example(mode = "example") {
@@ -885,7 +895,7 @@ async function start() {
     defaultLabel = $("credit").textContent;
   function selectVideo(item) {
     activeVideo = item;
-    $("reviewSaved").hidden = !item || !fit || !!review?.dual;
+    $("reviewSaved").hidden = !item || !fit || !!(review?.dual && review.lower);
     library.value = item?.key ?? "";
     $("credit").href = item?.link ?? defaultCredit;
     $("credit").textContent = item ? "B 站原视频 ↗" : defaultLabel;
@@ -910,7 +920,7 @@ async function start() {
   }
   function previewVideo(next, name, crop) {
     replaceVideo(next);
-    $("armOption").hidden = $("flowOption").hidden = true;
+    $("legOption").hidden = $("armOption").hidden = $("flowOption").hidden = true;
     review = null;
     data = fit = blinks = null;
     $("chapter").hidden = true;
@@ -966,17 +976,21 @@ async function start() {
       message("裁切预览 · 重新识别后生效");
     }
   };
-  $("armFusion").onchange = $("flowFusion").onchange = async () => {
-    if (!review) return;
-    $("flowOption").hidden = !review.dual || !$("armFusion").checked;
-    data = !$("armFusion").checked
-      ? review.original
-      : review.dual && !$("flowFusion").checked
-        ? review.dual
-        : review.enhanced;
-    await refit();
-    updateCounts();
-  };
+  $("legFusion").onchange =
+    $("armFusion").onchange =
+    $("flowFusion").onchange =
+      async () => {
+        if (!review) return;
+        $("flowOption").hidden = !review.dual || !$("armFusion").checked;
+        data = !$("armFusion").checked
+          ? review.original
+          : review.dual && !$("flowFusion").checked
+            ? review.dual
+            : review.enhanced;
+        if (review.lower && $("legFusion").checked) data = lowerTrack(data, review.lower);
+        await refit();
+        updateCounts();
+      };
   $("detect").onclick = () => runCapture({});
   $("reviewSaved").onclick = () =>
     runCapture({ item: library.selectedOptions[0]?.item ?? activeVideo, manual: true });
@@ -998,13 +1012,14 @@ async function start() {
     let next, warning;
     async function reviewCached(key, raw, auto) {
       const previous = await armReview(key, raw, signal);
-      if ((!manual && (!auto || !$("autoArms").checked)) || previous?.dual) return previous;
+      if ((!manual && (!auto || !$("autoArms").checked)) || (previous?.dual && previous.lower))
+        return previous;
       try {
         message("主机正在加载 RTMW 和人物分割模型…");
         $("progress").value = 0;
         await runArmReview(key, signal, ({ frame, total }) => {
           $("progress").value = frame / total;
-          message("手臂复核 · RTMW 与光流 " + frame + " / " + total + " 帧");
+          message("全身复核 · RTMW 与光流 " + frame + " / " + total + " 帧");
         });
         const result = await armReview(key, raw, signal);
         if (!result) throw Error("结果与视频不匹配");

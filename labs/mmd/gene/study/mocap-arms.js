@@ -267,10 +267,18 @@ export async function armReview(key, data, signal) {
     )
       return;
     const dual = fuseArms(data, result.rows);
+    if (
+      result.lower?.length === data.frames.length &&
+      result.lower.every(
+        (r) => r.length === 15 && r.every((p) => p.length === 3 && p.every(Number.isFinite))
+      )
+    )
+      dual.lower = result;
     if (result.motion?.length !== data.frames.length) return dual;
     const flow = fuseArms(data, result.rows, result.motion);
     return {
       ...flow,
+      lower: dual.lower,
       dual: dual.enhanced,
       dualCount: dual.count,
       flowCount: flow.enhanced.frames.filter((f) => f.flow).length,

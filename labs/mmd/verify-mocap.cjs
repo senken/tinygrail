@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow] [--auto-arms]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow] [--auto-arms] [--legs]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -64,6 +64,87 @@ async function verify(p) {
     assert.deepEqual(errors, []);
     return;
   }
+  async function report() {
+    const { frames, joints } = window.track;
+    const { shoePoints } = await import("/gene/study/mocap-support.js");
+    const { cameraAngles } = await import("/gene/study/mocap-head.js");
+    const all = frames.map((f, i) => {
+      const soles = joints.sides.map((a, j) => {
+        const q = f.rotation.clone();
+        const hip = a.hip.clone().sub(f.pivot).applyQuaternion(q).add(f.pivot).add(f.offset);
+        const knee = a.knee
+          .clone()
+          .sub(a.hip)
+          .applyQuaternion(q.multiply(f.q[a.name + "足"]))
+          .add(hip);
+        const ankle = a.ankle
+          .clone()
+          .sub(a.knee)
+          .applyQuaternion(q.multiply(f.q[a.name + "ひざ"]))
+          .add(knee);
+        q.multiply(f.q[a.name + "足首"]);
+        return Math.min(...shoePoints(joints, j).map((p) => p.applyQuaternion(q).y + ankle.y));
+      });
+      return [
+        i,
+        Math.round(Math.min(...soles)),
+        Math.round(f.lift || 0),
+        Math.round(cameraAngles(f.rotation)[0]),
+        Math.round(f.offset.y),
+        f.hidden || 0,
+      ];
+    });
+    const yawTravel = (start, end) =>
+      all
+        .slice(start + 1, end + 1)
+        .reduce((v, a) => v + ((a[3] - all[a[0] - 1][3] + 540) % 360) - 180, 0);
+    return {
+      revolution: yawTravel(2586, 2622),
+      real: [2646, 2951].map((i) => all[i][1]),
+      max: all
+        .slice()
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4),
+      off: [5, 15, 35, 70].map((v) => all.filter((a) => a[1] > v).length),
+      hops: all.filter((a) => a[2]).length,
+      hidden: all.filter((a) => a[5]).length,
+      turn: [1290, 2092, 2164, 2602, 3573].map((i) => all[i][3]),
+      back: all.filter((a) => Math.abs(a[3]) > 120).length,
+      spin: all.reduce(
+        (v, a, i) => (i ? Math.max(v, 180 - Math.abs(Math.abs(a[3] - all[i - 1][3]) - 180)) : 0),
+        0
+      ),
+    };
+  }
+  if (process.argv.includes("--legs")) {
+    await p.selectOption("#videoLibrary", "BV149CjzpEih-1-q64");
+    await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
+    const stats = {};
+    for (const mode of ["new", "old"]) {
+      if (mode === "old") {
+        await p.uncheck("#legFusion");
+        await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
+      }
+      stats[mode] = await p.evaluate(report);
+      console.log(mode, stats[mode], errors);
+      for (const i of [1200, 1290, 1565, 1951, 2092, 2164, 2602, 2646, 2951, 3573, 3615, 3750]) {
+        await p.locator("#seek").evaluate((el, i) => {
+          el.value = i / 29.997 + 0.003;
+          el.dispatchEvent(new Event("input"));
+        }, i);
+        await p.waitForTimeout(150);
+        await p
+          .locator("#panes")
+          .screenshot({ path: process.env.TEMP + "/legs-" + mode + i + ".png" });
+      }
+    }
+    assert.deepEqual(errors, []);
+    assert.ok(stats.new.off[2] < stats.old.off[2] * 0.2 && stats.new.spin < 45);
+    assert.ok(stats.new.turn.slice(1).every((a) => Math.abs(a) > 115));
+    assert.ok(stats.new.real.every((y) => y > 5));
+    assert.ok(Math.abs(stats.new.revolution) > 290);
+    return;
+  }
   if (process.argv.includes("--snow")) {
     assert.ok(!(await p.isVisible("#armFusion")));
     await p.selectOption("#videoLibrary", "BV149CjzpEih-1-q64");
@@ -78,6 +159,10 @@ async function verify(p) {
           return [15, 16].map((k) => v[k].y - v[k - 4].y);
         })
       );
+    if (await p.isVisible("#legFusion")) {
+      await p.uncheck("#legFusion");
+      await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
+    }
     const raised = () =>
       p.evaluate(() =>
         [2092, 2602].map((i) => {

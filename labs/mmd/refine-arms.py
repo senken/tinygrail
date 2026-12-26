@@ -45,14 +45,19 @@ def main():
     out = Path(__file__).parent / "gene" / "mocap" / (args.key + ".arms.json")
     record = {k: data[k] for k in ("width", "height", "crop", "fps")}
     cached = None
+    lower = []
     if args.reuse and out.exists():
         old = json.loads(out.read_text())
         if all(old.get(k) == v for k, v in record.items()) and len(old["rows"]) == len(data["frames"]):
-            cached = old["rows"]
+            if len(old.get("lower", [])) == len(data["frames"]):
+                cached = old["rows"]
+                lower = old["lower"]
+            elif len(old.get("motion", [])) == len(data["frames"]):
+                record["motion"] = old["motion"]
     if not cached:
         session = ort.InferenceSession(args.model, opts, providers=providers)
     motion = None
-    if Path(args.segment).exists():
+    if "motion" not in record and Path(args.segment).exists():
         motion = Motion(ort.InferenceSession(args.segment, opts, providers=providers), data)
     movie = cv2.VideoCapture(str(path.with_suffix(".mp4")))
     w, h = data["width"], data["height"]
@@ -82,6 +87,8 @@ def main():
         else:
             pose = estimate(session, crop)
             rows.append(pose[np.r_[5:13, 91:133]].round(4).tolist())
+            # COCO WholeBody nose, eyes, ears, knees, ankles and both shoe triplets.
+            lower.append(pose[np.r_[0:5, 13:23]].round(4).tolist())
         if motion:
             motion.add(crop, rows[-1])
         if i % 50 == 0:
@@ -90,6 +97,7 @@ def main():
     if motion:
         record["motion"] = motion.finish(rows)
     record["rows"] = rows
+    record["lower"] = lower
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps(record, separators=(",", ":"), allow_nan=False), encoding="utf8")
     os.replace(tmp, out)

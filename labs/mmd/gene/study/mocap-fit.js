@@ -1,3 +1,4 @@
+import { orient, ground, stabilizeFeet, swingLeg } from "./mocap-lower.js";
 import { framing, stabilize, supportPose, levelSupport } from "./mocap-framing.js";
 import { Vector3 as V, Quaternion as Q, Matrix4 as M, MathUtils } from "three";
 import { anchors, elbowSweep } from "./rig.js";
@@ -346,7 +347,7 @@ export async function fitLongCapture(data, params, binding, options, surface, pr
 
 function* solveCapture(data, params, binding, options, surface) {
   yield "拟合手部";
-  data = repairReversals(data);
+  data = data.lowerReview ? data : repairReversals(data);
   const joints = anchors(params),
     sides = joints.sides;
   const pivot = mid(sides[0].hip, sides[1].hip);
@@ -355,6 +356,10 @@ function* solveCapture(data, params, binding, options, surface) {
   const frames = landmarks(data, options.smoothing, options.depth, palms);
   yield "计算全身姿态";
   const mask = options.framing === false ? null : framing(data);
+  if (data.lowerReview) {
+    orient(frames, data);
+    stabilizeFeet(frames, data);
+  }
   if (mask) stabilize(frames, mask, data.fps);
   const measured = mask ? frames.filter((f) => !f.hidden) : frames;
   const reliable = measured.length ? measured : frames;
@@ -412,6 +417,7 @@ function* solveCapture(data, params, binding, options, surface) {
         .multiply(new Q().setFromAxisAngle(new V(1, 0, 0), nod)),
       0.95
     );
+    if (frame.turn) q.頭.slerp(new Q(), frame.turn.weight);
     frame.arms = sides.map((a, j) => arm(a, body, p, indices[j], palms[j][i], q));
     frame.handStatus = palms.map((track) => track[i].status);
     frame.matched = palms.map((track) => track[i].measured);
@@ -436,11 +442,13 @@ function* solveCapture(data, params, binding, options, surface) {
       knee.addScaledVector(Z.clone().applyQuaternion(rotation), 28);
       return { knee, goal, toe, lock: 0 };
     });
-    const jump = mask
-      ? 0
-      : clamp(Math.min(...frame.feet.map((v) => v.y)) - floor - 0.085, 0, 0.45) * scale;
+    const jump =
+      mask || data.lowerReview
+        ? 0
+        : clamp(Math.min(...frame.feet.map((v) => v.y)) - floor - 0.085, 0, 0.45) * scale;
     offset.y = jump * (1 - (frame.hop?.weight ?? 0)) - Math.min(...frame.legs.map((l) => l.goal.y));
     for (const leg of frame.legs) leg.goal.y += offset.y;
+    if (data.lowerReview) swingLeg(frame, scale);
   });
   const vertical = filter(
     frames.map((f) => f.offset),
@@ -594,6 +602,7 @@ function* solveCapture(data, params, binding, options, surface) {
       f.spine = spinePose(joints, f.q);
     }
   applyFlight(frames);
+  if (data.lowerReview) ground(frames, joints);
   if (mask) supportPose(frames, joints, scale, options.travel);
   yield "校正手腕与手指";
   if (surface && options.contact !== false) prepareHands(frames, data, joints, binding);

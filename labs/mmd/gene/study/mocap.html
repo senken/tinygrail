@@ -63,7 +63,7 @@
         <option value="">视频缓存</option>
       </select>
       <button type="button" id="syncVideos" title="刷新视频列表">刷新列表</button>
-      <button id="reviewSaved" type="button" hidden>补算手臂复核</button>
+      <button id="reviewSaved" type="button" hidden>补算全身复核</button>
       <button id="biliLogin" type="button" hidden>B 站扫码登录</button>
     </form>
     <dialog id="biliDialog">
@@ -106,7 +106,7 @@
       >帧/秒
       <label><input type="checkbox" id="faces" checked /> 面部局部识别（含眨眼）</label>
       <label><input type="checkbox" id="hands" checked /> 手部局部识别</label>
-      <label title="B 站视频识别完成后由主机运行，已有复核结果会自动复用"><input type="checkbox" id="autoArms" checked /> B 站自动复核手臂</label>
+      <label title="B 站视频识别完成后由主机运行，已有复核结果会自动复用"><input type="checkbox" id="autoArms" checked /> B 站自动全身复核</label>
       <button id="detect" disabled>重新识别</button><button id="cancel" hidden>取消</button>
       <small>本机识别 · 最长 15 分钟</small>
     </section>
@@ -222,6 +222,7 @@
           <option value="rightWrist">右手特写</option>
           <option value="leftWrist">左手特写</option>
         </select>
+        <label id="legOption" hidden><input type="checkbox" id="legFusion" checked /> 腿部与转身复核</label>
         <label id="armOption" hidden
           ><input type="checkbox" id="armFusion" checked /> RTMW 手臂复核</label
         >

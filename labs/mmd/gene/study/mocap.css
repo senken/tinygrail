@@ -182,7 +182,7 @@ output {
 label {
   white-space: nowrap;
 }
-#armOption[hidden], #flowOption[hidden] {
+#legOption[hidden], #armOption[hidden], #flowOption[hidden] {
   display: none;
 }
 #tuning {
