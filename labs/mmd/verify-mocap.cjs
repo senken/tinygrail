@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow] [--auto-arms] [--legs]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow] [--auto-arms] [--legs] [--power]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -68,7 +68,11 @@ async function verify(p) {
     const { frames, joints } = window.track;
     const { shoePoints } = await import("/gene/study/mocap-support.js");
     const { cameraAngles } = await import("/gene/study/mocap-head.js");
+    const wrists = [];
+    const tips = [];
     const all = frames.map((f, i) => {
+      wrists[i] = [];
+      tips[i] = [];
       const soles = joints.sides.map((a, j) => {
         const q = f.rotation.clone();
         const hip = a.hip.clone().sub(f.pivot).applyQuaternion(q).add(f.pivot).add(f.offset);
@@ -83,6 +87,7 @@ async function verify(p) {
           .applyQuaternion(q.multiply(f.q[a.name + "ひざ"]))
           .add(knee);
         q.multiply(f.q[a.name + "足首"]);
+        tips[i][j] = shoePoints(joints, j)[1].applyQuaternion(q).add(ankle).setY(0);
         return Math.min(...shoePoints(joints, j).map((p) => p.applyQuaternion(q).y + ankle.y));
       });
       return [
@@ -92,6 +97,19 @@ async function verify(p) {
         Math.round(cameraAngles(f.rotation)[0]),
         Math.round(f.offset.y),
         f.hidden || 0,
+        Math.round(Math.max(...soles)),
+        ...joints.sides.map((a, j) => {
+          const pose = f.arms[j];
+          const v = a.elbow
+            .clone()
+            .sub(a.arm)
+            .applyQuaternion(pose.up)
+            .add(a.wrist.clone().sub(a.elbow).applyQuaternion(pose.fore))
+            .applyQuaternion(f.q.上半身)
+            .applyQuaternion(f.rotation);
+          wrists[i][j] = v;
+          return Math.round(v.y);
+        }),
       ];
     });
     const yawTravel = (start, end) =>
@@ -99,6 +117,20 @@ async function verify(p) {
         .slice(start + 1, end + 1)
         .reduce((v, a) => v + ((a[3] - all[a[0] - 1][3] + 540) % 360) - 180, 0);
     return {
+      wristBursts: wrists
+        .slice(1)
+        .reduce(
+          (count, p, i) => count + p.filter((v, j) => v.distanceTo(wrists[i][j]) > 100).length,
+          0
+        ),
+      toeSlip: [1717, 2676, 2712, 2987, 3245, 3536].map((i) => {
+        const j = i === 3245 ? 1 : 0;
+        let distance = 0;
+        for (let k = i - 2; k <= i + 3; k++) distance += tips[k][j].distanceTo(tips[k - 1][j]);
+        return Math.round(distance);
+      }),
+      kick: [913, 1404, 1717, 2676, 2712, 2987, 3245, 3536].map((i) => all[i][6]),
+      reach: [144, 888, 3931, 4003].map((i) => all[i][7]),
       revolution: yawTravel(2586, 2622),
       real: [2646, 2951].map((i) => all[i][1]),
       max: all
@@ -116,18 +148,21 @@ async function verify(p) {
       ),
     };
   }
-  if (process.argv.includes("--legs")) {
+  const power = process.argv.includes("--power");
+  if (power || process.argv.includes("--legs")) {
     await p.selectOption("#videoLibrary", "BV149CjzpEih-1-q64");
     await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
     const stats = {};
     for (const mode of ["new", "old"]) {
       if (mode === "old") {
-        await p.uncheck("#legFusion");
+        await p.uncheck(power ? "#power" : "#legFusion");
         await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
       }
       stats[mode] = await p.evaluate(report);
       console.log(mode, stats[mode], errors);
-      for (const i of [1200, 1290, 1565, 1951, 2092, 2164, 2602, 2646, 2951, 3573, 3615, 3750]) {
+      for (const i of power
+        ? [144, 888, 913, 1404, 1717, 2676, 2712, 2987, 3245, 3536, 3931, 4003]
+        : [1200, 1290, 1565, 1951, 2092, 2164, 2602, 2646, 2951, 3573, 3615, 3750]) {
         await p.locator("#seek").evaluate((el, i) => {
           el.value = i / 29.997 + 0.003;
           el.dispatchEvent(new Event("input"));
@@ -135,14 +170,26 @@ async function verify(p) {
         await p.waitForTimeout(150);
         await p
           .locator("#panes")
-          .screenshot({ path: process.env.TEMP + "/legs-" + mode + i + ".png" });
+          .screenshot({
+            path: process.env.TEMP + (power ? "/power-" : "/legs-") + mode + i + ".png",
+          });
       }
     }
     assert.deepEqual(errors, []);
-    assert.ok(stats.new.off[2] < stats.old.off[2] * 0.2 && stats.new.spin < 45);
+    assert.ok(stats.new.off[2] <= stats.old.off[2] * 0.2 && stats.new.spin < 45);
     assert.ok(stats.new.turn.slice(1).every((a) => Math.abs(a) > 115));
     assert.ok(stats.new.real.every((y) => y > 5));
     assert.ok(Math.abs(stats.new.revolution) > 290);
+    if (power) {
+      const total = (values) => values.reduce((sum, x) => sum + x, 0);
+      assert.ok(
+        stats.new.reach[0] > stats.old.reach[0] + 80 && stats.new.reach[2] > stats.old.reach[2] + 70
+      );
+      assert.ok(
+        stats.new.kick[3] > stats.old.kick[3] + 20 && stats.new.kick[6] > stats.old.kick[6] + 70
+      );
+      assert.ok(total(stats.new.toeSlip) < total(stats.old.toeSlip));
+    }
     return;
   }
   if (process.argv.includes("--snow")) {

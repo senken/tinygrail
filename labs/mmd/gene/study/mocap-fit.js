@@ -1,3 +1,4 @@
+import { prepareKick } from "./mocap-dynamics.js";
 import { orient, ground, stabilizeFeet, swingLeg } from "./mocap-lower.js";
 import { framing, stabilize, supportPose, levelSupport } from "./mocap-framing.js";
 import { Vector3 as V, Quaternion as Q, Matrix4 as M, MathUtils } from "three";
@@ -421,6 +422,10 @@ function* solveCapture(data, params, binding, options, surface) {
     frame.arms = sides.map((a, j) => arm(a, body, p, indices[j], palms[j][i], q));
     frame.handStatus = palms.map((track) => track[i].status);
     frame.matched = palms.map((track) => track[i].measured);
+    if (options.joint !== false) {
+      frame.kick = data.frames[i].kick;
+      if (options.fast) frame.reaches = data.frames[i].reaches;
+    }
     frame.pivot = pivot;
     frame.rotation = rotation;
     frame.q = q;
@@ -465,6 +470,7 @@ function* solveCapture(data, params, binding, options, surface) {
       if (options.roll !== false) plantFeet(frames, joints, j, data.fps, footHeading);
       else contacts(frames, j, data.fps, floor);
     }
+  for (const f of frames) prepareKick(f, joints);
   if (options.spine !== false) {
     // Establish world-space foot goals before changing the pelvis. Retain
     // the old heading as a fallback for collapsed or occluded hip pairs.
@@ -557,7 +563,7 @@ function* solveCapture(data, params, binding, options, surface) {
         total += weight;
         result.slerp(track[k], weight / total);
       }
-      result.slerp(track[i], detail);
+      result.slerp(track[i], Math.max(detail, (frames[i].reaches?.[side]?.gain ?? 0) * 0.78));
     });
   }
   if (radius) {

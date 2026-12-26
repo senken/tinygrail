@@ -1,3 +1,4 @@
+import { pinSupport, reachTarget } from "./mocap-dynamics.js";
 import { Vector3 as V, Vector4, Quaternion as Q, MathUtils } from "three";
 import { aimHead } from "./mocap-head.js";
 import { solveSpine, spinePose } from "./spine.js";
@@ -103,7 +104,7 @@ function balance(f, joints, speed, points) {
   const supports = [];
   f.legs.forEach((leg, j) => {
     if (!leg.planted || !leg.lock) return;
-    const t = leg.pitch > 0 ? 1 : leg.pitch < 0 ? 0 : 0.35;
+    const t = MathUtils.lerp(leg.pitch > 0 ? 1 : leg.pitch < 0 ? 0 : 0.35, 1, leg.pivotWeight ?? 0);
     supports.push(
       points[j][0].clone().lerp(points[j][1], t).applyQuaternion(leg.planted).add(leg.goal)
     );
@@ -121,7 +122,7 @@ function balance(f, joints, speed, points) {
 
 function smoothLegs(frames, joints, j, lambda, points) {
   const legs = frames.map((f) => f.legs[j]);
-  const weights = legs.map((l) => 1 + 10 * l.lock ** 3);
+  const weights = legs.map((l) => 1 + 10 * l.lock ** 3 + 18 * (l.swing ?? 0));
   const goals = track(
     legs.map((l) => l.goal),
     lambda * 2.5,
@@ -172,6 +173,7 @@ export function* solveBody(frames, joints, fps, options, solveLegs, solveArms) {
     lambda * 0.25
   );
   for (const j of [0, 1]) smoothLegs(frames, joints, j, lambda, points[j]);
+  if (options.lock && frames.some((f) => f.kick)) pinSupport(frames, points, fps);
   frames.forEach((f, i) => {
     const change = chest[i].clone().invert().multiply(f.q.上半身);
     const toChest = (p) => relative(p, joints.waist, change);
@@ -181,6 +183,7 @@ export function* solveBody(frames, joints, fps, options, solveLegs, solveArms) {
         a.elbow.clone().sub(a.arm).applyQuaternion(up)
       );
       const wrist = elbow.clone().add(a.wrist.clone().sub(a.elbow).applyQuaternion(fore));
+      if (f.reaches) reachTarget(f, j, a, relative(a.arm, a.collar, collar), wrist);
       return { wrist: toChest(wrist), elbow: toChest(elbow) };
     });
     f.q.上半身 = chest[i];
@@ -193,6 +196,22 @@ export function* solveBody(frames, joints, fps, options, solveLegs, solveArms) {
     // Preserve observed wrists in world space while pelvis and chest move.
     f.targets = targets;
   });
+  // Share the correction over neighbouring frames, anchoring measured
+  // peaks more strongly than the frames interpolated around them.
+  for (const j of [0, 1]) {
+    const gain = frames.map((f) => f.reaches?.[j]?.gain ?? 0);
+    if (!gain.some(Boolean)) continue;
+    const path = track(
+      frames.map((f) => f.targets[j].wrist),
+      lambda * 0.32,
+      gain.map((g) => 1 + 5 * g)
+    );
+    const radius = Math.max(1, Math.round(0.09 * fps));
+    frames.forEach((f, i) => {
+      const weight = Math.max(...gain.slice(Math.max(0, i - radius), i + radius + 1));
+      f.targets[j].wrist.lerp(path[i], weight);
+    });
+  }
   // Alternate analytic limb solves with a shared root trajectory. Active
   // reach limits pull neighbouring frames down before the final projection.
   for (let pass = 0; pass < 4; pass++) {

@@ -1,3 +1,4 @@
+import { observeMotion } from "./mocap-dynamics.js";
 import { lowerTrack } from "./mocap-lower.js";
 import { armReview } from "./mocap-arms.js";
 import { readSample } from "./capture-sample.js";
@@ -224,7 +225,8 @@ function trackingStatus(frame) {
       (t, j) =>
         (j ? "左手" : "右手") +
         " · " +
-        (frame.waist?.[j] > 0.5 ? "扶腰推断" : $("digits").checked ? t : "关闭")
+        (frame.waist?.[j] > 0.5 ? "扶腰推断" : $("digits").checked ? t : "关闭") +
+        (frame.reaches?.[j]?.gain > 0.5 ? " · 伸展" : "")
     )
     .join("　");
   if (side >= 0 && measured) {
@@ -236,7 +238,12 @@ function trackingStatus(frame) {
       ? "未检出手部 · 全身参考"
       : frame.legs
           .map((l, i) => {
-            const label = l.phase ?? (l.lock > 0.5 ? "锁定" : "自由");
+            const label =
+              l.pivotWeight > 0.55
+                ? "前掌支撑"
+                : l.swing > 0.55
+                  ? "摆腿"
+                  : (l.phase ?? (l.lock > 0.5 ? "锁定" : "自由"));
             return (i ? "左 · " : "右 · ") + label;
           })
           .join("　");
@@ -778,7 +785,8 @@ async function start() {
     $("armFusion").checked = true;
     $("legOption").hidden = !arms?.lower;
     $("legFusion").checked = true;
-    data = arms?.lower ? lowerTrack(arms.enhanced, arms.lower) : (arms?.enhanced ?? raw);
+    $("power").checked = true;
+    data = reviewedMotion(arms?.enhanced ?? raw);
     blinks = fitBlinks(raw);
     $("chapter").hidden = data.duration <= 60;
     $("chapter").length = 0;
@@ -920,7 +928,11 @@ async function start() {
   }
   function previewVideo(next, name, crop) {
     replaceVideo(next);
-    $("legOption").hidden = $("armOption").hidden = $("flowOption").hidden = true;
+    $("powerOption").hidden =
+      $("legOption").hidden =
+      $("armOption").hidden =
+      $("flowOption").hidden =
+        true;
     review = null;
     data = fit = blinks = null;
     $("chapter").hidden = true;
@@ -976,18 +988,30 @@ async function start() {
       message("裁切预览 · 重新识别后生效");
     }
   };
-  $("legFusion").onchange =
+  function reviewedMotion(raw) {
+    const use = review?.lower && $("legFusion").checked;
+    $("powerOption").hidden = !use || !$("joint").checked;
+    if (!use) return raw;
+    const legs = lowerTrack(raw, review.lower);
+    return $("power").checked && $("joint").checked
+      ? observeMotion(legs, review.lower, $("armFusion").checked && $("fast").checked)
+      : legs;
+  }
+  $("power").onchange =
+    $("joint").onchange =
+    $("fast").onchange =
+    $("legFusion").onchange =
     $("armFusion").onchange =
     $("flowFusion").onchange =
       async () => {
-        if (!review) return;
+        if (!review) return refit();
         $("flowOption").hidden = !review.dual || !$("armFusion").checked;
         data = !$("armFusion").checked
           ? review.original
           : review.dual && !$("flowFusion").checked
             ? review.dual
             : review.enhanced;
-        if (review.lower && $("legFusion").checked) data = lowerTrack(data, review.lower);
+        data = reviewedMotion(data);
         await refit();
         updateCounts();
       };
@@ -1196,7 +1220,7 @@ async function start() {
     $(id).oninput = () => ($(id + "Val").textContent = $(id).value + "%");
     $(id).onchange = refit;
   }
-  for (const id of ["lock", "travel", "fast", "roll", "framing", "joint", "digits", "contact"])
+  for (const id of ["lock", "travel", "roll", "framing", "digits", "contact"])
     $(id).onchange = refit;
   // During playback the next sample reads the new range without
   // dropping velocity. When paused, replay a short lead-in in clip

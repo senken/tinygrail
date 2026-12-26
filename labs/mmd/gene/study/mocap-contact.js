@@ -410,7 +410,13 @@ export function* constrainHands(frames, data, joints, surface, chain) {
         const gain = smoothstep(mid.distanceTo(path[i]), tolerance * 0.35, tolerance);
         if (gain > 0) {
           c.relaxed = true;
-          c.wrist.lerp(mid, gain * 0.52 * (1 - frames[i].waist[j]));
+          c.wrist.lerp(
+            mid,
+            gain *
+              0.52 *
+              (1 - frames[i].waist[j]) *
+              (1 - 0.68 * (frames[i].reaches?.[j]?.gain ?? 0))
+          );
         }
       }
     }
