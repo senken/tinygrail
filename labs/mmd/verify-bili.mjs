@@ -12,7 +12,7 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
   t.after(() => rm(root, { recursive: true, force: true }));
   const { bili, parseLink } = await import("./bili.mjs");
   const id = "BV1KzUDzbEiu",
-    key = id + "-2";
+    key = id + "-2-q64";
   await assert.rejects(parseLink("https://example.org/video/" + id));
   await assert.rejects(parseLink("https://www.bilibili.com/video/" + id + "/?p=0"));
   assert.deepEqual(await parseLink(id), { id, page: 1 });
@@ -20,7 +20,7 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
-  const call = (path, input, origin = "http://127.0.0.1:4178") =>
+  const call = (path, input, origin = "http://127.0.0.1:4178", lan = false) =>
     new Promise((resolve, reject) => {
       const req = request(
         {
@@ -28,7 +28,12 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
           port: server.address().port,
           path: "/bili/" + path,
           method: input ? "POST" : "GET",
-          headers: { host: "127.0.0.1:4178", origin, "content-type": "application/json" },
+          headers: {
+            ...(lan ? { "x-lab-lan": "1" } : {}),
+            host: "127.0.0.1:4178",
+            origin,
+            "content-type": "application/json",
+          },
         },
         async (res) => {
           let body = "";
@@ -41,7 +46,12 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
     });
   const input = { url: "https://www.bilibili.com/video/" + id + "/?p=2" };
   assert.equal((await call("import", input, "http://other")).status, 403);
-  let downloads = 0;
+  assert.equal((await call("login", { action: "status" }, undefined, true)).status, 403);
+  assert.deepEqual(JSON.parse((await call("login", { action: "status" })).body), {
+    connected: false,
+  });
+  let downloads = 0,
+    quality = 64;
   t.mock.method(globalThis, "fetch", async (u) => {
     const url = new URL(u);
     if (url.hostname === "b23.tv")
@@ -54,6 +64,7 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
     const data = url.pathname.endsWith("view")
       ? { bvid: id, title: "test", pages: [{}, { cid: 22, duration: 1, part: "P2" }] }
       : {
+          quality,
           format: "mp4720",
           timelength: 1000,
           durl: [{ url: "https://example.bilivideo.com/x", size: 5 }],
@@ -81,4 +92,14 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
   assert.equal(list.length, 1);
   assert.equal(list[0].track.fps, 10);
   assert.equal(list[0].key, key);
+  assert.match((await call("import", { ...input, quality: 120 })).body, /4K 不可用/);
+  assert.equal((await call("import", { ...input, quality: -1 })).status, 400);
+  quality = 120;
+  assert.match((await call("import", input)).body, /-q120/);
+  quality = 64;
+  assert.match((await call("import", input)).body, /-q120/);
+  assert.match((await call("import", { ...input, quality: 64 })).body, /-q64/);
+  assert.equal(downloads, 2);
+  assert.equal(JSON.parse((await call("list")).body).length, 2);
+  assert.deepEqual(JSON.parse((await call(key + "/track")).body).data, data);
 });

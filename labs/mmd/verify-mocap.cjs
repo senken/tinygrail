@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -32,6 +32,28 @@ async function verify(p) {
   await p.waitForSelector("#saveStep:enabled");
   await p.click('a[href$="mocap.html"]');
   await p.waitForFunction(() => document.querySelector("#status")?.textContent.includes("已就绪"));
+  if (process.argv.includes("--bili-cache")) {
+    // Local fixture: the full BV1KzUDzbEiu source in both qualities.
+    assert.equal(await p.inputValue("#biliQuality"), "0");
+    for (const [key, width, height] of [
+      ["BV1KzUDzbEiu-1-q120", 3840, 2160],
+      ["BV1KzUDzbEiu-1", 1280, 720],
+    ]) {
+      await p.selectOption("#videoLibrary", key);
+      await p.waitForFunction(() => !document.querySelector("#biliRun").disabled, null, {
+        timeout: 90000,
+      });
+      const size = await p.evaluate(() => {
+        const [v] = window.media();
+        return [v.videoWidth, v.videoHeight];
+      });
+      console.log(key, size, await p.innerText("#credit"));
+      assert.deepEqual(size, [width, height]);
+      assert.ok((await p.innerText("#credit")).includes(width + " × " + height));
+    }
+    assert.deepEqual(errors, []);
+    return;
+  }
   const seek = async (n) => {
     await p.locator("#seek").evaluate((e, n) => {
       e.value = n;

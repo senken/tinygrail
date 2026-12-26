@@ -68,7 +68,7 @@ export function startLan(address) {
     if (
       req.method === "POST" &&
       !review &&
-      !/^\/bili\/(import|BV[0-9A-Za-z]{10}-[1-9]\d{0,3}\/track)$/.test(path) &&
+      !/^\/bili\/(import|BV[0-9A-Za-z]{10}-[1-9]\d{0,3}(?:-q\d{1,3})?\/track)$/.test(path) &&
       !/^\/jobs\/(hy|sf)\/(5000|10000|25000|50000)$/.test(path)
     )
       return res.writeHead(404).end();
@@ -76,6 +76,7 @@ export function startLan(address) {
     // credentials or proxy headers to the loopback servers.
     const headers = {};
     if (req.method === "POST") {
+      headers["x-lab-lan"] = "1";
       headers.origin = "http://127.0.0.1:4178";
       headers["content-type"] = req.headers["content-type"] || "";
     }

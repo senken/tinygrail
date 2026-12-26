@@ -74,6 +74,21 @@ button.primary {
 .file:focus-within {
   outline: 2px solid #49cfbf;
 }
+#biliDialog {
+  max-width: min(360px, 85vw);
+  background: #192842;
+  color: white;
+  border: 1px solid #394f72;
+  border-radius: 12px;
+  text-align: center;
+  padding: 20px;
+}
+#biliDialog::backdrop {
+  background: #030814aa;
+}
+#biliCode {
+  max-width: 100%;
+}
 #biliForm {
   margin: 10px 0;
 }

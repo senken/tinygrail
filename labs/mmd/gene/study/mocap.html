@@ -35,6 +35,22 @@
         placeholder="粘贴 B 站视频地址、分享链接或 BV 号"
         aria-label="B 站视频地址"
       />
+      <select
+        id="biliQuality"
+        aria-label="下载清晰度"
+        title="优先使用最高可用画质，手动指定时不降级"
+      >
+        <option value="0">自动 · 最高画质</option>
+        <option value="127">8K</option>
+        <option value="120">4K 超高清</option>
+        <option value="116">1080P 60帧</option>
+        <option value="112">1080P 高码率</option>
+        <option value="80">1080P</option>
+        <option value="74">720P 60帧</option>
+        <option value="64">720P</option>
+        <option value="32">480P</option>
+        <option value="16">360P</option>
+      </select>
       <select id="clipLimit" aria-label="识别时长">
         <option value="0">全片 · 最长 15 分钟</option>
         <option value="5">前 5 秒</option>
@@ -46,7 +62,16 @@
         <option value="">视频缓存</option>
       </select>
       <button type="button" id="syncVideos" title="刷新视频列表">刷新列表</button>
+      <button id="biliLogin" type="button" hidden>B 站扫码登录</button>
     </form>
+    <dialog id="biliDialog">
+      <h2>B 站会员画质</h2>
+      <p>请使用哔哩哔哩客户端扫码，在手机上核对并确认登录。</p>
+      <img id="biliCode" hidden alt="B 站登录二维码" />
+      <p id="biliState" role="status"></p>
+      <p>授权仅供本机请求视频，最多保留 8 小时。下载的缓存会与实验室局域网用户共享。</p>
+      <button id="biliClose">关闭</button>
+    </dialog>
     <section class="bar">
       <button id="example">480p · 30 秒</button>
       <button id="exampleHD" title="4K 原片右侧裁切，保留 1600 × 2160">4K 源样片 · 30 秒</button>

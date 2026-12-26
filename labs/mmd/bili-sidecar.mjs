@@ -24,6 +24,6 @@ for (const address of ["127.0.0.1", ...process.argv.slice(2)]) {
     }
     req.headers.host = "127.0.0.1:4178";
     req.headers.origin = "http://127.0.0.1:4178";
-    return bili(req.url.slice(1), req, res);
+    return bili(req.url.slice(1), req, res, !allow);
   }).listen(4192, address);
 }

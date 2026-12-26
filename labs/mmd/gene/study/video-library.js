@@ -8,8 +8,9 @@ async function request(path, signal, body) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-  let response = await fetch(base + path, options);
-  if (response.status === 404 && base === "/bili/" && location.port === "4178") {
+  const initialBase=base;
+  let response = await fetch(initialBase + path, options);
+  if (response.status === 404 && initialBase === "/bili/" && location.port === "4178") {
     base = "http://" + location.hostname + ":4192/bili/";
     response = await fetch(base + path, options);
   }
@@ -19,8 +20,8 @@ async function request(path, signal, body) {
   }
   return response;
 }
-export async function downloadVideo(url, signal, progress) {
-  const response = await request("import", signal, { url });
+export async function downloadVideo(url, quality, signal, progress) {
+  const response = await request("import", signal, { url, quality });
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   while (true) {
@@ -43,6 +44,75 @@ export async function cachedVideo(key, signal) {
 export async function capture(key, signal, body) {
   return (await request(key + "/track", signal, body)).json();
 }
+export function qualityName(q) {
+  return (
+    document.querySelector('#biliQuality option[value="' + Number(q) + '"]')?.textContent ?? "原画"
+  );
+}
+export async function setupLogin($, fail) {
+  if (!["localhost", "127.0.0.1"].includes(location.hostname)) return;
+  const button = $("biliLogin"),
+    dialog = $("biliDialog"),
+    code = $("biliCode"),
+    status = $("biliState");
+  const action = async (action) => (await request("login", undefined, { action })).json();
+  let connected = false,
+    timer,
+    generation = 0;
+  function update(state) {
+    connected = !!state.connected;
+    button.hidden = false;
+    button.textContent = connected ? "断开 B 站授权" : "B 站扫码登录";
+  }
+  $("biliClose").onclick = () => dialog.close();
+  dialog.onclose = () => {
+    generation++;
+    clearTimeout(timer);
+    code.removeAttribute("src");
+    code.hidden = true;
+  };
+  button.onclick = async () => {
+    if (connected) {
+      try {
+        update(await action("forget"));
+      } catch (e) {
+        fail(e);
+      }
+      return;
+    }
+    dialog.showModal();
+    const current = ++generation;
+    status.textContent = "正在获取二维码…";
+    const poll = async (start) => {
+      try {
+        const result = await action(start ? "start" : "poll");
+        if (current !== generation) return;
+        if (result.connected) {
+          update(result);
+          dialog.close();
+          return;
+        }
+        if (result.image) {
+          code.src = result.image;
+          code.hidden = false;
+        }
+        status.textContent = result.confirm ? "已扫码，等待手机确认" : "等待扫码";
+        timer = setTimeout(() => poll(false), 2200);
+      } catch (e) {
+        if (current === generation) {
+          code.hidden = true;
+          status.textContent = e.message;
+        }
+      }
+    };
+    await poll(true);
+  };
+  try {
+    update(await action("status"));
+  } catch {
+    button.hidden = false;
+  }
+}
 export async function videoList(select, active) {
   const items = await (await request("list")).json();
   select.length = 0;
@@ -57,7 +127,10 @@ export async function videoList(select, active) {
         "fps · " +
         { full: "全画面", right: "右半", split: "右侧" }[t.crop]
       : "已缓存";
-    const option = new Option(label + " ｜ " + item.title, item.key);
+    const option = new Option(
+      qualityName(item.quality) + " · " + label + " ｜ " + item.title,
+      item.key
+    );
     option.title = item.title + " · " + item.key;
     option.item = item;
     select.add(option);

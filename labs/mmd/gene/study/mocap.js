@@ -1,4 +1,11 @@
-import { downloadVideo, cachedVideo, capture, videoList } from "./video-library.js";
+import {
+  setupLogin,
+  qualityName,
+  downloadVideo,
+  cachedVideo,
+  capture,
+  videoList,
+} from "./video-library.js";
 import { validate } from "./capture-format.mjs";
 import { shoePoints } from "./mocap-support.js";
 import { Vector3, CanvasTexture, Sprite, SpriteMaterial } from "three";
@@ -893,6 +900,7 @@ async function start() {
   }
   for (const id of Object.values(sampleModes)) $(id).onclick = () => example(id);
   const library = $("videoLibrary");
+  setupLogin($, fail);
   const refreshLibrary = () => videoList(library, activeVideo?.key);
   const defaultCredit = $("credit").href,
     defaultLabel = $("credit").textContent;
@@ -904,6 +912,13 @@ async function start() {
     if (item) {
       $("credit").hidden = false;
       $("biliUrl").value = item.link;
+      $("credit").textContent =
+        qualityName(item.quality) +
+        " · " +
+        video.videoWidth +
+        " × " +
+        video.videoHeight +
+        " · B 站原视频 ↗";
     }
   }
   function previewVideo(next, name, crop) {
@@ -977,19 +992,25 @@ async function start() {
     try {
       if (url) {
         message("正在解析 B 站视频…");
-        item = await downloadVideo(url, signal, ({ bytes, total }) => {
-          if (total) $("progress").value = bytes / total;
-          message(
-            "下载中 · " +
-              (bytes / 1048576).toFixed(1) +
-              " MB" +
-              (total ? " / " + (total / 1048576).toFixed(1) + " MB" : "")
-          );
-        });
+        item = await downloadVideo(
+          url,
+          +$("biliQuality").value,
+          signal,
+          ({ bytes, total, quality }) => {
+            if (total) $("progress").value = bytes / total;
+            message(
+              qualityName(quality) +
+                " 下载中 · " +
+                (bytes / 1048576).toFixed(1) +
+                " MB" +
+                (total ? " / " + (total / 1048576).toFixed(1) + " MB" : "")
+            );
+          }
+        );
         await refreshLibrary();
       }
       if (item) {
-        message("读取缓存 · " + item.title);
+        message("读取缓存 · " + qualityName(item.quality) + " · " + item.title);
         next = await loadVideo(await cachedVideo(item.key, signal));
         signal.throwIfAborted();
         const saved = item.track;
