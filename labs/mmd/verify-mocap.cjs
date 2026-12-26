@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -35,6 +35,71 @@ async function verify(p) {
   await p.waitForSelector("#saveStep:enabled");
   await p.click('a[href$="mocap.html"]');
   await p.waitForFunction(() => document.querySelector("#status")?.textContent.includes("已就绪"));
+  if (process.argv.includes("--mang")) {
+    await p.selectOption("#videoLibrary", "BV1sJ411P7CF-1-q80");
+    await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
+    console.log(await p.innerText("#status"), errors);
+    const stats = () =>
+      p.evaluate(() => {
+        const frames = window.track.frames;
+        const span = (a, b) => {
+          const range = frames.slice(a * 24, b * 24);
+          return ["x", "y", "z"].map((k) =>
+            Math.round(
+              Math.max(...range.map((f) => f.offset[k])) -
+                Math.min(...range.map((f) => f.offset[k]))
+            )
+          );
+        };
+        const steps = frames.slice(1).map((f, i) => f.offset.distanceTo(frames[i].offset));
+        return {
+          bend: ["左", "右"].map((side) => 2 * Math.acos(Math.abs(frames[0].q[side + "ひざ"].w))),
+          kneeling: [0, 5, 8, 13].map((t) => frames[t * 24].legs.every((l) => l.phase === "膝撑")),
+          upper: frames[456].q.上半身.angleTo(frames[499].q.上半身),
+          count: frames.length,
+          y: Math.round(frames[0].offset.y),
+          opening: span(0, 9),
+          close: span(19, 22),
+          second: span(81, 84),
+          all: span(0, 105),
+          peak: Math.max(...steps),
+          at: steps.indexOf(Math.max(...steps)) / 24,
+          hop: frames.filter((f) => f.lift).length,
+        };
+      });
+    const result = await stats();
+    console.log(result);
+    assert.ok(result.bend.every((angle) => angle > Math.PI / 2));
+    assert.ok(Number.isFinite(result.peak));
+    assert.deepEqual(result.kneeling, [true, true, true, false]);
+    assert.ok(result.y < -220 && result.upper > 0.01);
+    for (const [x, , z] of [result.opening, result.close, result.second]) assert.ok(x < 1 && z < 1);
+    for (const [n, t, yaw] of [
+      [0, 0, 0],
+      [1, 0, 90],
+      [2, 5, 0],
+      [3, 11, 90],
+      [4, 20, 0],
+      [5, 37, 0],
+      [6, 83, 0],
+      [7, 96, 0],
+    ]) {
+      await p.locator("#seek").evaluate((el, t) => {
+        el.value = t;
+        el.dispatchEvent(new Event("input"));
+      }, t);
+      await p.click('[data-view="' + yaw + '"]');
+      await p.setChecked("#showSkeleton", n === 1);
+      await p.locator("#panes").screenshot({ path: process.env.TEMP + "/mang-check" + n + ".png" });
+    }
+    await p.uncheck("#framing");
+    await p.waitForSelector("#framing:enabled", { timeout: 120000 });
+    const baseline = await stats();
+    console.log("baseline", baseline);
+    assert.ok(baseline.close[0] > result.close[0] && baseline.y > result.y);
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.argv.includes("--fast-clip")) {
     assert.equal(await p.inputValue("#fps"), "0");
     assert.equal(await p.inputValue("#biliQuality"), "0");

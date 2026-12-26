@@ -139,6 +139,7 @@ function rigPainter(root, camera, nodes, frame, joints) {
   const bones = nodes.filter((b) => /^J_Bip_[CLR]_/.test(b.name));
   const points = new Map(bones.map((b) => [b, new Vector3()]));
   const soles = ["R", "L"].map((side, i) => ({
+    knee: bones.find((b) => b.name === "J_Bip_" + side + "_LowerLeg"),
     foot: bones.find((b) => b.name === "J_Bip_" + side + "_Foot"),
     offsets: shoePoints(joints, i),
   }));
@@ -189,8 +190,17 @@ function rigPainter(root, camera, nodes, frame, joints) {
       ctx.strokeStyle = "#142542";
       ctx.stroke();
     }
-    soles.forEach(({ foot, offsets }, i) => {
+    soles.forEach(({ knee, foot, offsets }, i) => {
       const { phase, lock, pitch } = legs[i];
+      if (phase === "膝撑" && knee) {
+        const p = points.get(knee);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 11, 0, 2 * Math.PI);
+        ctx.strokeStyle = "#ffbc33";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        return;
+      }
       if (!foot || !phase || !lock) return;
       offsets.forEach((offset, k) => {
         if (pitch && (k === 1) !== pitch > 0) return;
@@ -472,6 +482,7 @@ async function start() {
     garmentContact: $("garmentContact").checked,
     handCloth: $("handCloth").checked,
     roll: $("roll").checked,
+    framing: $("framing").checked,
     joint: $("joint").checked,
     spine: $("spine").value === "ik",
     hops: $("hops").checked,
@@ -571,6 +582,13 @@ async function start() {
     const body = data.frames[index].body;
     if (handSide() < 0 && (!body || [27, 28, 31, 32].every((k) => body[k][3] < 0.28)))
       $("feet").textContent = body ? "脚部不可见 · 估计" : "身体未检出 · 插值";
+    if (handSide() < 0 && f.hidden > 0.01)
+      $("feet").textContent =
+        f.kneel > 0.95
+          ? "双膝支撑 · 推断"
+          : f.kneel > 0
+            ? "跪姿过渡 · 推断"
+            : "近景 · 下肢估计，暂停位移";
     const camera = f.rotation.clone().multiply(f.q.上半身).multiply(f.q.頭);
     const status = !$("head").checked
       ? "旧版 · 身体关键点"
@@ -761,6 +779,7 @@ async function start() {
       for (const id of ["lock", "travel", "fast"]) $(id).checked = !!settings[id];
       for (const id of [
         "roll",
+        "framing",
         "joint",
         "hairMotion",
         "clothMotion",
@@ -1165,7 +1184,7 @@ async function start() {
     $(id).oninput = () => ($(id + "Val").textContent = $(id).value + "%");
     $(id).onchange = refit;
   }
-  for (const id of ["lock", "travel", "fast", "roll", "joint", "digits", "contact"])
+  for (const id of ["lock", "travel", "fast", "roll", "framing", "joint", "digits", "contact"])
     $(id).onchange = refit;
   // During playback the next sample reads the new range without
   // dropping velocity. When paused, replay a short lead-in in clip
