@@ -1,3 +1,4 @@
+import { armReview } from "./mocap-arms.js";
 import { readSample } from "./capture-sample.js";
 import {
   setupLogin,
@@ -434,6 +435,7 @@ async function start() {
     video,
     intro,
     data,
+    review,
     fit,
     blinks,
     playing = false,
@@ -730,7 +732,7 @@ async function start() {
     $("nextHop").disabled = !fit.frames.some((f) => f.lift && f.hop.peak);
     show(time, true);
   }
-  async function activate(raw, name, source, settings) {
+  async function activate(raw, name, source, settings, arms) {
     validate(raw);
     if (settings) {
       $("head").checked = settings.head === true;
@@ -765,7 +767,10 @@ async function start() {
     }
     replaceVideo(source);
     fit = null;
-    data = raw;
+    review = arms;
+    $("armOption").hidden = !review;
+    $("armFusion").checked = true;
+    data = arms?.enhanced ?? raw;
     blinks = fitBlinks(raw);
     $("chapter").hidden = data.duration <= 60;
     $("chapter").length = 0;
@@ -780,6 +785,11 @@ async function start() {
     $("credit").hidden = !source || !name.startsWith("舞蹈 · 右侧全身");
     $("dancer").style.visibility = "";
     await refit();
+    updateCounts();
+    seek(0);
+    message("已就绪 · " + name);
+  }
+  function updateCounts() {
     const counts = fit.frames.map((f) => f.matched.filter(Boolean).length);
     $("info").textContent =
       data.width +
@@ -801,9 +811,8 @@ async function start() {
       counts.filter(Boolean).length +
       " 帧　/　双手 " +
       counts.filter((n) => n === 2).length +
-      " 帧";
-    seek(0);
-    message("已就绪 · " + name);
+      " 帧" +
+      (review && data === review.enhanced ? "　/　RTMW 手臂复核 " + review.count + " 帧" : "");
   }
   let sampleName;
   async function example(mode = "example") {
@@ -894,6 +903,8 @@ async function start() {
   }
   function previewVideo(next, name, crop) {
     replaceVideo(next);
+    $("armOption").hidden = true;
+    review = null;
     data = fit = blinks = null;
     $("chapter").hidden = true;
     $("blinkStatus").textContent = "";
@@ -948,6 +959,12 @@ async function start() {
       message("裁切预览 · 重新识别后生效");
     }
   };
+  $("armFusion").onchange = async () => {
+    if (!review) return;
+    data = $("armFusion").checked ? review.enhanced : review.original;
+    await refit();
+    updateCounts();
+  };
   $("detect").onclick = () => runCapture({});
   async function runCapture({ url, item }) {
     if (controller) return;
@@ -1000,7 +1017,8 @@ async function start() {
           $("faces").checked = record.faces;
           $("clipLimit").value = record.limit;
           $("cancel").hidden = $("progress").hidden = true;
-          await activate(record.data, item.title.slice(0, 60), next);
+          const arms = await armReview(item.key, record.data, signal);
+          await activate(record.data, item.title.slice(0, 60), next, undefined, arms);
           selectVideo(item);
           return;
         }
@@ -1036,7 +1054,8 @@ async function start() {
           warning = "识别完成，缓存保存失败 · " + e.message;
         }
       }
-      await activate(raw, $("clipName").value, video);
+      const arms = current && (await armReview(current.key, raw, signal));
+      await activate(raw, $("clipName").value, video, undefined, arms);
       if (current) selectVideo(current);
       if (warning) message(warning, true);
     } catch (e) {

@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -35,6 +35,45 @@ async function verify(p) {
   await p.waitForSelector("#saveStep:enabled");
   await p.click('a[href$="mocap.html"]');
   await p.waitForFunction(() => document.querySelector("#status")?.textContent.includes("已就绪"));
+  if (process.argv.includes("--snow")) {
+    assert.ok(!(await p.isVisible("#armFusion")));
+    await p.selectOption("#videoLibrary", "BV149CjzpEih-1-q64");
+    await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
+    console.log(await p.innerText("#info"), errors);
+    assert.ok(await p.isVisible("#armFusion"));
+    assert.ok(await p.isChecked("#armFusion"));
+    const sample = () =>
+      p.evaluate(() =>
+        [1, 20, 36, 43].map((t) => {
+          const v = window.track.frames[t * 30].points;
+          return [15, 16].map((k) => v[k].y - v[k - 4].y);
+        })
+      );
+    const now = await sample();
+    for (const mode of ["after", "before"]) {
+      if (mode === "before") {
+        await p.uncheck("#armFusion");
+        await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
+      }
+      for (const t of [1, 20, 36, 43]) {
+        await p.locator("#seek").evaluate((el, t) => {
+          el.value = t;
+          el.dispatchEvent(new Event("input"));
+        }, t);
+        await p.waitForTimeout(250);
+        await p
+          .locator("#panes")
+          .screenshot({ path: process.env.TEMP + "/snow-" + mode + t + ".png" });
+      }
+    }
+    const old = await sample();
+    console.log(now, old);
+    assert.ok(now[0].every((y) => y < -0.24) && now[2].every((y) => y > 0.15));
+    assert.ok(now[2][1] - old[2][1] > 0.25 && now[0][0] < old[0][0] - 0.12);
+    assert.ok(now[3][0] > 0.25 && now[1][1] < 0.24);
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.argv.includes("--mang")) {
     await p.selectOption("#videoLibrary", "BV1sJ411P7CF-1-q80");
     await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });

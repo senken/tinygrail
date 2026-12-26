@@ -182,6 +182,9 @@ output {
 label {
   white-space: nowrap;
 }
+#armOption[hidden] {
+  display: none;
+}
 #tuning {
   background: #192842;
   border-radius: 12px;
