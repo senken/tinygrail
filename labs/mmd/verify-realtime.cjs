@@ -1,7 +1,15 @@
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 (async () => {
-  const b = await chromium.launch({ channel: "msedge" });
+  const b = await chromium.launch({
+    channel: "msedge",
+    args: [
+      ...(process.argv.includes("--discrete") ? ["--force-high-performance-gpu"] : []),
+      ...(process.argv.includes("--uncap")
+        ? ["--disable-frame-rate-limit", "--disable-gpu-vsync"]
+        : []),
+    ],
+  });
   try {
     const p = await b.newPage({ viewport: { width: 1440, height: 1000 } });
     p.setDefaultTimeout(60000);
@@ -25,12 +33,20 @@ const assert = require("node:assert/strict");
     };
     await ready();
     await p.uncheck("#sound");
+    if (process.argv.includes("--single")) await p.uncheck("#compare");
+    if (process.argv.includes("--cpu")) {
+      await p.selectOption("#backend", "CPU");
+      await ready();
+    }
+    if (process.argv.includes("--raw")) await p.selectOption("#motion", "raw");
+    console.log(await p.innerText("#device"));
     if (process.argv.includes("--lite")) {
       await p.selectOption("#model", "lite");
       await ready();
     }
     const duration = Number(process.argv[3] || 6);
     const play = async (label) => {
+      await p.waitForTimeout(300);
       await p.click("#restart");
       await p.waitForFunction(
         (s) =>
@@ -55,12 +71,23 @@ const assert = require("node:assert/strict");
       if (process.env.RT_SCREEN)
         await p.screenshot({ path: process.env.RT_SCREEN + label + ".png", fullPage: true });
       assert.ok(parseFloat(stats.period) >= duration - 0.5, stats.period);
-      if (label === "compare")
+      if (label === "compare") {
+        assert.ok(+stats["m-handsFps"] > 0 && +stats["m-faceFps"] > 0);
+        if (!process.argv.includes("--raw") && duration >= 5)
+          assert.ok(+stats["m-draw"] > +stats["m-observed"]);
+      }
+      if (label === "compare" && !process.argv.includes("--single"))
         assert.ok(Number.isFinite(+stats["m-angle"]) && Number.isFinite(+stats["m-distance"]));
       assert.ok(+stats["m-draw"] > 0 && +stats["m-latency"] > 0);
       assert.equal(await p.locator("#status.error").count(), 0);
     };
     await play("compare");
+    if (process.argv.includes("--modes")) {
+      for (const mode of ["raw", "smooth", "predict"]) {
+        await p.selectOption("#motion", mode);
+        await play(mode);
+      }
+    }
     if (process.argv.includes("--seek")) {
       await p.selectOption("#delay", "80");
       await p.locator("#seek").evaluate((s) => {
@@ -78,11 +105,11 @@ const assert = require("node:assert/strict");
       await p.uncheck("#compare");
       await play("single");
       await p.check("#compare");
-      await p.check("#hands");
+      await p.uncheck("#hands");
       await ready();
-      await p.check("#face");
+      await p.uncheck("#face");
       await ready();
-      await play("details");
+      await play("body");
     }
     if (process.argv.includes("--cache")) {
       await p.selectOption("#clip", "BV1KzUDzbEiu-1");

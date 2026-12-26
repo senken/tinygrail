@@ -115,7 +115,7 @@ export function matchHands(body, palms, width, height) {
   return result;
 }
 
-export async function handCrops(files, HandLandmarker) {
+export async function handCrops(files, HandLandmarker, delegate = "CPU") {
   // Each moving crop has its own tracker. Reusing one video tracker for
   // alternating hands would propagate the previous hand into the other ROI.
   const trackers = [];
@@ -124,7 +124,8 @@ export async function handCrops(files, HandLandmarker) {
     for (let i = 0; i < 2; i++)
       trackers.push(
         await HandLandmarker.createFromOptions(files, {
-          baseOptions: { modelAssetPath: base + "hand_landmarker.task" },
+          ...(delegate === "GPU" ? { canvas: new OffscreenCanvas(1, 1) } : {}),
+          baseOptions: { delegate, modelAssetPath: base + "hand_landmarker.task" },
           runningMode: "VIDEO",
           numHands: 1,
           minHandDetectionConfidence: 0.16,
@@ -184,9 +185,10 @@ export async function handCrops(files, HandLandmarker) {
 // Square, unrotated head crops keep the rotation in the camera frame.
 // IMAGE mode avoids feeding the last crop's tracking box into the next
 // moving crop. Retain only rotation and lid measurements.
-export async function faceCrops(files, FaceLandmarker) {
+export async function faceCrops(files, FaceLandmarker, delegate = "CPU") {
   const tracker = await FaceLandmarker.createFromOptions(files, {
-    baseOptions: { modelAssetPath: base + "face_landmarker.task" },
+    ...(delegate === "GPU" ? { canvas: new OffscreenCanvas(1, 1) } : {}),
+    baseOptions: { delegate, modelAssetPath: base + "face_landmarker.task" },
     runningMode: "IMAGE",
     numFaces: 1,
     outputFacialTransformationMatrixes: true,

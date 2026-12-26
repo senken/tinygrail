@@ -645,7 +645,36 @@ function* solveCapture(data, params, binding, options, surface) {
         sides.forEach((s, j) => applyArm(s, solved.limbs[j], mix(a.arms[j], b.arms[j], t)));
       },
     };
-    return { capture, q, vmd: true, frame: a, index: i };
+    return { capture, q, vmd: true, frame: a, index: i, sides };
   }
   return { frames, sample, joints };
+}
+
+// Rebuild the articulated arm matrices from blended rotations so that
+// intermediate and extrapolated poses preserve upper/lower arm lengths.
+export function blendCapture(a, b, t) {
+  const mix = (x, y) => {
+    const out = {};
+    for (const [key, v] of Object.entries(y)) {
+      const u = x[key] ?? v;
+      // Avoid extending tracking flips and cap extrapolation to 8 degrees.
+      const angle = t > 1 ? u.angleTo(v) : 0;
+      const k = angle > 0.75 ? 1 : angle > 0 ? Math.min(t, 1 + 0.14 / angle) : t;
+      out[key] = u.clone().slerp(v, k);
+    }
+    return out;
+  };
+  const arms = b.frame.arms.map((arm, i) => mix(a.frame.arms[i], arm));
+  const q = mix(a.q, b.q);
+  const offset = a.capture.offset.clone().lerp(b.capture.offset, t);
+  if (t > 1) offset.sub(b.capture.offset).clampLength(0, 0.025).add(b.capture.offset);
+  const capture = {
+    pivot: b.capture.pivot,
+    offset,
+    rotation: mix({ r: a.capture.rotation }, { r: b.capture.rotation }).r,
+    arms(solved) {
+      b.sides.forEach((side, j) => applyArm(side, solved.limbs[j], arms[j]));
+    },
+  };
+  return { ...b, q, capture, frame: { arms, q } };
 }

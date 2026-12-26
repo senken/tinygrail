@@ -47,6 +47,41 @@
           <option value="full" selected>标准</option>
         </select></label
       ><label
+        >推理<select id="backend">
+          <option value="GPU">GPU 优先</option>
+          <option value="CPU">CPU</option>
+        </select></label
+      >
+      <label
+        >角色绘制<select id="motion">
+          <option value="predict">60 fps · 插值与预测</option>
+          <option value="vsync">同步刷新 · 插值与预测</option>
+          <option value="smooth">60 fps · 仅插值</option>
+          <option value="raw">跟随识别</option>
+        </select></label
+      >
+      <label
+        >身体上限<select id="bodyRate">
+          <option selected>60</option>
+          <option>30</option>
+          <option>15</option>
+        </select></label
+      >
+      <label
+        >手部上限<select id="handsRate">
+          <option>5</option>
+          <option selected>12</option>
+          <option>20</option>
+        </select></label
+      >
+      <label
+        >面部上限<select id="faceRate">
+          <option>10</option>
+          <option selected>20</option>
+          <option>30</option>
+        </select></label
+      >
+      <label
         >动作缓冲
         <select id="delay">
           <option value="0">即时</option>
@@ -54,8 +89,8 @@
           <option value="160">160 ms</option>
         </select></label
       >
-      <label><input id="hands" type="checkbox" />手指</label
-      ><label><input id="face" type="checkbox" />面部</label>
+      <label><input id="hands" checked type="checkbox" />手指</label
+      ><label><input id="face" checked type="checkbox" />面部</label>
       <label><input id="compare" type="checkbox" checked />离线对照</label>
       <label><input id="points" type="checkbox" checked />关键点</label>
     </fieldset>
@@ -106,15 +141,19 @@
       <h2>性能监视器</h2>
       <span id="period">当前播放区间</span><button id="reset">重置统计</button>
     </div>
+    <p id="device"></p>
     <section id="metrics"></section>
     <p id="detail">实时端只读取已播放的画面。离线角色按同一视频时间戳对照，不参与实时求解。</p>
     <details>
       <summary>指标口径与限制</summary>
       <p>
-        帧率按本段播放的实际耗时计算。输入取浏览器提交的视频帧数，识别统计已完成的推理，角色统计实际提交的新姿态。未处理的画面会直接跳过，避免积压。
+        帧率按本段播放的实际耗时计算。输入取浏览器提交的视频帧数，识别统计已完成的推理，角色统计实际绘制提交次数，含插值和预测帧。60
+        fps
+        模式使用独立时钟，屏幕实际可见更新受浏览器刷新限制。手脸频率统计推理完成次数，命中另计。未处理的画面会直接跳过，避免积压。
       </p>
       <p>
-        延迟从浏览器通知取得视频帧到实时角色提交绘制，包含缓冲、线程通信、识别和
+        延迟从浏览器通知取得视频帧到该观测首次参与实时绘制，补帧不重复计入延迟。绘制间隔 P95
+        用于观察卡顿。手脸耗时从视频帧回调计至对应结果返回，包含缓冲、线程通信、识别和
         IK，不含显示器扫描与屏幕响应。耗时为均值，绘制时间包括蒙皮及 WebGL 提交，不代表 GPU
         完成时间。
       </p>

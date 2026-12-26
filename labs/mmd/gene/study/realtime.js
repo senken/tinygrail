@@ -6,7 +6,7 @@ import { viewer } from "./character-model.js";
 import { animateBody } from "./rig.js";
 import { fingers } from "./preset-body.js";
 import { expressions } from "./emote.js";
-import { fitCapture, fitLongCapture } from "./mocap-fit.js";
+import { blendCapture, fitCapture, fitLongCapture } from "./mocap-fit.js";
 import { fitBlinks } from "./mocap-blink.js";
 import { region, waitVideo } from "./mocap-detect.js";
 import { videoList, cachedVideo, capture } from "./video-library.js";
@@ -37,9 +37,16 @@ const options = {
   framing: false,
 };
 const metrics = {
+  raf: "浏览器回调 fps",
   input: "输入 fps",
   detect: "识别 fps",
-  draw: "角色更新 fps",
+  draw: "角色绘制 fps",
+  handsFps: "手部 fps",
+  faceFps: "面部 fps",
+  smooth: "绘制间隔 P95 ms",
+  hands: "手部返回 ms",
+  face: "面部返回 ms",
+  observed: "新姿态 fps",
   latency: "平均延迟 ms",
   p95: "P95 延迟 ms",
   skip: "跳过帧占比 %",
@@ -63,9 +70,10 @@ let pending,
 let stats, started, elapsed, lastPresented;
 function reset() {
   session++;
+  lastDraw = undefined;
   pending?.image.close();
   pending = null;
-  stats = { input: 0, detect: 0, draw: 0, latencies: [], sums: {}, counts: {} };
+  stats = { input: 0, detect: 0, draw: 0, latencies: [], intervals: [], sums: {}, counts: {} };
   started = video.paused ? null : clock();
   elapsed = 0;
   lastPresented = null;
@@ -81,28 +89,36 @@ function report() {
   const mean = (k) => stats.sums[k] / stats.counts[k];
   const times = stats.latencies.slice().sort((a, b) => a - b);
   const readings = {
+    raf: (stats.callbacks ?? 0) / sec,
     input: stats.input / sec,
     detect: stats.detect / sec,
     draw: stats.draw / sec,
+    handsFps: (stats.counts.hands ?? 0) / sec,
+    faceFps: (stats.counts.face ?? 0) / sec,
+    observed: times.length / sec,
+    smooth: stats.intervals.slice().sort((a, b) => a - b)[
+      Math.ceil(stats.intervals.length * 0.95) - 1
+    ],
     p95: times[Math.ceil(times.length * 0.95) - 1],
     skip: (100 * Math.max(0, stats.input - stats.detect)) / stats.input,
   };
   const fmt = (v) => (Number.isFinite(v) ? v.toFixed(1) : "—");
   for (const k of Object.keys(metrics)) $("m-" + k).textContent = fmt(readings[k] ?? mean(k));
   $("period").textContent =
-    sec.toFixed(1) + " 秒 · " + stats.draw + " / " + stats.detect + " 帧输出姿态";
+    sec.toFixed(1) + " 秒 · " + stats.draw + " / " + stats.detect + " 次绘制 / 身体识别";
   $("detail").textContent =
     "采集 " +
     fmt(mean("copy")) +
-    " ms　手部 " +
-    fmt(mean("hand")) +
-    " ms　面部 " +
-    fmt(mean("face")) +
-    " ms　对照 " +
+    " ms　手部命中 " +
+    (stats.counts.handsHit ?? 0) +
+    "　面部命中 " +
+    (stats.counts.faceHit ?? 0) +
+    "　对照 " +
     (stats.counts.angle ?? 0) +
     " 帧　｜　青色为实时检测，金色为同时间离线检测。";
 }
 function pause() {
+  lastDraw = undefined;
   video.pause();
   status("已暂停 · 可拖动进度条");
   if (started !== null) {
@@ -222,6 +238,12 @@ let actor,
   current;
 function clear() {
   epoch++;
+  displayed = null;
+  previous = shown = lastDraw = lastTick = undefined;
+  refIndex = -1;
+  for (const l of lanes.values()) {
+    l.next = -Infinity;
+  }
   history = [];
   origin = lastOutput = current = undefined;
   ctx.clearRect(0, 0, overlay.width, overlay.height);
@@ -240,8 +262,13 @@ function render(result, measure) {
   if (measure) {
     stats.draw++;
     add("render", end - start);
-    add("latency", end - row.start);
-    stats.latencies.push(end - row.start);
+    if (lastDraw != null) stats.intervals.push(end - lastDraw);
+    lastDraw = end;
+    if (shown !== current && row.measure && row.session === session) {
+      add("latency", end - row.start);
+      stats.latencies.push(end - row.start);
+    }
+    shown = current;
   }
   ctx.clearRect(0, 0, overlay.width, overlay.height);
   if ($("compare").checked) {
@@ -255,9 +282,12 @@ function render(result, measure) {
       const raw = offline.data.frames[i];
       const before = clock();
       const other = offline.track.sample(i / offline.data.fps);
-      reference.draw(other, offline.eyes[i]);
+      if (!measure || i !== refIndex) {
+        reference.draw(other, offline.eyes[i]);
+        refIndex = i;
+        if (measure) add("reference", clock() - before);
+      }
       if (measure) {
-        add("reference", clock() - before);
         compare(row.frame, raw, sample.frame, other.frame);
       }
       trace(raw.body, true);
@@ -268,15 +298,15 @@ function render(result, measure) {
 
 // Each result is based only on observed frames. Keep a bounded trailing
 // window, never an accumulating inference queue or a precomputed live track.
-function solve(row) {
+function solve(row, refresh = false) {
   const start = clock();
   if (history.length && row.time - history.at(-1).time > 0.45) history = [];
   origin ??= (row.frame.body[23][0] + row.frame.body[24][0]) / 2;
-  history.push(row);
+  if (!refresh) history.push(row);
   while (history.length > 18 || row.time - history[0].time > 0.6) history.shift();
   const delay = row.measure ? +$("delay").value / 1000 : 0;
   const index = history.findLastIndex((r) => r.time <= row.time - delay + 0.0001);
-  if (index < 0 || history[index].time === lastOutput) return;
+  if (index < 0 || (!refresh && history[index].time === lastOutput)) return;
   const target = history[index];
   const fps =
     history.length > 1 ? Math.min(60, (history.length - 1) / (row.time - history[0].time)) : rate;
@@ -293,11 +323,16 @@ function solve(row) {
     digits: $("hands").checked,
   });
   const sample = track.sample(index / fps);
-  const blink = $("face").checked ? fitBlinks(data).track[index] : null;
+  const eyeIndex = history.findLastIndex(
+    (r, i) => i <= index && r.frame.eyes && target.time - r.time < 0.14
+  );
+  const blink = $("face").checked && eyeIndex >= 0 ? fitBlinks(data).track[eyeIndex] : null;
   lastOutput = target.time;
-  if (row.measure) add("ik", clock() - start);
-  current = { row: target, sample, blink };
-  render(current, row.measure && target.measure && target.session === session);
+  if (row.measure && !refresh) add("ik", clock() - start);
+  previous = refresh ? previous : current;
+  current = { row: target, sample, blink, received: clock() };
+  if (!video.paused && $("motion").value !== "raw") return;
+  render(current, !refresh && row.measure && target.measure && target.session === session);
 }
 let ready = false,
   pendingPreview = false,
@@ -311,7 +346,7 @@ function resize() {
 }
 function submit(time, measure, start) {
   if (!ready || video.readyState < 2) return;
-  if (time <= lastSubmitted + 0.0001) return;
+  if (time - lastSubmitted < 1 / +$("bodyRate").value - 0.001) return;
   lastSubmitted = time;
   const before = clock();
   copy.drawImage(video, ...rect, 0, 0, canvas.width, canvas.height);
@@ -322,7 +357,7 @@ function submit(time, measure, start) {
   dispatch();
 }
 function dispatch() {
-  if (working || !pending) return;
+  if (working || !pending || !worker) return;
   working = true;
   worker.postMessage(pending, [pending.image]);
   pending = null;
@@ -340,56 +375,212 @@ function onFrame(now, meta) {
   $("clock").value = format(meta.mediaTime) + " / " + format(video.duration);
   submit(meta.mediaTime, true, now);
 }
-async function setupWorker() {
-  worker?.terminate();
-  working = pendingPreview = false;
-  worker = new Worker(new URL("./realtime-worker.js", import.meta.url));
-  await new Promise((resolve, reject) => {
-    let initialized = false;
-    const error = (e) => {
-      working = false;
-      if (initialized) {
-        ready = false;
-        fail(e);
-      } else reject(e);
-    };
-    worker.onerror = (e) => error(Error(e.message || "识别线程异常"));
-    worker.onmessage = ({ data }) => {
-      if (data.error) return error(Error(data.error));
-      if (data.ready) {
-        initialized = true;
-        resolve();
-        return;
-      }
-      working = false;
-      dispatch();
-      if (data.epoch === epoch && data.session === session) {
-        if (data.measure) {
-          stats.detect++;
-          add("body", data.bodyMs);
-          if (data.handMs) add("hand", data.handMs);
-          if (data.faceMs) add("face", data.faceMs);
+const lanes = new Map();
+let gpuName = "";
+function device() {
+  $("device").textContent =
+    [...lanes]
+      .map(
+        ([k, l]) =>
+          ({ body: "全身", hands: "手部", face: "面部" })[k] +
+          " " +
+          l.delegate +
+          (l.fallback ? "（回退）" : "")
+      )
+      .join("　") +
+    "　" +
+    gpuName;
+}
+async function launch(kind, delegate) {
+  const w = new Worker(new URL("./realtime-worker.js", import.meta.url));
+  const lane = {
+    w,
+    delegate,
+    busy: true,
+    next: -Infinity,
+    fallback: delegate !== $("backend").value,
+  };
+  lanes.set(kind, lane);
+  try {
+    await new Promise((resolve, reject) => {
+      let initialized = false;
+      const fault = (e) => {
+        if (lanes.get(kind) !== lane) return;
+        w.terminate();
+        if (!initialized) return reject(e);
+        if (kind === "body") {
+          working = false;
+          worker = null;
         }
-        if (data.frame.body) {
-          try {
-            solve(data);
+        if (delegate === "GPU") {
+          console.warn(kind, e);
+          launch(kind, "CPU")
+            .then(() => {
+              if (kind === "body") {
+                worker = lanes.get(kind).w;
+                dispatch();
+                if (video.paused && !working) {
+                  lastSubmitted = -1;
+                  preview();
+                }
+              }
+            })
+            .catch(fail);
+        } else {
+          ready = false;
+          fail(e);
+        }
+      };
+      w.onerror = (e) => fault(Error(e.message || "识别线程异常"));
+      w.onmessage = ({ data }) => {
+        if (data.error) return fault(Error(data.error));
+        if (data.ready) {
+          lane.busy = false;
+          initialized = true;
+          resolve();
+          return;
+        }
+        lane.busy = false;
+        if (kind === "body") {
+          working = false;
+          dispatch();
+        }
+        if (data.epoch !== epoch || data.session !== session) {
+          data.image?.close();
+          if (kind === "body" && pendingPreview) {
+            pendingPreview = false;
+            preview();
+          }
+          return;
+        }
+        if (kind !== "body") {
+          const target = history.find((r) => r.time === data.time);
+          if (target) Object.assign(target.frame, data.patch);
+          if (data.measure) {
+            add(kind, clock() - data.start);
+            if (data.patch.face || data.patch.palms?.length) add(kind + "Hit", 1);
+          }
+          if (target && video.paused && target === history.at(-1)) solve(target, true);
+          return;
+        }
+        const { image, ...row } = data;
+        try {
+          if (row.measure) {
+            stats.detect++;
+            add("body", row.bodyMs);
+          }
+          if (row.frame.body) {
+            solve(row);
+            details(row, image);
             status(
               video.ended ? "播放结束" : video.paused ? "已暂停 · 可拖动进度条" : "实时识别中"
             );
-          } catch (e) {
-            fail(e);
-          }
-        } else status("人体暂时不可见 · 保持上次姿态");
-      }
-      if (pendingPreview) {
-        pendingPreview = false;
-        preview();
-      }
-    };
-    worker.postMessage({
-      config: { model: $("model").value, hands: $("hands").checked, face: $("face").checked },
+          } else status("人体暂时不可见 · 保持上次姿态");
+        } catch (e) {
+          fail(e);
+        } finally {
+          image.close();
+        }
+        if (pendingPreview) {
+          pendingPreview = false;
+          preview();
+        }
+      };
+      w.postMessage({ config: { kind, model: $("model").value, delegate } });
     });
-  });
+    device();
+  } catch (e) {
+    w.terminate();
+    if (delegate === "CPU") throw e;
+    console.warn(kind, e);
+    await launch(kind, "CPU");
+  }
+}
+function details(row, image) {
+  for (const kind of ["hands", "face"]) {
+    const lane = lanes.get(kind);
+    if (!lane || lane.busy || row.time + 0.001 < lane.next) continue;
+    const period = 1 / +$(kind + "Rate").value;
+    lane.next = lane.next + period > row.time ? lane.next + period : row.time + period;
+    lane.busy = true;
+    lane.tile ??= new OffscreenCanvas(image.width, image.height);
+    lane.tile.getContext("2d", { alpha: false }).drawImage(image, 0, 0);
+    const tile = lane.tile.transferToImageBitmap();
+    lane.w.postMessage(
+      {
+        time: row.time,
+        start: row.start,
+        session,
+        epoch,
+        measure: row.measure,
+        body: row.frame.body,
+        image: tile,
+      },
+      [tile]
+    );
+  }
+}
+async function setupWorker() {
+  for (const l of lanes.values()) l.w.terminate();
+  lanes.clear();
+  working = pendingPreview = false;
+  await Promise.all(
+    ["body", "hands", "face"]
+      .filter((k) => k === "body" || $(k).checked)
+      .map((k) => launch(k, $("backend").value))
+  );
+  worker = lanes.get("body").w;
+}
+let previous,
+  shown,
+  lastDraw,
+  lastTick,
+  refIndex = -1,
+  deadline = 0,
+  timer,
+  displayed;
+function onDisplay(now) {
+  requestAnimationFrame(onDisplay);
+  if (started !== null) {
+    stats.callbacks = (stats.callbacks ?? 0) + 1;
+    if ($("motion").value === "vsync") tick(now);
+  }
+}
+function schedule() {
+  clearTimeout(timer);
+  if (started === null || video.paused || ["raw", "vsync"].includes($("motion").value)) return;
+  const now = clock();
+  if (now >= deadline - 0.5) {
+    deadline = Math.max(deadline + 1000 / 60, now + 5);
+    tick(now);
+  }
+  timer = setTimeout(schedule, Math.max(0, deadline - clock() - 1));
+}
+function tick(now) {
+  if (!ready || video.paused || !current || $("motion").value === "raw" || started === null) return;
+  if ($("motion").value === "vsync" && lastTick != null && now - lastTick < 15) return;
+  lastTick = now;
+  if (!current.row.measure || current.row.session !== session) return;
+  const gap = clock() - current.received;
+  if (gap > 160 && shown === current) return;
+  let sample = current.sample;
+  if (previous) {
+    const dt = current.row.time - previous.row.time;
+    if (dt > 0 && dt < 0.2) {
+      // Blend out the previous pose over one measured sample interval,
+      // then use bounded angular velocity to bridge late observations.
+      const age = (clock() - current.received) / 1000;
+      const lead = $("motion").value !== "smooth" ? Math.min(0.045, dt * 0.72) : 0;
+      const t = Math.min(1 + lead / dt, (age + lead) / dt);
+      sample = blendCapture(previous.sample, current.sample, t);
+    }
+  }
+  if (displayed && gap < 200 && lastDraw != null && clock() - lastDraw < 80) {
+    const gain = 1 - Math.exp(-Math.max(5, clock() - lastDraw) / 12);
+    sample = blendCapture(displayed, sample, gain);
+  }
+  displayed = sample;
+  render({ ...current, sample }, true);
 }
 async function readClip() {
   const option = $("clip").selectedOptions[0],
@@ -447,8 +638,12 @@ async function configure(load, init) {
   try {
     await Promise.all([init ? setupWorker() : null, load ? readClip() : null]);
     ready = true;
+    status("预热识别器和角色绘制…");
     preview();
-    status("已就绪 · 点击开始播放");
+    const timeout = clock() + 30000;
+    while (ready && (working || [...lanes.values()].some((l) => l.busy)) && clock() < timeout)
+      await new Promise((r) => setTimeout(r, 40));
+    if (ready) status("已就绪 · 点击开始播放");
   } catch (e) {
     fail(e);
   } finally {
@@ -466,6 +661,8 @@ async function play() {
     await video.play();
     if (video.paused) return;
     started = clock();
+    deadline = started;
+    schedule();
     lastPresented = null;
     $("play").textContent = "暂停";
     status("实时识别中");
@@ -484,7 +681,11 @@ async function main() {
   model.root = await unpackModel(packed);
   actor = await createView("live", binding, model);
   reference = await createView("offline", binding, { ...model, root: copyRoot });
+  const gl = $("live").getContext("webgl2");
+  const info = gl?.getExtension("WEBGL_debug_renderer_info");
+  if (info) gpuName = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
   video.volume = 0.6;
+  requestAnimationFrame(onDisplay);
   video.requestVideoFrameCallback(onFrame);
   video.onended = () => {
     pause();
@@ -509,8 +710,14 @@ async function main() {
   };
   $("sound").onchange = () => (video.muted = !$("sound").checked);
   $("reset").onclick = reset;
+  $("motion").onchange = () => {
+    reset();
+    deadline = clock();
+    schedule();
+  };
   $("clip").onchange = () => configure(true, true);
-  for (const key of ["model", "face", "hands"]) $(key).onchange = () => configure(false, true);
+  for (const key of ["backend", "model", "face", "hands"])
+    $(key).onchange = () => configure(false, true);
   $("size").onchange = () => {
     resize();
     configure(false, true);
