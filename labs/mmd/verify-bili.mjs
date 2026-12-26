@@ -10,7 +10,25 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
   const root = await mkdtemp(join(tmpdir(), "bili-lab-"));
   process.env.TG3D_ROOT = root;
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { bili, parseLink } = await import("./bili.mjs");
+  const { bili, parseLink, prioritize } = await import("./bili.mjs");
+  const choices = [
+    { q: 120, hit: { sourceFps: 25 } },
+    { q: 74, video: { frame_rate: "60" } },
+    { q: 116, video: { frameRate: "60000/1001" } },
+  ];
+  assert.equal(prioritize([...choices], true)[0].q, 116);
+  assert.equal(prioritize([...choices], false)[0].q, 120);
+  assert.equal(prioritize([{ q: 64 }, { q: 32, video: { frameRate: "25" } }], true)[0].q, 64);
+  assert.equal(
+    prioritize(
+      [
+        { q: 120, video: { frameRate: "50" } },
+        { q: 116, video: { frameRate: "30" } },
+      ],
+      true
+    )[0].q,
+    120
+  );
   const id = "BV1KzUDzbEiu",
     key = id + "-2-q64";
   await assert.rejects(parseLink("https://example.org/video/" + id));
@@ -101,5 +119,19 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
   assert.match((await call("import", { ...input, quality: 64 })).body, /-q64/);
   assert.equal(downloads, 2);
   assert.equal(JSON.parse((await call("list")).body).length, 2);
+  quality = 116;
+  assert.match((await call("import", { ...input, quality: "fast" })).body, /-q116/);
+  assert.match((await call("import", input)).body, /-q120/);
+  const fastData = { ...data, fps: 60, frames: Array(60).fill(frame) };
+  assert.equal((await call(id + "-2-q116/track", { data: fastData, limit: 0 })).status, 200);
+  assert.equal(
+    (
+      await call(key + "/track", {
+        data: { ...fastData, fps: 61, frames: Array(61).fill(frame) },
+        limit: 0,
+      })
+    ).status,
+    400
+  );
   assert.deepEqual(JSON.parse((await call(key + "/track")).body).data, data);
 });

@@ -1,3 +1,4 @@
+import { readTiming, samplingRate, rate } from "./frame-rate.mjs";
 import { Matrix4, Quaternion } from "three";
 // Keep decoding and recognition local. Each detector sees the crop only.
 const base = new URL("../mocap/", import.meta.url).href;
@@ -16,6 +17,47 @@ export function waitVideo(video, event, signal) {
     signal?.addEventListener("abort", done);
   });
 }
+// WebM and fragmented sources may not have an MP4 sample table. Probe muted
+// playback at half speed so a 60 Hz compositor can expose consecutive frames.
+async function estimateFps(video) {
+  if (!video.requestVideoFrameCallback) return 0;
+  const intervals = [];
+  let last, callback, timer;
+  try {
+    video.playbackRate = 0.5;
+    await new Promise((resolve) => {
+      timer = setTimeout(resolve, 1400);
+      const sample = (_, m) => {
+        if (last && m.mediaTime > last.mediaTime)
+          intervals.push(
+            (m.mediaTime - last.mediaTime) / (m.presentedFrames - last.presentedFrames)
+          );
+        last = m;
+        if (intervals.length >= 12) resolve();
+        else callback = video.requestVideoFrameCallback(sample);
+      };
+      callback = video.requestVideoFrameCallback(sample);
+      video.play().catch(resolve);
+    });
+  } finally {
+    clearTimeout(timer);
+    video.cancelVideoFrameCallback(callback);
+    video.pause();
+    video.playbackRate = 1;
+    if (video.currentTime) {
+      const reset = waitVideo(video, "seeked");
+      video.currentTime = 0;
+      await reset;
+    }
+  }
+  if (intervals.length < 3) return 0;
+  const fps = rate(1 / intervals.sort((a, b) => a - b)[Math.floor(intervals.length / 2)]);
+  return (
+    [24000 / 1001, 30000 / 1001, 60000 / 1001, 24, 25, 30, 48, 50, 60].find(
+      (v) => Math.abs(fps - v) < 0.01
+    ) || Math.round(fps * 1000) / 1000
+  );
+}
 export async function loadVideo(blob) {
   const video = document.createElement("video");
   video.muted = true;
@@ -26,6 +68,9 @@ export async function loadVideo(blob) {
   try {
     await ready;
     if (!Number.isFinite(video.duration) || video.duration <= 0) throw Error("视频时长无效");
+    const timing = await readTiming(blob);
+    video.sourceFps = timing?.fps || (await estimateFps(video));
+    video.trackDuration = timing?.duration;
     return video;
   } catch (e) {
     URL.revokeObjectURL(video.src);
@@ -194,7 +239,7 @@ export async function detectVideo(
   video,
   {
     crop = "full",
-    fps = 25,
+    fps = 0,
     limit = 0,
     hands = true,
     faces = true,
@@ -202,6 +247,7 @@ export async function detectVideo(
     progress = () => {},
   } = {}
 ) {
+  fps = samplingRate(video.sourceFps, fps);
   const { FilesetResolver, PoseLandmarker, HandLandmarker, FaceLandmarker } = await import(
     base + "vision_bundle.mjs"
   );
@@ -211,7 +257,7 @@ export async function detectVideo(
     runningMode: "VIDEO",
   });
   const rect = region(video, crop),
-    duration = Math.min(limit || 900, 900, video.duration);
+    duration = Math.min(limit || 900, 900, video.duration, video.trackDuration || Infinity);
   const canvas = document.createElement("canvas"),
     ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
   const scale = Math.min(1, 960 / Math.max(rect[2], rect[3]));

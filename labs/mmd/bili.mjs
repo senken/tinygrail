@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { login, memberHeaders } from "./bili-session.mjs";
-import { createReadStream, createWriteStream } from "node:fs";
+import { readTiming, rate } from "./gene/study/frame-rate.mjs";
+import { openAsBlob, createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -23,9 +24,17 @@ const reject = (msg) => {
 const meta = (key) => join(dir, key + ".json");
 const movie = (key) => join(dir, key + ".mp4");
 const track = (key) => join(dir, key + ".capture");
+async function sourceRate(file) {
+  try {
+    return (await readTiming(await openAsBlob(file)))?.fps || 0;
+  } catch {
+    return 0;
+  }
+}
 async function info(key) {
   const data = JSON.parse(await readFile(meta(key), "utf8"));
   if ((await stat(movie(key))).size !== data.bytes) reject("缓存视频不完整");
+  data.sourceFps ||= await sourceRate(movie(key));
   return data;
 }
 async function commit(file, content) {
@@ -92,13 +101,31 @@ function qualityLabel(q) {
     16: "360P",
   }[q];
 }
+function fpsOf(s) {
+  return (
+    rate(s.hit?.sourceFps) ||
+    rate(s.video?.frameRate) ||
+    rate(s.video?.frame_rate) ||
+    ([116, 74].includes(s.q) ? 60 : 0)
+  );
+}
+export function prioritize(sources, fast) {
+  // 60000/1001 and 60 are the same tier. Sampling is capped at 60.
+  // Some progressive MP4s omit frameRate. Keep them in the normal-rate
+  // tier instead of preferring a smaller 25 fps DASH track by accident.
+  const nominal = Math.max(0, ...sources.map(fpsOf).filter((f) => f <= 30));
+  const tier = (s) => Math.min(60, Math.round(fpsOf(s) || nominal));
+  return sources.sort((a, b) => (fast && tier(b) - tier(a)) || b.q - a.q);
+}
 async function download(input, signal, send, quality, local) {
+  const fast = quality === "fast";
+  if (fast) quality = 0;
   if (quality !== 0 && !grades.includes(quality)) reject("未知清晰度");
   const { id, page } = await parseLink(input, signal);
   const credentials = local ? memberHeaders() : {};
   let hits = bv.test(id) ? await cached(id + "-" + page) : [];
   const exact = hits.find((x) => x.quality === (quality || grades[0]));
-  if (exact) return exact;
+  if (exact && !fast) return exact;
   let view;
   try {
     view = await api(
@@ -107,7 +134,10 @@ async function download(input, signal, send, quality, local) {
     );
   } catch (e) {
     if (!quality && hits.length && !signal.aborted)
-      return hits.sort((a, b) => b.quality - a.quality)[0];
+      return prioritize(
+        hits.map((hit) => ({ hit, q: hit.quality })),
+        fast
+      )[0].hit;
     throw e;
   }
   const part = view.pages?.[page - 1];
@@ -146,7 +176,16 @@ async function download(input, signal, send, quality, local) {
     mp4.durl[0].url &&
     grades.includes(mp4.quality)
   )
-    sources.push({ q: mp4.quality, video: mp4.durl[0] });
+    sources.push({
+      q: mp4.quality,
+      video: {
+        ...mp4.durl[0],
+        frameRate:
+          mp4.durl[0].frameRate ??
+          mp4.frame_rate ??
+          dash?.dash?.video?.find((v) => v.id === mp4.quality)?.frameRate,
+      },
+    });
   const audios = dash?.dash?.audio
     ?.filter((x) => x.codecs?.startsWith("mp4a"))
     .sort((a, b) => b.bandwidth - a.bandwidth);
@@ -160,7 +199,12 @@ async function download(input, signal, send, quality, local) {
         sources.push({ q: video.id, video, audios });
     }
   const available = [...new Set(sources.map((s) => s.q))].sort((a, b) => b - a);
-  const choices = sources.filter((s) => !quality || quality === s.q).sort((a, b) => b.q - a.q);
+  const choices = prioritize(
+    sources.filter(
+      (s) => (!quality || quality === s.q) && (s.hit || !hits.some((hit) => hit.quality === s.q))
+    ),
+    fast
+  );
   if (!choices.length)
     reject(
       (quality ? qualityLabel(quality) + " 不可用" : "未获取到完整视频") +
@@ -241,6 +285,7 @@ async function download(input, signal, send, quality, local) {
         link,
         bytes: (await stat(output)).size,
         quality: q,
+        sourceFps: (await sourceRate(output)) || fpsOf(choice),
         duration: part.duration,
         updated: Date.now(),
       };
@@ -385,7 +430,7 @@ export async function bili(path, req, res, local = !req.headers["x-lab-lan"]) {
     if (kind !== "track" || saving.size) reject("暂时无法保存，请稍后重试");
     saving.add(key);
     try {
-      const { data, hands, faces, limit } = await body(req, 128 * mb);
+      const { data, hands, faces, limit } = await body(req, 256 * mb);
       validate(data);
       if (
         !["full", "right", "split"].includes(data.crop) ||

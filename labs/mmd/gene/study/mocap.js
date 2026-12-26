@@ -30,6 +30,7 @@ import { torsoAngles } from "./spine.js";
 import { expressions } from "./emote.js";
 import { fitBlinks } from "./mocap-blink.js";
 import { fitCapture, fitLongCapture } from "./mocap-fit.js";
+import { samplingRate, displayRate } from "./frame-rate.mjs";
 import { loadVideo, detectVideo, region, matchHands } from "./mocap-detect.js";
 
 const message = (s, error = false) => {
@@ -785,7 +786,7 @@ async function start() {
     $("detect").textContent = "重新识别";
     $("clipName").value = name;
     $("seek").max = data.duration;
-    $("fps").value = data.fps;
+    // Keep the user’s auto/manual preference when switching clips.
     $("crop").value = data.crop;
     $("credit").hidden = !source || !name.startsWith("舞蹈 · 右侧全身");
     $("dancer").style.visibility = "";
@@ -796,7 +797,9 @@ async function start() {
       " × " +
       data.height +
       "　/　" +
-      data.fps +
+      sourceLabel(video) +
+      " · 采样 " +
+      displayRate(data.fps) +
       " fps　/　身体 " +
       data.frames.filter((f) => f.body).length +
       " / " +
@@ -921,6 +924,13 @@ async function start() {
         " · B 站原视频 ↗";
     }
   }
+  function sourceLabel(v) {
+    return !v
+      ? "动作数据"
+      : v.sourceFps
+        ? "源 " + displayRate(v.sourceFps) + " fps"
+        : "源帧率未知（自动按 30 fps）";
+  }
   function previewVideo(next, name, crop) {
     replaceVideo(next);
     data = fit = blinks = null;
@@ -931,7 +941,12 @@ async function start() {
     $("clipName").value = name.slice(0, 60);
     $("crop").value = crop;
     $("info").textContent =
-      "选择裁切范围并开始识别 · " + video.videoWidth + " × " + video.videoHeight;
+      "选择裁切范围并开始识别 · " +
+      video.videoWidth +
+      " × " +
+      video.videoHeight +
+      " · " +
+      sourceLabel(video);
     $("seek").value = 0;
     $("time").textContent = "0.00 s";
     $("detect").textContent = "开始识别";
@@ -994,7 +1009,7 @@ async function start() {
         message("正在解析 B 站视频…");
         item = await downloadVideo(
           url,
-          +$("biliQuality").value,
+          $("biliQuality").value === "fast" ? "fast" : +$("biliQuality").value,
           signal,
           ({ bytes, total, quality }) => {
             if (total) $("progress").value = bytes / total;
@@ -1013,6 +1028,7 @@ async function start() {
         message("读取缓存 · " + qualityName(item.quality) + " · " + item.title);
         next = await loadVideo(await cachedVideo(item.key, signal));
         signal.throwIfAborted();
+        settings.fps = samplingRate(next.sourceFps || item.sourceFps, settings.fps);
         const saved = item.track;
         if (saved && (!url || Object.keys(settings).every((k) => settings[k] === saved[k]))) {
           message("恢复已识别动作…");
@@ -1034,6 +1050,7 @@ async function start() {
           return;
         }
       }
+      settings.fps = samplingRate(video.sourceFps, settings.fps);
       $("progress").value = 0;
       message("加载本地识别模型…");
       const raw = await detectVideo(video, {
@@ -1041,7 +1058,7 @@ async function start() {
         signal,
         progress: (i, n, c, row) => {
           $("progress").value = i / n;
-          message("正在识别 " + i + " / " + n + " 帧");
+          message("正在识别 " + i + " / " + n + " 帧 · " + displayRate(settings.fps) + " fps");
           sourceView(c, [0, 0, c.width, c.height], row);
         },
       });
@@ -1315,7 +1332,9 @@ async function start() {
     e.target.value = "";
     if (file)
       restore(
-        file.size > 96000000 ? Promise.reject(Error("动作文件过大")) : file.text().then(JSON.parse)
+        file.size > 256 * 1024 * 1024
+          ? Promise.reject(Error("动作文件过大"))
+          : file.text().then(JSON.parse)
       );
   };
   const query = new URLSearchParams(location.search);

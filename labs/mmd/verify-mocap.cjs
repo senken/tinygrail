@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -12,7 +12,10 @@ async function verify(p) {
     await route.fulfill({
       response,
       body: (await response.text())
-        .replace("function stop() {", "window.media = () => [video, intro]; function stop() {")
+        .replace(
+          "function stop() {",
+          "window.rawCapture = () => data;window.media = () => [video, intro]; function stop() {"
+        )
         .replace(
           "view.mount(root",
           "window.cam=view.camera;window.actor=root;window.surface=surface;view.mount(root"
@@ -32,6 +35,53 @@ async function verify(p) {
   await p.waitForSelector("#saveStep:enabled");
   await p.click('a[href$="mocap.html"]');
   await p.waitForFunction(() => document.querySelector("#status")?.textContent.includes("已就绪"));
+  if (process.argv.includes("--fast-clip")) {
+    assert.equal(await p.inputValue("#fps"), "0");
+    assert.equal(await p.inputValue("#biliQuality"), "0");
+    await p.selectOption("#biliQuality", "fast");
+    await p.setInputFiles("#source", process.argv[3]);
+    await p.waitForFunction(() =>
+      document.querySelector("#info").textContent.includes("源 60 fps")
+    );
+    await p.uncheck("#hands");
+    await p.uncheck("#faces");
+    for (const mode of ["0", "30"]) {
+      await p.selectOption("#fps", mode);
+      await p.click("#detect");
+      await p.waitForSelector("#detect:enabled", { timeout: 150000 });
+      const stats = await p.evaluate(() => {
+        const { fps, frames, duration } = window.rawCapture();
+        const t = window.track,
+          angles = [];
+        for (let i = 1; i < frames.length; i++)
+          for (const side of [0, 1]) {
+            const q = t.frames[i].arms[side].fore;
+            angles.push((q.angleTo(t.frames[i - 1].arms[side].fore) * 180) / Math.PI);
+          }
+        angles.sort((a, b) => a - b);
+        return {
+          fps,
+          seconds: duration,
+          raw: frames.length,
+          detected: frames.filter((f) => f.body).length,
+          poses: t.frames.length,
+          uniqueSamples: new Set(frames.map((_, i) => t.sample(i / fps).index)).size,
+          p95: angles[Math.floor(angles.length * 0.95)],
+          peak: angles.at(-1),
+          airborne: t.frames.filter((f) => f.lift).length,
+        };
+      });
+      console.log(JSON.stringify(stats));
+      assert.equal(stats.fps, mode === "0" ? 60 : 30);
+      assert.equal(stats.raw, Math.ceil(stats.seconds * stats.fps - 1e-6));
+      assert.equal(stats.raw, stats.poses);
+      assert.equal(stats.raw, stats.uniqueSamples);
+      await p.click("#next");
+      assert.ok(Math.abs(+(await p.inputValue("#seek")) - 1 / stats.fps) < 0.001);
+    }
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.argv.includes("--bili-cache")) {
     // Local fixture: the full BV1KzUDzbEiu source in both qualities.
     assert.equal(await p.inputValue("#biliQuality"), "0");

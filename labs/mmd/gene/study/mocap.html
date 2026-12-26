@@ -38,9 +38,10 @@
       <select
         id="biliQuality"
         aria-label="下载清晰度"
-        title="优先使用最高可用画质，手动指定时不降级"
+        title="高帧率优先时先比较帧率，同档选最高画质。手动指定时不降级"
       >
         <option value="0">自动 · 最高画质</option>
+        <option value="fast">自动 · 高帧率优先</option>
         <option value="127">8K</option>
         <option value="120">4K 超高清</option>
         <option value="116">1080P 60帧</option>
@@ -92,8 +93,13 @@
         <option value="split">右侧机位 · 58% 起</option>
       </select>
       <select id="fps" aria-label="采样频率">
-        <option>25</option>
+        <option value="0">自动 · 跟随原片（最高 60）</option>
+        <option>60</option>
+        <option>50</option>
+        <option>48</option>
         <option>30</option>
+        <option>25</option>
+        <option>24</option>
         <option>15</option>
         <option>10</option></select
       >帧/秒

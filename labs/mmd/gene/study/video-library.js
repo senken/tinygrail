@@ -1,3 +1,4 @@
+import { displayRate } from "./frame-rate.mjs";
 // The optional companion lets an older lab keep running until its next restart.
 let base = "/bili/";
 async function request(path, signal, body) {
@@ -8,7 +9,7 @@ async function request(path, signal, body) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-  const initialBase=base;
+  const initialBase = base;
   let response = await fetch(initialBase + path, options);
   if (response.status === 404 && initialBase === "/bili/" && location.port === "4178") {
     base = "http://" + location.hostname + ":4192/bili/";
@@ -123,12 +124,17 @@ export async function videoList(select, active) {
       ? "已识别 " +
         Math.ceil(t.duration) +
         "s · " +
-        t.fps +
+        displayRate(t.fps) +
         "fps · " +
         { full: "全画面", right: "右半", split: "右侧" }[t.crop]
       : "已缓存";
     const option = new Option(
-      qualityName(item.quality) + " · " + label + " ｜ " + item.title,
+      qualityName(item.quality) +
+        (item.sourceFps ? " " + displayRate(item.sourceFps) + "fps" : "") +
+        " · " +
+        label +
+        " ｜ " +
+        item.title,
       item.key
     );
     option.title = item.title + " · " + item.key;

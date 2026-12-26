@@ -10,7 +10,7 @@ export function validate(data) {
     );
   if (
     data?.version !== 1 ||
-    ![10, 15, 25, 30].includes(data.fps) ||
+    !(Number.isFinite(data.fps) && data.fps >= 1 && data.fps <= 60) ||
     !(data.duration > 0 && data.duration <= 900) ||
     ![data.width, data.height].every((x) => Number.isInteger(x) && x > 0 && x <= 16384) ||
     !Array.isArray(data.frames) ||
