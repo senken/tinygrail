@@ -2,10 +2,45 @@ import { matchHands } from "./mocap-detect.js";
 
 // RTMW observes 2D positions only. Keep MediaPipe's depth and palm rotations
 // separate. Choose one coherent elbow/wrist pair per side, never mix sides.
-export function fuseArms(data, rows) {
+export function fuseArms(data, rows, motion) {
   const aspect = data.width / data.height;
   const dist = (p, q) => Math.hypot((p[0] - q[0]) * aspect, p[1] - q[1]);
   const frames = data.frames.map((f) => (f.body ? { ...f, body: f.body.slice() } : f));
+  // A back view sometimes flips only one detector's left/right convention.
+  // Associate the complete chain (including its flow and tips) to the
+  // shoulder of the fitted torso; never sort by wrist x during a crossing.
+  const reversed = new Set();
+  if (motion) {
+    const aligned = motion.slice();
+    rows = rows.map((row, i) => {
+      const b = data.frames[i].body;
+      if (!b) return row;
+      const same = dist(row[0], b[11]) + dist(row[1], b[12]);
+      const cross = dist(row[0], b[12]) + dist(row[1], b[11]);
+      if (cross + 0.035 >= same || cross > 0.085) return row;
+      reversed.add(i);
+      const [cam, l, r] = motion[i];
+      aligned[i] = [cam, [r[0], l[1], r[2], r[3]], [l[0], r[1], l[2], l[3]]];
+      return [
+        row[1],
+        row[0],
+        row[3],
+        row[2],
+        row[5],
+        row[4],
+        row[7],
+        row[6],
+        ...row.slice(29),
+        ...row.slice(8, 29),
+      ];
+    });
+    motion = aligned;
+  }
+  const turning = new Set();
+  for (const i of reversed) {
+    const span = Math.round(0.25 * data.fps);
+    for (let n = i - span; n <= i + span; n++) turning.add(n);
+  }
   const changed = new Set();
   for (const j of [0, 1]) {
     const k = 11 + j,
@@ -55,11 +90,86 @@ export function fuseArms(data, rows) {
         dist(el, w) < scale * 0.99
       ) {
         const score = Math.min(w[2], el[2] + 0.45);
-        candidates.push({ el, w, rt: true, cost: Math.max(-0.82, (2.35 - score) * 0.75) });
+        let cost = Math.max(-0.82, (2.35 - score) * 0.75);
+        // Repeated support on the segmented silhouette can outweigh a
+        // low peak on one blurred frame. Do not smooth the wrist itself.
+        if (reversed.has(i) && motion[i][1 + j][0] > 0.4 && score < 2.8) {
+          const radius = Math.max(2, Math.round(0.13 * data.fps));
+          let votes = 0;
+          for (let n = Math.max(0, i - radius); n <= Math.min(i + radius, rows.length - 1); n++) {
+            const a = rows[n];
+            if (
+              n !== i &&
+              a[4 + j][2] > 1.55 &&
+              motion[n][1 + j][0] > 0.35 &&
+              dist(a[4 + j], w) < scale * 0.22 &&
+              dist(a[2 + j], el) < scale * 0.3
+            )
+              votes++;
+          }
+          if (votes >= radius) cost = Math.min(cost, -0.48);
+        }
+        candidates.push({ el, w, rt: true, cost });
       }
       if (w[2] < 2.4 || el[2] < 2.2 || candidates.length === 1) {
         const predicted = bridge(i, scale, b);
         if (predicted) candidates.push(predicted);
+      }
+      const observation = motion?.[i];
+      const camera = observation?.[0];
+      const transport = (p) =>
+        camera
+          ? [
+              camera[0] * p[0] + camera[1] * p[1] + camera[2],
+              camera[3] * p[0] + camera[4] * p[1] + camera[5],
+            ]
+          : p;
+      if (observation) {
+        const [rtMask, mpMask, left, right] = observation[1 + j];
+        const traces = [left, right]
+          .filter(Boolean)
+          .map((t) => ({ el: t.slice(0, 2), w: t.slice(2, 4), age: t[4] }));
+        // A stable patch on the collar can masquerade as the wrist of
+        // an outstretched arm. Avoid rewarding flow pinned to the torso.
+        const center = [0, 1].map((n) => (b[11][n] + b[12][n]) * 0.5);
+        for (let n = traces.length - 1; n >= 0; n--) {
+          const t = traces[n];
+          if (dist(t.w, center) < 0.38 * scale && dist(t.el, center) < 0.58 * scale)
+            traces.splice(n, 1);
+        }
+        // A missed mask alone cannot veto a hand, especially a white glove.
+        // A reliable neighbouring track may dispute a stationary background lock.
+        for (const c of candidates) {
+          const prob = c.rt ? rtMask : mpMask;
+          if (prob < 0.18 && traces.length) c.cost += 0.2;
+          for (const t of traces) {
+            const miss = (dist(c.w, t.w) + 0.5 * dist(c.el, t.el)) / scale;
+            c.cost += Math.min(0.65, miss * 1.8) * Math.exp((-t.age / data.fps) * 6);
+          }
+        }
+        const [l, r] = traces;
+        const agree = r && dist(l.w, r.w) < scale * 0.32 && dist(l.el, r.el) < scale * 0.32;
+        if (
+          agree ||
+          (l && !r && l.age <= Math.ceil(data.fps * 0.1) && (w[2] < 2.4 || rtMask < 0.25))
+        ) {
+          const blend = (id) =>
+            agree ? l[id].map((x, n) => (x * r.age + r[id][n] * l.age) / (l.age + r.age)) : l[id];
+          const wrist = blend("w"),
+            elbow = blend("el");
+          if (
+            dist(elbow, b[k]) < scale * 1.06 &&
+            dist(wrist, elbow) < scale * 0.99 &&
+            candidates.every((c) => dist(c.w, wrist) > 0.06 * scale)
+          )
+            candidates.push({
+              w: wrist,
+              el: elbow,
+              rt: true,
+              flow: true,
+              cost: agree ? -0.38 : 0.19,
+            });
+        }
       }
       const prev = paths.at(-1);
       for (const c of candidates) {
@@ -67,8 +177,16 @@ export function fuseArms(data, rows) {
         if (!prev?.length) continue;
         let best = Infinity;
         for (const a of prev) {
-          const movement = (dist(c.w, a.w) + 0.6 * dist(c.el, a.el)) / scale;
-          const v = a.cost + Math.min(3, (movement * data.fps) / 16) + (a.rt === c.rt ? 0 : 0.24);
+          const movement = (dist(c.w, transport(a.w)) + 0.6 * dist(c.el, transport(a.el))) / scale;
+          const travel =
+            camera && reversed.has(i)
+              ? Math.min(8, (movement * data.fps) / 8)
+              : Math.min(3, (movement * data.fps) / 16);
+          const jump =
+            camera && turning.has(i)
+              ? Math.min(4, Math.max(0, (dist(c.w, transport(a.w)) / scale) * data.fps - 17) * 0.19)
+              : 0;
+          const v = a.cost + travel + jump + (a.rt === c.rt ? 0 : 0.24);
           if (v < best) {
             best = v;
             c.from = a;
@@ -88,6 +206,7 @@ export function fuseArms(data, rows) {
       const c = pick ?? options.reduce((a, b) => (a.cost < b.cost ? a : b));
       pick = c.from;
       if (!c.rt) continue;
+      if (c.flow) frames[i].flow = true;
       changed.add(i);
       const b = frames[i].body,
         r = rows[i],
@@ -131,7 +250,7 @@ export function fuseArms(data, rows) {
 }
 
 export async function armReview(key, data, signal) {
-  if (!/^BV[a-zA-Z0-9]{10}-\d+-q\d+$/.test(key)) return;
+  if (!/^BV[a-zA-Z0-9]{10}-\d+(?:-q\d+)?$/.test(key)) return;
   try {
     const res = await fetch(new URL("../mocap/" + key + ".arms.json", import.meta.url), {
       signal,
@@ -147,7 +266,15 @@ export async function armReview(key, data, signal) {
       )
     )
       return;
-    return fuseArms(data, result.rows);
+    const dual = fuseArms(data, result.rows);
+    if (result.motion?.length !== data.frames.length) return dual;
+    const flow = fuseArms(data, result.rows, result.motion);
+    return {
+      ...flow,
+      dual: dual.enhanced,
+      dualCount: dual.count,
+      flowCount: flow.enhanced.frames.filter((f) => f.flow).length,
+    };
   } catch (e) {
     signal.throwIfAborted();
     console.warn("RTMW 复核不可用", e);

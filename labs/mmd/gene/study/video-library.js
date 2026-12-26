@@ -15,6 +15,9 @@ async function request(path, signal, body) {
     base = "http://" + location.hostname + ":4192/bili/";
     response = await fetch(base + path, options);
   }
+  if (response.status === 404 && path.endsWith("/arms") && location.port === "4178") {
+    response = await fetch("http://" + location.hostname + ":4193/bili/" + path, options);
+  }
   if (!response.ok) {
     const result = await response.json().catch(() => null);
     throw Error(result?.error || "视频缓存服务不可用，请检查实验室服务");
@@ -23,6 +26,12 @@ async function request(path, signal, body) {
 }
 export async function downloadVideo(url, quality, signal, progress) {
   const response = await request("import", signal, { url, quality });
+  return readUpdates(response, progress);
+}
+export async function runArmReview(key, signal, progress) {
+  return readUpdates(await request(key + "/arms", signal, {}), progress);
+}
+async function readUpdates(response, progress) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   while (true) {

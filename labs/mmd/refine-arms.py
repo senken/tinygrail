@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 
+from arm_motion import Motion
 import cv2
 import numpy as np
 import onnxruntime as ort
@@ -27,8 +28,11 @@ def main():
     parser.add_argument("key")
     parser.add_argument("--cache", type=Path, default=Path("G:/models/tg3d/bili"))
     parser.add_argument("--model", default="G:/models/tg3d/vision/arms/end2end.onnx")
+    parser.add_argument("--segment", default="G:/models/tg3d/u2netp.onnx")
+    parser.add_argument("--reuse", action="store_true")
     args = parser.parse_args()
-    if not re.fullmatch(r"BV[A-Za-z0-9]{10}-\d+-q\d+", args.key):
+    cv2.setNumThreads(3)
+    if not re.fullmatch(r"BV[A-Za-z0-9]{10}-\d+(?:-q\d+)?", args.key):
         parser.error("Invalid cache key")
     path = args.cache / args.key
     data = json.loads(path.with_suffix(".capture").read_text(encoding="utf8"))["data"]
@@ -38,8 +42,18 @@ def main():
     opts.intra_op_num_threads = 4
     order = ["CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"]
     providers = [p for p in order if p in ort.get_available_providers()]
-    session = ort.InferenceSession(args.model, opts, providers=providers)
-    print(session.get_providers(), session.get_inputs()[0].shape, flush=True)
+    out = Path(__file__).parent / "gene" / "mocap" / (args.key + ".arms.json")
+    record = {k: data[k] for k in ("width", "height", "crop", "fps")}
+    cached = None
+    if args.reuse and out.exists():
+        old = json.loads(out.read_text())
+        if all(old.get(k) == v for k, v in record.items()) and len(old["rows"]) == len(data["frames"]):
+            cached = old["rows"]
+    if not cached:
+        session = ort.InferenceSession(args.model, opts, providers=providers)
+    motion = None
+    if Path(args.segment).exists():
+        motion = Motion(ort.InferenceSession(args.segment, opts, providers=providers), data)
     movie = cv2.VideoCapture(str(path.with_suffix(".mp4")))
     w, h = data["width"], data["height"]
     rows = []
@@ -51,27 +65,33 @@ def main():
     for i in range(len(data["frames"])):
         target = i / data["fps"]
         while i == 0 or stamp + 1 / fps <= target + .001:
-            ok, frame = movie.read()
+            ok, decoded = movie.read()
             if not ok:
                 if i == 0 or target - stamp > .1:
                     raise RuntimeError("Incomplete video")
                 break
+            frame = decoded
             stamp = movie.get(cv2.CAP_PROP_POS_MSEC) / 1000
             if frame.shape[0] != h or frame.shape[1] < w:
                 raise ValueError("Capture dimensions do not match video")
             if i == 0:
                 break
-        pose = estimate(session, frame[:, -w:])
-        # COCO WholeBody: shoulders, elbows, wrists, hips, then both hands.
-        rows.append(pose[np.r_[5:13, 91:133]].round(4).tolist())
-        if i % 300 == 0:
-            print(i, stamp, rows[-1][4:6], flush=True)
+        crop = frame[:, -w:]
+        if cached:
+            rows.append(cached[i])
+        else:
+            pose = estimate(session, crop)
+            rows.append(pose[np.r_[5:13, 91:133]].round(4).tolist())
+        if motion:
+            motion.add(crop, rows[-1])
+        if i % 50 == 0:
+            print(i, len(data["frames"]), flush=True)
     movie.release()
-    out = Path(__file__).parent / "gene" / "mocap" / (args.key + ".arms.json")
-    record = {k: data[k] for k in ("width", "height", "crop", "fps")}
+    if motion:
+        record["motion"] = motion.finish(rows)
     record["rows"] = rows
     tmp = out.with_suffix(".tmp")
-    tmp.write_text(json.dumps(record, separators=(",", ":")), encoding="utf8")
+    tmp.write_text(json.dumps(record, separators=(",", ":"), allow_nan=False), encoding="utf8")
     os.replace(tmp, out)
 
 

@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow] [--auto-arms]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -35,6 +35,35 @@ async function verify(p) {
   await p.waitForSelector("#saveStep:enabled");
   await p.click('a[href$="mocap.html"]');
   await p.waitForFunction(() => document.querySelector("#status")?.textContent.includes("已就绪"));
+  if (process.argv.includes("--auto-arms")) {
+    const key = "BV1KzUDzbEiu-1";
+    await p.waitForSelector('#videoLibrary option[value="' + key + '"]', { state: "attached" });
+    const item = await p
+      .locator('#videoLibrary option[value="' + key + '"]')
+      .evaluate((o) => o.item);
+    // Replay the cache hit, without a network download or changing the stored capture.
+    await p.route("**/bili/import", (r) =>
+      r.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ item }) + "\n" })
+    );
+    await p.route("**/" + key + ".arms.json", (r) => r.fulfill({ status: 404 }), { times: 1 });
+    await p.route("**/" + key + "/track", (r) =>
+      r.request().method() === "POST" ? r.abort() : r.continue()
+    );
+    let launched = false;
+    p.on("response", (r) => {
+      if (r.url().endsWith("/arms") && r.ok()) launched = true;
+    });
+    await p.fill("#biliUrl", item.link);
+    await p.selectOption("#crop", item.track.crop);
+    await p.selectOption("#fps", String(item.track.fps));
+    await p.selectOption("#clipLimit", String(item.track.limit));
+    await p.click("#biliRun");
+    await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
+    console.log(await p.innerText("#status"), await p.innerText("#info"), errors);
+    assert.ok(launched && (await p.isVisible("#flowFusion")));
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.argv.includes("--snow")) {
     assert.ok(!(await p.isVisible("#armFusion")));
     await p.selectOption("#videoLibrary", "BV149CjzpEih-1-q64");
@@ -49,13 +78,33 @@ async function verify(p) {
           return [15, 16].map((k) => v[k].y - v[k - 4].y);
         })
       );
+    const raised = () =>
+      p.evaluate(() =>
+        [2092, 2602].map((i) => {
+          const p = window.track.frames[i].points;
+          return Math.min(p[15].y - p[11].y, p[16].y - p[12].y);
+        })
+      );
+    const corrected = await raised();
+    console.log("Back view wrist heights", corrected);
     const now = await sample();
-    for (const mode of ["after", "before"]) {
+    assert.ok(await p.isChecked("#autoArms"));
+    assert.ok(await p.isChecked("#flowFusion"));
+    assert.match(await p.innerText("#info"), /光流补点 [1-9]/);
+    for (const mode of ["after", "dual", "before"]) {
+      if (mode === "dual") {
+        await p.uncheck("#flowFusion");
+        await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
+        assert.ok(!(await p.innerText("#info")).includes("光流补点"));
+        const baseline = await raised();
+        console.log("Dual wrist heights", baseline);
+        assert.ok(corrected.every((y, i) => y > 0.12 && y > baseline[i] + 0.12));
+      }
       if (mode === "before") {
         await p.uncheck("#armFusion");
         await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
       }
-      for (const t of [1, 20, 36, 43]) {
+      for (const t of [1, 20, 36, 43, 69.75, 86.75, 119.1]) {
         await p.locator("#seek").evaluate((el, t) => {
           el.value = t;
           el.dispatchEvent(new Event("input"));

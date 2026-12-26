@@ -4,6 +4,7 @@ import {
   setupLogin,
   qualityName,
   downloadVideo,
+  runArmReview,
   cachedVideo,
   capture,
   videoList,
@@ -769,6 +770,8 @@ async function start() {
     fit = null;
     review = arms;
     $("armOption").hidden = !review;
+    $("flowOption").hidden = !review?.dual;
+    $("flowFusion").checked = true;
     $("armFusion").checked = true;
     data = arms?.enhanced ?? raw;
     blinks = fitBlinks(raw);
@@ -812,7 +815,10 @@ async function start() {
       " 帧　/　双手 " +
       counts.filter((n) => n === 2).length +
       " 帧" +
-      (review && data === review.enhanced ? "　/　RTMW 手臂复核 " + review.count + " 帧" : "");
+      (review && data !== review.original
+        ? "　/　RTMW 手臂复核 " + (data === review.dual ? review.dualCount : review.count) + " 帧"
+        : "") +
+      (review?.dual && data === review.enhanced ? "　/　光流补点 " + review.flowCount + " 帧" : "");
   }
   let sampleName;
   async function example(mode = "example") {
@@ -879,6 +885,7 @@ async function start() {
     defaultLabel = $("credit").textContent;
   function selectVideo(item) {
     activeVideo = item;
+    $("reviewSaved").hidden = !item || !fit || !!review?.dual;
     library.value = item?.key ?? "";
     $("credit").href = item?.link ?? defaultCredit;
     $("credit").textContent = item ? "B 站原视频 ↗" : defaultLabel;
@@ -903,7 +910,7 @@ async function start() {
   }
   function previewVideo(next, name, crop) {
     replaceVideo(next);
-    $("armOption").hidden = true;
+    $("armOption").hidden = $("flowOption").hidden = true;
     review = null;
     data = fit = blinks = null;
     $("chapter").hidden = true;
@@ -959,14 +966,21 @@ async function start() {
       message("裁切预览 · 重新识别后生效");
     }
   };
-  $("armFusion").onchange = async () => {
+  $("armFusion").onchange = $("flowFusion").onchange = async () => {
     if (!review) return;
-    data = $("armFusion").checked ? review.enhanced : review.original;
+    $("flowOption").hidden = !review.dual || !$("armFusion").checked;
+    data = !$("armFusion").checked
+      ? review.original
+      : review.dual && !$("flowFusion").checked
+        ? review.dual
+        : review.enhanced;
     await refit();
     updateCounts();
   };
   $("detect").onclick = () => runCapture({});
-  async function runCapture({ url, item }) {
+  $("reviewSaved").onclick = () =>
+    runCapture({ item: library.selectedOptions[0]?.item ?? activeVideo, manual: true });
+  async function runCapture({ url, item, manual = false }) {
     if (controller) return;
     stop();
     busy(true);
@@ -981,7 +995,27 @@ async function start() {
     };
     $("cancel").hidden = $("progress").hidden = false;
     $("progress").removeAttribute("value");
-    let next;
+    let next, warning;
+    async function reviewCached(key, raw, auto) {
+      const previous = await armReview(key, raw, signal);
+      if ((!manual && (!auto || !$("autoArms").checked)) || previous?.dual) return previous;
+      try {
+        message("主机正在加载 RTMW 和人物分割模型…");
+        $("progress").value = 0;
+        await runArmReview(key, signal, ({ frame, total }) => {
+          $("progress").value = frame / total;
+          message("手臂复核 · RTMW 与光流 " + frame + " / " + total + " 帧");
+        });
+        const result = await armReview(key, raw, signal);
+        if (!result) throw Error("结果与视频不匹配");
+        if (!result.dual) warning = "已完成 RTMW 复核，主机缺少分割模型";
+        return result;
+      } catch (e) {
+        signal.throwIfAborted();
+        warning = "自动复核未完成，已保留原识别 · " + e.message;
+        return previous;
+      }
+    }
     try {
       if (url) {
         message("正在解析 B 站视频…");
@@ -1016,10 +1050,11 @@ async function start() {
           $("hands").checked = record.hands;
           $("faces").checked = record.faces;
           $("clipLimit").value = record.limit;
+          const arms = await reviewCached(item.key, record.data, !!url);
           $("cancel").hidden = $("progress").hidden = true;
-          const arms = await armReview(item.key, record.data, signal);
           await activate(record.data, item.title.slice(0, 60), next, undefined, arms);
           selectVideo(item);
+          if (warning) message(warning, true);
           return;
         }
         previewVideo(next, item.title, settings.crop);
@@ -1042,9 +1077,7 @@ async function start() {
         },
       });
       signal.throwIfAborted();
-      $("cancel").hidden = $("progress").hidden = true;
       const current = activeVideo;
-      let warning;
       if (current) {
         message("保存识别结果…");
         try {
@@ -1054,9 +1087,12 @@ async function start() {
           warning = "识别完成，缓存保存失败 · " + e.message;
         }
       }
-      const arms = current && (await armReview(current.key, raw, signal));
+      signal.throwIfAborted();
+      const arms = current && !warning && (await reviewCached(current.key, raw, true));
+      $("cancel").hidden = $("progress").hidden = true;
       await activate(raw, $("clipName").value, video, undefined, arms);
       if (current) selectVideo(current);
+
       if (warning) message(warning, true);
     } catch (e) {
       if (fit) seek(time);

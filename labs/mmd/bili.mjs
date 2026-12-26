@@ -1,4 +1,6 @@
-import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { login, memberHeaders } from "./bili-session.mjs";
 import { readTiming, rate } from "./gene/study/frame-rate.mjs";
@@ -366,6 +368,55 @@ async function body(req, max) {
   }
   return JSON.parse(Buffer.concat(parts).toString("utf8"));
 }
+let reviewing;
+async function reviewVideo(key, res, send) {
+  if (reviewing || saving.has(key)) reject("主机正在处理视频，请稍后重试");
+  const root = process.env.TG3D_ROOT || "G:/models/tg3d";
+  const arms = join(root, "vision", "arms");
+  const python = process.env.TG3D_PYTHON || join(arms, "env", "Scripts", "python.exe");
+  const script = fileURLToPath(new URL("./refine-arms.py", import.meta.url));
+  reviewing = key;
+  try {
+    const child = spawn(
+      python,
+      [
+        "-B",
+        script,
+        key,
+        "--cache",
+        dir,
+        "--model",
+        join(arms, "end2end.onnx"),
+        "--segment",
+        join(root, "u2netp.onnx"),
+        "--reuse",
+      ],
+      { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }
+    );
+    const cancel = () => child.kill();
+    res.once("close", cancel);
+    const timer = setTimeout(cancel, 3600000);
+    try {
+      const lines = createInterface({ input: child.stdout });
+      lines.on("line", (line) => {
+        if (!res.destroyed && /^\d+ \d+$/.test(line)) {
+          const [frame, total] = line.split(" ").map(Number);
+          send({ frame, total });
+        }
+      });
+      const code = await new Promise((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", resolve);
+      });
+      if (code !== 0) reject("RTMW 复核失败，请检查主机模型和视频");
+    } finally {
+      clearTimeout(timer);
+      res.off("close", cancel);
+    }
+  } finally {
+    reviewing = undefined;
+  }
+}
 let downloading = false;
 const saving = new Set();
 export async function bili(path, req, res, local = !req.headers["x-lab-lan"]) {
@@ -416,9 +467,18 @@ export async function bili(path, req, res, local = !req.headers["x-lab-lan"]) {
       }
     }
     const [, key, kind, extra] = path.split("/");
-    if (extra !== undefined || !keyPattern.test(key) || !["video", "track"].includes(kind))
+    if (extra !== undefined || !keyPattern.test(key) || !["video", "track", "arms"].includes(kind))
       return res.writeHead(404).end();
     const item = await info(key);
+    if (kind === "arms") {
+      if (!post) return res.writeHead(405).end();
+      await body(req, 512);
+      if (!item.track) reject("请先完成身体识别");
+      res.setHeader("Content-Type", "application/x-ndjson");
+      await reviewVideo(key, res, send);
+      if (!res.destroyed) send({ item: { done: true } });
+      return res.end();
+    }
     if (!post) {
       const file = kind === "video" ? movie(key) : track(key);
       res.setHeader("Content-Length", (await stat(file)).size);
@@ -427,7 +487,7 @@ export async function bili(path, req, res, local = !req.headers["x-lab-lan"]) {
       await pipeline(createReadStream(file), res);
       return;
     }
-    if (kind !== "track" || saving.size) reject("暂时无法保存，请稍后重试");
+    if (kind !== "track" || saving.size || reviewing === key) reject("暂时无法保存，请稍后重试");
     saving.add(key);
     try {
       const { data, hands, faces, limit } = await body(req, 256 * mb);
