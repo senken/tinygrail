@@ -100,6 +100,14 @@
       <label title="仅适用于原图裁剪。降低手部检测和存在置信度阈值，可能增加误检"
         ><input type="checkbox" id="sensitive" checked />手部高灵敏度</label
       >
+      <label
+        >手指补全<select id="handMode">
+          <option value="both">光流＋姿态先验</option>
+          <option value="flow">仅光流</option>
+          <option value="prior">仅姿态先验</option>
+          <option value="base">原拟合</option>
+        </select></label
+      >
       <label><input id="hands" checked type="checkbox" />手指</label
       ><label><input id="face" checked type="checkbox" />面部</label>
       <label><input id="compare" type="checkbox" checked />离线对照</label>
@@ -160,10 +168,31 @@
     </div>
     <p id="device"></p>
     <section id="metrics"></section>
+    <div
+      id="handPanel"
+      style="border-radius: 10px; background: #13253d; padding: 10px 14px; margin-top: 12px"
+    >
+      <div class="line">
+        <b>手指动作 · 最近 8 秒</b><small>曲线为平均指关节转角　｜　色带为求解来源</small>
+      </div>
+      <canvas
+        id="fingerChart"
+        style="width: 100%; height: 108px; display: block"
+        aria-label="左右手指关节转角和求解来源"
+      ></canvas>
+      <div id="handInfo" class="line"></div>
+    </div>
     <p id="rates"></p>
     <p id="detail">实时端只读取已播放的画面。离线角色按同一视频时间戳对照，不参与实时求解。</p>
     <details>
       <summary>指标口径与限制</summary>
+      <p>
+        每次全身求解按左右手分别记一次。实测表示当时已经收到该帧手部结果。光流可使用上一帧的短时跟踪，先验根据历史弯曲和腕指距离估计，过渡表示邻帧仍有影响，回退表示放松。即时模式中手部结果往往晚于全身求解到达，因此实测次数可为零，晚到的检测仍用于后续跟踪。增加动作缓冲可利用已经收到的后一帧。
+      </p>
+      <p>
+        指关节偏差仅对照离线检测到该手的帧，取该手 15
+        个关节局部旋转的平均角度差。速度按相邻求解的角度变化除以视频时间差统计，包含回退，不能单独作为流畅度评分。光流耗时为跟踪线程本帧读图和跟踪耗时，不含迟到检测触发的回溯。
+      </p>
       <p>
         帧率按本段播放的实际耗时计算。输入取浏览器提交的视频帧数，识别统计已完成的推理，角色统计实际绘制提交次数，含插值和预测帧。60
         fps

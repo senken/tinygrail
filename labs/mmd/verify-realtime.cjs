@@ -73,7 +73,7 @@ const assert = require("node:assert/strict");
         Object.fromEntries(
           [
             ...document.querySelectorAll(
-              "#metrics strong,#status,#period,#detail,#rates,#liveTime,#refTime"
+              "#metrics strong,#status,#period,#detail,#handInfo,#rates,#liveTime,#refTime"
             ),
           ].map((e) => [e.id, e.innerText])
         )
@@ -95,6 +95,12 @@ const assert = require("node:assert/strict");
       }
       if (label === "compare" && !process.argv.includes("--single"))
         assert.ok(Number.isFinite(+stats["m-angle"]) && Number.isFinite(+stats["m-distance"]));
+      if (["base", "flow", "prior", "both"].includes(label)) {
+        assert.ok(Number.isFinite(+stats["m-fingerStep"]) && +stats["m-fingerRef"] > 0);
+        if (["both", "flow"].includes(label))
+          assert.ok(+stats["m-flowCost"] > 0 && +stats["m-flowShare"] > 0);
+        else assert.equal(+stats["m-flowShare"], 0);
+      }
       assert.ok(+stats["m-draw"] > 0 && +stats["m-latency"] > 0);
       assert.equal(await p.locator("#status.error").count(), 0);
     };
@@ -113,7 +119,13 @@ const assert = require("node:assert/strict");
       await p.check("#sensitive");
       await ready();
     }
-    await play("compare");
+    if (process.argv.includes("--buffered")) await p.selectOption("#delay", "160");
+    if (process.argv.includes("--flow")) {
+      for (const mode of ["base", "flow", "prior", "both"]) {
+        await p.selectOption("#handMode", mode);
+        await play(mode);
+      }
+    } else await play("compare");
     if (process.argv.includes("--modes")) {
       for (const mode of ["raw", "smooth", "predict"]) {
         await p.selectOption("#motion", mode);

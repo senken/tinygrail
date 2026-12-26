@@ -43,6 +43,12 @@ const metrics = {
   input: "输入 fps",
   detect: "识别 fps",
   draw: "角色绘制 fps",
+  flowCost: "光流 ms",
+  fingerStep: "指关节速度 P95 °/s",
+  fingerError: "指关节偏差 °",
+  fingerMove: "平均指关节速度 °/s",
+  fingerRef: "参考手次",
+  flowShare: "光流占比 %",
   handsRateHit: "手部命中 %",
   bothRateHit: "双手命中 %",
   faceRateHit: "面部命中 %",
@@ -89,7 +95,155 @@ function original() {
 let pending,
   session = 0;
 let stats, started, elapsed, lastPresented;
+let flowThread,
+  flowBusy = false,
+  flowCanvas;
+function trackFlow(row, image) {
+  if (flowBusy || !row.flow) return;
+  if (!flowThread) {
+    flowThread = new Worker(new URL("./realtime-flow-worker.mjs", import.meta.url), {
+      type: "module",
+    });
+    flowThread.onmessage = ({ data }) => {
+      flowBusy = false;
+      if (data.epoch !== epoch || data.session !== session) return;
+      const r = history.find((f) => f.time === data.time);
+      if (r) r.frame.flow = data.states;
+      if (data.measure) add("flowCost", data.ms);
+    };
+    flowThread.onerror = (e) => {
+      flowThread.terminate();
+      flowThread = null;
+      flowBusy = false;
+      fail(Error(e.message || "光流线程异常"));
+    };
+  }
+  flowBusy = true;
+  const { width, height } = image;
+  flowCanvas ??= new OffscreenCanvas(192, 96);
+  const tile = flowCanvas.getContext("2d", { alpha: false });
+  const span = height * 0.24;
+  for (const j of [0, 1]) {
+    const p = row.frame.body[16 - j];
+    tile.drawImage(
+      image,
+      p[0] * width - span / 2,
+      p[1] * height - span / 2,
+      span,
+      span,
+      j * 96,
+      0,
+      96,
+      96
+    );
+  }
+  const pixels = flowCanvas.transferToImageBitmap();
+  flowThread.postMessage(
+    {
+      time: row.time,
+      epoch,
+      session,
+      width,
+      height,
+      measure: row.measure,
+      image: pixels,
+      body: row.frame.body,
+    },
+    [pixels]
+  );
+}
+let lastFinger;
+const colors = {
+  实测: "#63edc7",
+  光流: "#55bcff",
+  插值: "#bcabff",
+  先验: "#ffbf64",
+  过渡: "#9eb2c8",
+  回退: "#51667e",
+};
+function handChart() {
+  $("handPanel").hidden = !$("hands").checked;
+  if ($("handPanel").hidden) return;
+  $("handInfo").replaceChildren(
+    ...Object.entries(colors).map(([key, color]) => {
+      const el = document.createElement("span");
+      el.style.color = color;
+      el.textContent = "■ " + key + " " + (stats.handCounts?.[key] ?? 0);
+      return el;
+    })
+  );
+  const canvas = $("fingerChart"),
+    w = canvas.clientWidth;
+  if (!w) return;
+  canvas.width = w * 2;
+  canvas.height = 216;
+  const c = canvas.getContext("2d");
+  c.scale(2, 2);
+  c.font = "12px sans-serif";
+  const series = stats.series ?? [],
+    end = series.at(-1)?.time ?? 0;
+  for (const j of [0, 1]) {
+    const y = j * 52 + 39;
+    c.fillStyle = "#c7d8e8";
+    c.fillText(j ? "左手" : "右手", 0, y - 10);
+    c.fillStyle = "#263c58";
+    c.fillRect(37, y, w - 37, 1);
+    c.strokeStyle = "#bbdfff";
+    c.lineWidth = 1.5;
+    c.beginPath();
+    let prev;
+    for (const row of series) {
+      const x = w + ((row.time - end) * (w - 37)) / 8;
+      const v = row.values[j];
+      if (!v) continue;
+      const level = y - Math.min(34, v.angle * 0.65);
+      if (prev && row.time - prev.time < 0.18) {
+        c.fillStyle = colors[prev.kind];
+        c.fillRect(prev.x, y + 4, x - prev.x + 0.5, 5);
+        c.lineTo(x, level);
+      } else c.moveTo(x, level);
+      prev = { x, time: row.time, kind: v.kind };
+    }
+    c.stroke();
+  }
+}
+function handStats(sample, target) {
+  const t = target.time;
+  const counts = (stats.handCounts ??= {});
+  const series = (stats.series ??= []),
+    entry = { time: t, values: [] };
+  series.push(entry);
+  while (series.length && t - series[0].time > 8) series.shift();
+  const rates = (stats.speeds ??= []);
+  const ref =
+    $("compare").checked && offline && t < offline.data.duration
+      ? offline.track.sample(Math.round(t * offline.data.fps) / offline.data.fps).frame
+      : null;
+  sample.sides.forEach(({ name }, j) => {
+    const kind = sample.frame.handStatus[j];
+    counts[kind] = (counts[kind] ?? 0) + 1;
+    const ids = Object.keys(sample.q).filter((k) => k.startsWith(name) && k.includes("指"));
+    if (!ids.length) return;
+    entry.values.push({
+      kind,
+      angle:
+        (ids.reduce((s, id) => s + 2 * Math.acos(Math.min(1, Math.abs(sample.q[id].w))), 0) * 180) /
+        Math.PI /
+        ids.length,
+    });
+    const diff = (q) =>
+      ((ids.reduce((sum, k) => sum + sample.q[k].angleTo(q[k]), 0) / ids.length) * 180) / Math.PI;
+    if (lastFinger && t > lastFinger.time && t - lastFinger.time < 0.18) {
+      const speed = diff(lastFinger.q) / (t - lastFinger.time);
+      rates.push(speed);
+      add("fingerMove", speed);
+    }
+    if (ref?.handStatus[j] === "实测") add("fingerError", diff(ref.q));
+  });
+  lastFinger = { time: t, q: sample.q };
+}
 function reset() {
+  lastFinger = null;
   session++;
   lastDraw = undefined;
   pending?.source?.close();
@@ -111,6 +265,13 @@ function report() {
   const mean = (k) => stats.sums[k] / stats.counts[k];
   const times = stats.latencies.slice().sort((a, b) => a - b);
   const readings = {
+    fingerStep: stats.speeds?.slice().sort((a, b) => a - b)[
+      Math.ceil(stats.speeds.length * 0.95) - 1
+    ],
+    fingerRef: stats.counts.fingerError ?? 0,
+    flowShare:
+      (100 * (stats.handCounts?.["光流"] ?? 0)) /
+      Object.values(stats.handCounts ?? {}).reduce((a, b) => a + b, 0),
     raf: (stats.callbacks ?? 0) / sec,
     input: stats.input / sec,
     detect: stats.detect / sec,
@@ -133,6 +294,7 @@ function report() {
   for (const k of Object.keys(metrics)) $("m-" + k).textContent = fmt(readings[k] ?? mean(k));
   $("period").textContent =
     sec.toFixed(1) + " 秒 · " + stats.draw + " / " + stats.detect + " 次绘制 / 身体识别";
+  handChart();
   $("rates").textContent =
     ($("adaptive").checked ? "动态" : "固定") +
     "目标 fps　" +
@@ -368,6 +530,8 @@ function solve(row, refresh = false) {
   const data = {
     width: rect[2],
     height: rect[3],
+    times: history.map((r) => r.time),
+    handMode: $("handMode").value,
     frames: history.map((r) => r.frame),
     fps,
     duration: history.length / fps,
@@ -378,12 +542,33 @@ function solve(row, refresh = false) {
     digits: $("hands").checked,
   });
   const sample = track.sample(index / fps);
+  // Ease into late detections and limit per-bone jumps on reacquisition.
+  if (
+    data.handMode !== "base" &&
+    current &&
+    target.time > current.row.time &&
+    target.time - current.row.time < 0.2
+  ) {
+    const dt = target.time - current.row.time;
+    for (const [id, q] of Object.entries(sample.q))
+      if (id.includes("指")) {
+        const prev = current.sample.q[id];
+        const gain = Math.min(
+          1 - Math.exp(-dt / 0.068),
+          (dt * 3.0) / Math.max(0.001, q.angleTo(prev))
+        );
+        q.slerp(prev, 1 - gain);
+      }
+  }
   const eyeIndex = history.findLastIndex(
     (r, i) => i <= index && r.frame.eyes && target.time - r.time < 0.14
   );
   const blink = $("face").checked && eyeIndex >= 0 ? fitBlinks(data).track[eyeIndex] : null;
   lastOutput = target.time;
-  if (row.measure && !refresh) add("ik", clock() - start);
+  if (row.measure && !refresh) {
+    add("ik", clock() - start);
+    if (target.measure && $("hands").checked) handStats(sample, target);
+  }
   previous = refresh ? previous : current;
   current = { row: target, sample, blink, received: clock() };
   if (!video.paused && $("motion").value !== "raw") return;
@@ -411,7 +596,16 @@ function submit(time, measure, start) {
   if (measure) add("copy", clock() - before);
   pending?.image.close();
   pending?.source?.close();
-  pending = { time, epoch, session, measure, start, image, source };
+  pending = {
+    time,
+    epoch,
+    session,
+    measure,
+    start,
+    image,
+    source,
+    flow: $("hands").checked && ["flow", "both"].includes($("handMode").value),
+  };
   dispatch();
 }
 function dispatch() {
@@ -521,6 +715,14 @@ async function launch(kind, delegate) {
         if (kind !== "body") {
           const target = history.find((r) => r.time === data.time);
           if (target) Object.assign(target.frame, data.patch);
+          if (target?.flow && data.patch.palms?.length)
+            flowThread?.postMessage({
+              seed: true,
+              epoch,
+              session,
+              time: data.time,
+              palms: data.patch.palms,
+            });
           if (data.measure) {
             add(kind, clock() - data.start);
             if (data.patch.palms?.length === 2) add("bothHit", 1);
@@ -538,6 +740,7 @@ async function launch(kind, delegate) {
           if (row.frame.body) {
             solve(row);
             details(row, image, source);
+            trackFlow(row, image);
             status(
               video.ended ? "播放结束" : video.paused ? "已暂停 · 可拖动进度条" : "实时识别中"
             );
@@ -719,6 +922,7 @@ async function configure(load, init) {
   pause();
   ready = false;
   resetTrack();
+  $("handMode").disabled = !$("hands").checked;
   $("sensitive").disabled = $("detailSource").value === "scaled" || !$("hands").checked;
   $("player").disabled = $("tools").disabled = true;
   status("加载识别器与视频…");
@@ -806,7 +1010,7 @@ async function main() {
     if (ready && video.paused) preview();
   };
   $("sound").onchange = () => (video.muted = !$("sound").checked);
-  for (const id of ["adaptive", "bodyRate", "handsRate", "faceRate"])
+  for (const id of ["handMode", "adaptive", "bodyRate", "handsRate", "faceRate"])
     $(id).onchange = () => {
       resetTrack();
       if (video.paused) preview();

@@ -97,7 +97,39 @@ function handRig(joints, side, binding) {
     });
     return { q, rotation };
   }
-  return { pose, open, distal };
+  // Soft flexion prior. A detected finger's bend sets its preference; the
+  // middle and ring fingers share evidence with their neighbouring digits.
+  function prior(last, body, j, aspect) {
+    const wrist = body[16 - j];
+    const reach = (k) => Math.hypot((body[k][0] - wrist[0]) * aspect, body[k][1] - wrist[1]);
+    const torso = Math.max(
+      0.1,
+      Math.hypot((body[11][0] - body[23][0]) * aspect, body[11][1] - body[23][1])
+    );
+    const axis = toInput(new Q().setFromAxisAngle(across, -side.s)).normalize();
+    const q = {};
+    const bends = fingers.map(({ ids }) => last.q[ids[1]].angleTo(new Q()));
+    const mean = (bends[2] + bends[3] + bends[4]) / 3;
+    for (const [i, { ids }] of fingers.entries()) {
+      if (!i) {
+        for (const id of ids) q[id] = last.q[id].clone().slerp(open[id], 0.32);
+        continue;
+      }
+      const k = (i < 3 ? 20 : 18) - j;
+      const curled = clamp((0.23 - reach(k) / torso) * 4, 0, 1);
+      const hint = body[k][3] > 0.6 && wrist[3] > 0.6 ? 0.15 : 0;
+      const bend = clamp(
+        (i === 1 ? bends[i] : 0.74 * bends[i] + 0.26 * mean) * (1 - hint) + hint * curled,
+        0.05,
+        1.42
+      );
+      q[ids[0]] = last.q[ids[0]].clone().slerp(open[ids[0]], 0.15);
+      q[ids[1]] = new Q().slerp(axis, bend);
+      q[ids[2]] = new Q().slerp(axis, bend * 0.66);
+    }
+    return q;
+  }
+  return { pose, open, distal, prior };
 }
 
 // Only bridge short gaps with measured endpoints. Across prolonged
@@ -109,7 +141,7 @@ export function fitHands(data, joints, binding, enabled) {
   const radius = Math.max(1, Math.round(data.fps * 0.08));
   const maxGap = Math.round(data.fps * 0.2);
   return joints.sides.map((side, j) => {
-    const { pose, open, distal } = handRig(joints, side, binding);
+    const { pose, open, distal, prior } = handRig(joints, side, binding);
     const valid = matches.map((pair) => pose(pair[j]));
     const raw = enabled ? valid : valid.map(() => null);
     const track = raw.slice();
@@ -127,6 +159,56 @@ export function fitHands(data, joints, binding, enabled) {
       }
       prev = i;
     });
+    if (enabled && data.handMode && data.handMode !== "base") {
+      const times = data.times;
+      const usePrior = data.handMode !== "flow";
+      let last = -1;
+      for (let i = 0; i < track.length; i++) {
+        if (raw[i]) {
+          last = i;
+          continue;
+        }
+        const body = data.frames[i].body;
+        if (!body) continue;
+        const field =
+          data.frames[i].flow?.[j] ??
+          (i > 0 && times[i] - times[i - 1] < 0.09 && body[16 - j][3] > 0.35
+            ? data.frames[i - 1].flow?.[j]
+            : null);
+        const traced =
+          field && data.handMode !== "prior" && (!raw[last] || field.seed >= times[last])
+            ? pose(field.points)
+            : null;
+        if (traced) {
+          const gain = clamp(0.35 + field.quality * 0.6, 0.35, 0.95);
+          const base = track[i] ?? raw[last];
+          if (base) {
+            for (const id in open) traced.q[id].slerp(base.q[id], 1 - gain);
+            traced.rotation.slerp(base.rotation, 1 - gain);
+          }
+          track[i] = { ...traced, source: "光流", trust: 0.6 + 0.4 * gain };
+        }
+        if (!usePrior || track[i] || last < 0) continue;
+        const age = times[i] - times[last];
+        if (age > 0.52 || body[16 - j][3] < 0.25) continue;
+        const h = raw[last];
+        const q = prior(h, body, j, data.width / data.height);
+        const next = raw.findIndex((p, k) => k > i && p && times[k] - times[last] < 0.48);
+        const t = next < 0 ? 0 : age / (times[next] - times[last]);
+        const rotation = h.rotation.clone();
+        if (next >= 0) rotation.slerp(raw[next].rotation, t);
+        for (const id in q) {
+          q[id].slerp(h.q[id], Math.max(0, 1 - age / 0.2));
+          if (next >= 0) q[id].slerp(raw[next].q[id], t);
+        }
+        track[i] = {
+          q,
+          rotation,
+          source: next < 0 ? "先验" : "插值",
+          trust: next < 0 ? clamp((0.52 - age) / 0.35, 0, 1) : 0.9,
+        };
+      }
+    }
     return track.map((pose, i) => {
       const q = {},
         rotation = new Q();
@@ -138,9 +220,11 @@ export function fitHands(data, joints, binding, enabled) {
         total += w;
         const h = track[k];
         if (!h) continue;
-        weight += w;
-        rotation.slerp(h.rotation, w / weight);
-        for (const id in q) q[id].slerp(h.q[id], w / weight);
+        const strength = w * (h.trust ?? 1);
+        if (!strength) continue;
+        weight += strength;
+        rotation.slerp(h.rotation, strength / weight);
+        for (const id in q) q[id].slerp(h.q[id], strength / weight);
       }
       const gain = weight / total;
       for (const id in q) q[id].slerp(open[id], 1 - gain);
@@ -150,7 +234,7 @@ export function fitHands(data, joints, binding, enabled) {
         distal,
         measured: valid[i] ? matches[i][j] : null,
         weight: gain,
-        status: raw[i] ? "实测" : pose ? "插值" : gain ? "过渡" : "回退",
+        status: raw[i] ? "实测" : pose ? (pose.source ?? "插值") : gain ? "过渡" : "回退",
       };
     });
   });
