@@ -1,4 +1,4 @@
-// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow] [--auto-arms] [--legs] [--power] [--project] [--device] [--discrete]
+// Usage: node verify-mocap.cjs [lab origin] [optional short uncropped test video] [--hd] [--full] [--4k] [--bili-cache] [--fast-clip] [--mang] [--snow] [--auto-arms] [--legs] [--power] [--project] [--temporal] [--device] [--discrete]
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:4178").origin;
@@ -20,7 +20,7 @@ async function verify(p) {
         .replace(/if\s*\(rounds\s*&&/, process.argv.includes("--project") ? "if (true &&" : "$&")
         .replace(
           "function stop() {",
-          "window.rawCapture = () => data;window.media = () => [video, intro]; function stop() {"
+          "window.getReview=()=>review.lower;window.rawCapture = () => data;window.media = () => [video, intro]; function stop() {"
         )
         .replace(
           "view.mount(root",
@@ -120,6 +120,9 @@ async function verify(p) {
     const { cameraAngles } = await import("/gene/study/mocap-head.js");
     const wrists = [];
     const tips = [];
+    const { rows, lower, width, height } = window.getReview();
+    const aspect = width / height;
+    const metrics = [[], [], []];
     const all = frames.map((f, i) => {
       wrists[i] = [];
       tips[i] = [];
@@ -136,6 +139,23 @@ async function verify(p) {
           .sub(a.knee)
           .applyQuaternion(q.multiply(f.q[a.name + "ひざ"]))
           .add(knee);
+        const r = rows[i],
+          l = lower[i],
+          s = 1 - j,
+          base = l[8 - s],
+          p = l[7 + s],
+          span = Math.max(p[1], base[1]) - (r[6][1] + r[7][1]) / 2;
+        if (!f.turn && p[2] > 2 && base[2] > 2.7 && span > 0.15 && base[1] - p[1] > span * 0.17) {
+          const len = a.hip.distanceTo(a.knee) + a.knee.distanceTo(a.ankle);
+          metrics[1].push([
+            i,
+            j,
+            Math.hypot(
+              (ankle.x - hip.x) / len - ((p[0] - r[6 + s][0]) * aspect) / span,
+              (ankle.y - a.ankle.y) / len - (base[1] - p[1]) / span
+            ),
+          ]);
+        }
         q.multiply(f.q[a.name + "足首"]);
         tips[i][j] = shoePoints(joints, j)[1].applyQuaternion(q).add(ankle).setY(0);
         return Math.min(...shoePoints(joints, j).map((p) => p.applyQuaternion(q).y + ankle.y));
@@ -157,6 +177,44 @@ async function verify(p) {
             .add(a.wrist.clone().sub(a.elbow).applyQuaternion(pose.fore))
             .applyQuaternion(f.q.上半身)
             .applyQuaternion(f.rotation);
+          const r = rows[i],
+            s = 1 - j,
+            w = r[4 + s],
+            sh = r[s],
+            torso = (r[6][1] + r[7][1] - r[0][1] - r[1][1]) / 2;
+          const dx = (w[0] - sh[0]) * aspect,
+            dy = sh[1] - w[1],
+            d = Math.hypot(dx, dy);
+          const before = rows[Math.max(0, i - 1)][4 + s],
+            after = rows[Math.min(rows.length - 1, i + 1)][4 + s];
+          const speed = Math.hypot((after[0] - before[0]) * aspect, after[1] - before[1]) / torso;
+          if (
+            !f.turn &&
+            w[2] > 2 &&
+            sh[2] > 2 &&
+            torso > 0.09 &&
+            d > torso * 0.86 &&
+            speed > 0.13 &&
+            speed < 0.8
+          ) {
+            const len = a.arm.distanceTo(a.elbow) + a.elbow.distanceTo(a.wrist),
+              scale = Math.min(0.82 / torso, 1 / d);
+            metrics[0].push([i, j, Math.hypot(v.x / len - dx * scale, v.y / len - dy * scale)]);
+          }
+          if (j === 0 && f.turn?.weight > 0.45 && torso > 0.1 && Math.min(r[0][2], r[1][2]) > 2) {
+            const x = a.arm
+              .clone()
+              .set(1, 0, 0)
+              .applyQuaternion(f.q.上半身)
+              .applyQuaternion(f.rotation).x;
+            metrics[2].push([
+              i,
+              j,
+              Math.abs(
+                x - Math.max(-1, Math.min(1, ((r[0][0] - r[1][0]) * aspect) / torso / 0.51))
+              ),
+            ]);
+          }
           wrists[i][j] = v;
           return Math.round(v.y);
         }),
@@ -167,6 +225,8 @@ async function verify(p) {
         .slice(start + 1, end + 1)
         .reduce((v, a) => v + ((a[3] - all[a[0] - 1][3] + 540) % 360) - 180, 0);
     return {
+      samples: metrics,
+      metrics: metrics.map((m) => [m.length, (100 * m.reduce((s, a) => s + a[2], 0)) / m.length]),
       wristBursts: wrists
         .slice(1)
         .reduce(
@@ -198,19 +258,25 @@ async function verify(p) {
       ),
     };
   }
+  const temporal = process.argv.includes("--temporal");
   const project = process.argv.includes("--project");
-  const power = project || process.argv.includes("--power");
+  const power = temporal || project || process.argv.includes("--power");
   if (power || process.argv.includes("--legs")) {
     await p.selectOption("#videoLibrary", "BV149CjzpEih-1-q64");
     await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
-    if (project) assert.equal(await p.inputValue("#rounds"), "6");
+    if (temporal) {
+      assert.ok(await p.isVisible("#temporal"));
+      await p.check("#temporal");
+    }
+    if (project || temporal) assert.equal(await p.inputValue("#rounds"), "6");
     await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
     const stats = {};
     const audits = {};
     let sample = [];
     for (const mode of ["new", "old"]) {
       if (mode === "old") {
-        if (project) await p.selectOption("#rounds", "0");
+        if (temporal) await p.uncheck("#temporal");
+        else if (project) await p.selectOption("#rounds", "0");
         else await p.uncheck(power ? "#power" : "#legFusion");
         await p.waitForSelector("#biliRun:enabled", { timeout: 120000 });
       }
@@ -243,12 +309,15 @@ async function verify(p) {
         console.log(top.map((e) => e.i + " " + e.label));
       }
       stats[mode] = await p.evaluate(report);
-      console.log(mode, stats[mode], errors);
-      for (const i of project
-        ? [144, 2676, 2759, 1532, ...sample]
-        : power
-          ? [144, 888, 913, 1404, 1717, 2676, 2712, 2987, 3245, 3536, 3931, 4003]
-          : [1200, 1290, 1565, 1951, 2092, 2164, 2602, 2646, 2951, 3573, 3615, 3750]) {
+      const { samples, ...summary } = stats[mode];
+      console.log(mode, summary, errors);
+      for (const i of temporal
+        ? [776, 778, 779, 2049, 2676, 2757, 2277, 914, 2079, 2236, 3558, 2602]
+        : project
+          ? [144, 2676, 2759, 1532, ...sample]
+          : power
+            ? [144, 888, 913, 1404, 1717, 2676, 2712, 2987, 3245, 3536, 3931, 4003]
+            : [1200, 1290, 1565, 1951, 2092, 2164, 2602, 2646, 2951, 3573, 3615, 3750]) {
         await p.locator("#seek").evaluate((el, i) => {
           el.value = i / 29.997 + 0.003;
           el.dispatchEvent(new Event("input"));
@@ -257,7 +326,7 @@ async function verify(p) {
         await p.locator("#panes").screenshot({
           path:
             process.env.TEMP +
-            (project ? "/project-" : power ? "/power-" : "/legs-") +
+            (temporal ? "/temporal-" : project ? "/project-" : power ? "/power-" : "/legs-") +
             mode +
             i +
             ".png",
@@ -269,6 +338,28 @@ async function verify(p) {
     assert.ok(stats.new.turn.slice(1).every((a) => Math.abs(a) > 115));
     assert.ok(stats.new.real.every((y) => y > 5));
     assert.ok(Math.abs(stats.new.revolution) > 290);
+    if (temporal) {
+      assert.deepEqual(stats.new.toeSlip, stats.old.toeSlip);
+      assert.deepEqual(stats.new.real, stats.old.real);
+      assert.ok(stats.new.wristBursts <= stats.old.wristBursts);
+      assert.ok(stats.new.kick[3] > stats.old.kick[3]);
+      assert.ok(Math.abs(stats.new.revolution - stats.old.revolution) < 5);
+      for (const [k, list] of stats.old.samples.entries()) {
+        // Compare identical frame/side pairs, independent of the solver's own
+        // changing set of reprojection candidates.
+        assert.ok(list.length > 300);
+        assert.deepEqual(
+          stats.new.samples[k].map((v) => v.slice(0, 2)),
+          list.map((v) => v.slice(0, 2))
+        );
+        assert.ok(stats.new.metrics[k][1] < stats.old.metrics[k][1]);
+        const diff = list
+          .map(([i, j, v], n) => [i, j, Math.round((v - stats.new.samples[k][n][2]) * 100)])
+          .sort((a, b) => b[2] - a[2]);
+        console.log(k, diff.slice(0, 5), diff.slice(-3));
+      }
+      return;
+    }
     if (project) {
       const { history, parts, count, final } = audits.new;
       assert.ok(count === audits.old.count && count > 1500);

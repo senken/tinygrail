@@ -1,3 +1,4 @@
+import { steerChest, guideLimbs } from "./mocap-temporal.js";
 import { reproject } from "./mocap-project.js";
 import { prepareKick } from "./mocap-dynamics.js";
 import { orient, ground, stabilizeFeet, swingLeg } from "./mocap-lower.js";
@@ -384,6 +385,7 @@ function* solveCapture(data, params, binding, options, surface) {
       : options.liveOrigin * data.width * frames[0].pixelScale;
   // Regularize torso axes separately. A short profile view can make
   // the projected shoulder span vanish even with high landmark confidence.
+  if (options.temporal) steerChest(frames, options.temporal);
   const axes = frames.map(({ points: p }) =>
     delta(p[24], p[23]).lerp(delta(p[12], p[11]).multiplyScalar(0.62), 0.43)
   );
@@ -597,6 +599,7 @@ function* solveCapture(data, params, binding, options, surface) {
         align(a.elbow, a.wrist, pose.fore, unit(elbow, wrist));
       })
     );
+    if (options.temporal) guideLimbs(frames, joints, options.temporal, solveLegs);
     if (options.projection)
       audit = yield* reproject(frames, joints, solveLegs, options.projection, data.fps);
   }

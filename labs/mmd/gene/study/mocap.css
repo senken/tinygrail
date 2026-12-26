@@ -211,6 +211,7 @@ output {
 label {
   white-space: nowrap;
 }
+#temporalOption[hidden],
 #projectOption[hidden],
 #projectSummary[hidden],
 #powerOption[hidden],

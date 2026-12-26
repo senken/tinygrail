@@ -778,7 +778,7 @@ async function start() {
       target.value = "";
     }
   };
-  $("rounds").onchange = () => refit();
+  $("temporal").onchange = $("rounds").onchange = () => refit();
   async function refit() {
     updateSwing();
     $("roll").disabled = !$("lock").checked;
@@ -788,6 +788,14 @@ async function start() {
     $("projectSummary").hidden = true;
     const config = options();
     const rounds = +$("rounds").value;
+    if (!$("temporalOption").hidden && $("temporal").checked)
+      config.temporal = {
+        ...review.lower,
+        fps: data.fps,
+        width: data.width,
+        height: data.height,
+        hands: config.fast && $("armFusion").checked,
+      };
     if (rounds && !$("projectOption").hidden)
       config.projection = {
         ...review.lower,
@@ -1020,6 +1028,7 @@ async function start() {
   function previewVideo(next, name, crop) {
     replaceVideo(next);
     $("projectSummary").hidden =
+      $("temporalOption").hidden =
       $("projectOption").hidden =
       $("powerOption").hidden =
       $("legOption").hidden =
@@ -1085,6 +1094,7 @@ async function start() {
     const use = review?.lower && $("legFusion").checked;
     $("powerOption").hidden = !use || !$("joint").checked;
     $("projectOption").hidden = $("powerOption").hidden || !$("power").checked;
+    $("temporalOption").hidden = $("projectOption").hidden || !review?.lower?.videoPose3D;
     if (!use) return raw;
     const legs = lowerTrack(raw, review.lower);
     return $("power").checked && $("joint").checked

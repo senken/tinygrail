@@ -52,6 +52,9 @@ def main():
             if len(old.get("lower", [])) == len(data["frames"]):
                 cached = old["rows"]
                 lower = old["lower"]
+                # Lifted poses depend on these exact two cached COCO tracks.
+                if len(old.get("videoPose3D", [])) == len(cached):
+                    record["videoPose3D"] = old["videoPose3D"]
             elif len(old.get("motion", [])) == len(data["frames"]):
                 record["motion"] = old["motion"]
     if not cached:

@@ -266,6 +266,18 @@ export async function armReview(key, data, signal) {
       )
     )
       return;
+    const poses = result.videoPose3D;
+    if (
+      !Array.isArray(poses) ||
+      poses.length !== data.frames.length ||
+      !poses.every(
+        (row) =>
+          Array.isArray(row) &&
+          row.length === 17 &&
+          row.every((v) => Array.isArray(v) && v.length === 4 && v.every(Number.isFinite))
+      )
+    )
+      delete result.videoPose3D;
     const dual = fuseArms(data, result.rows);
     if (
       result.lower?.length === data.frames.length &&
