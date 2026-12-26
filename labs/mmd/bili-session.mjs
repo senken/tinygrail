@@ -1,8 +1,8 @@
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 
-// Only the loopback lab can start or finish an interactive sign-in. Never
-// send login responses, account identifiers or cookies to the page or CDN.
+// All paired clients share the host's in-memory session. Never send
+// account identifiers or cookies to the page or CDN.
 let timer,
   pending,
   session,
@@ -27,6 +27,9 @@ export async function login(action, dir, headers) {
     return { response, data: result.data };
   }
   if (action === "start") {
+    if (memberHeaders().Cookie) return { connected: true };
+    if (pending && pending.end > Date.now()) return { image: pending.image };
+    const previous = pending;
     const { qrcode } = await import(pathToFileURL(join(dir, "tools", "qrcode.mjs")).href).catch(
       () => {
         throw Error("请先运行 node setup-bili.mjs");
@@ -39,13 +42,17 @@ export async function login(action, dir, headers) {
     const qr = qrcode(0, "M");
     qr.addData(url.href);
     qr.make();
-    pending = { id: data.qrcode_key, end: Date.now() + 180000 };
-    return { image: qr.createDataURL(5) };
+    if (memberHeaders().Cookie) return { connected: true };
+    if (previous !== pending) throw Error("其他设备正在扫码，请稍后重试");
+    pending = { id: data.qrcode_key, end: Date.now() + 180000, image: qr.createDataURL(5) };
+    return { image: pending.image };
   }
+  if (action === "poll" && memberHeaders().Cookie) return { connected: true };
   if (action !== "poll" || !pending || Date.now() > pending.end)
     throw Error("二维码已过期，请重新扫码");
   const attempt = pending;
   const { data, response } = await get("poll?qrcode_key=" + encodeURIComponent(attempt.id));
+  if (memberHeaders().Cookie) return { connected: true };
   if (attempt !== pending) throw Error("登录已取消");
   if (data.code === 86101 || data.code === 86090) return { confirm: data.code === 86090 };
   pending = null;

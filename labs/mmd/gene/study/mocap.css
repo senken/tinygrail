@@ -74,6 +74,33 @@ button.primary {
 .file:focus-within {
   outline: 2px solid #49cfbf;
 }
+#accessInput,
+#cacheTarget {
+  width: 100%;
+  box-sizing: border-box;
+}
+#accessInput {
+  padding: 10px;
+  border-radius: 7px;
+  background: #101a2b;
+  color: white;
+  border: 1px solid #647899;
+  text-align: center;
+  font: 18px monospace;
+}
+#cacheDelete {
+  background: #912e43;
+  color: white;
+}
+#cacheDetails {
+  overflow-wrap: anywhere;
+  color: white;
+}
+#labAccess[aria-pressed="true"] {
+  color: #74e2cf;
+}
+#cacheDialog,
+#accessDialog,
 #biliDialog {
   max-width: min(360px, 85vw);
   background: #192842;
@@ -83,6 +110,8 @@ button.primary {
   text-align: center;
   padding: 20px;
 }
+#cacheDialog::backdrop,
+#accessDialog::backdrop,
 #biliDialog::backdrop {
   background: #030814aa;
 }
@@ -182,7 +211,10 @@ output {
 label {
   white-space: nowrap;
 }
-#powerOption[hidden], #legOption[hidden], #armOption[hidden], #flowOption[hidden] {
+#powerOption[hidden],
+#legOption[hidden],
+#armOption[hidden],
+#flowOption[hidden] {
   display: none;
 }
 #tuning {

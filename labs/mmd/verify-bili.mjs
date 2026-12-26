@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, request } from "node:http";
@@ -29,7 +29,7 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
     )[0].q,
     120
   );
-  const id = "BV1KzUDzbEiu",
+  const id = "BV" + (await import("node:crypto")).randomBytes(5).toString("hex"),
     key = id + "-2-q64";
   await assert.rejects(parseLink("https://example.org/video/" + id));
   await assert.rejects(parseLink("https://www.bilibili.com/video/" + id + "/?p=0"));
@@ -38,7 +38,7 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
-  const call = (path, input, origin = "http://127.0.0.1:4178", lan = false) =>
+  const call = (path, input, origin = "http://127.0.0.1:4178", lan = false, access) =>
     new Promise((resolve, reject) => {
       const req = request(
         {
@@ -48,6 +48,7 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
           method: input ? "POST" : "GET",
           headers: {
             ...(lan ? { "x-lab-lan": "1" } : {}),
+            ...(access ? { "x-lab-access": access } : {}),
             host: "127.0.0.1:4178",
             origin,
             "content-type": "application/json",
@@ -70,8 +71,35 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
   });
   let downloads = 0,
     quality = 64;
-  t.mock.method(globalThis, "fetch", async (u) => {
+  const { code } = JSON.parse((await call("access", { action: "show" })).body);
+  assert.ok(code);
+  const remote = (path, body) => call(path, body, undefined, true, code);
+  assert.equal((await remote("access", { action: "show" })).status, 403);
+  const tools = join(root, "bili", "tools");
+  await mkdir(tools, { recursive: true });
+  await writeFile(
+    join(tools, "qrcode.mjs"),
+    'export function qrcode(){return {addData(){},make(){},createDataURL(){return "image"}}}'
+  );
+  let memberRequests = 0;
+  t.mock.method(globalThis, "fetch", async (u, options) => {
     const url = new URL(u);
+    if (url.hostname === "passport.bilibili.com") {
+      if (url.pathname.endsWith("/generate"))
+        return Response.json({
+          code: 0,
+          data: { url: "https://passport.bilibili.com/test", qrcode_key: "fixture" },
+        });
+      return Response.json(
+        { code: 0, data: { code: 0 } },
+        { headers: { "Set-Cookie": "SESSDATA=test; Path=/" } }
+      );
+    }
+    if (options.headers.Cookie) {
+      assert.equal(url.hostname, "api.bilibili.com");
+      assert.ok(url.pathname.endsWith("/playurl"));
+      memberRequests++;
+    }
     if (url.hostname === "b23.tv")
       return new Response(null, { status: 302, headers: { location: input.url } });
     if (url.hostname === "example.bilivideo.com") {
@@ -90,7 +118,21 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
     return Response.json({ code: 0, data });
   });
   assert.deepEqual(await parseLink("分享 https://b23.tv/abcdef"), { id, page: 2 });
-  for (let i = 0; i < 2; i++) assert.match((await call("import", input)).body, /"item"/);
+  assert.equal(JSON.parse((await remote("login", { action: "start" })).body).image, "image");
+  assert.deepEqual(JSON.parse((await remote("login", { action: "poll" })).body), {
+    connected: true,
+  });
+  assert.deepEqual(JSON.parse((await call("login", { action: "status" })).body), {
+    connected: true,
+  });
+  assert.match((await remote("import", input)).body, /"item"/);
+  assert.equal(memberRequests, 2);
+  await call("import", input, undefined, true);
+  assert.equal(memberRequests, 2);
+  await call("import", input);
+  assert.equal(memberRequests, 4);
+  await remote("login", { action: "forget" });
+  assert.equal(JSON.parse((await call("login", { action: "status" })).body).connected, false);
   assert.equal(downloads, 1);
   assert.equal((await call(key + "/video")).body, "video");
   assert.equal((await call(key + "/track", { data: {} })).status, 400);
@@ -134,4 +176,22 @@ test("Bilibili import restricts links, persists a video and reuses per-page resu
     400
   );
   assert.deepEqual(JSON.parse((await call(key + "/track")).body).data, data);
+  const target = key + "/delete",
+    args = { updated: list[0].updated };
+  assert.equal((await call(target, args, undefined, true)).status, 403);
+  assert.equal((await remote(target, { updated: args.updated - 1 })).status, 400);
+  assert.equal((await call(key + "/video")).body, "video");
+  const arms = new URL("./gene/mocap/" + key + ".arms.json", import.meta.url);
+  await writeFile(arms, "{}", { flag: "wx" });
+  t.after(() => rm(arms, { force: true }));
+  assert.equal((await remote(target, args)).status, 200);
+  for (const path of [
+    arms,
+    ...[".capture", ".mp4", ".json"].map((ext) => join(root, "bili", key + ext)),
+  ])
+    await assert.rejects(stat(path), { code: "ENOENT" });
+  assert.equal((await call(id + "-2-q120/video")).body, "video");
+  assert.equal(JSON.parse((await call("list")).body).length, 2);
+  await call("access", { action: "reset" });
+  assert.equal((await remote("login", { action: "status" })).status, 403);
 });

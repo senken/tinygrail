@@ -18,7 +18,8 @@
   />
   <main>
     <header>
-      <a href="gene/study/action.html">← 06　动作表情预设测试</a><a href="gene/study/realtime.html">实时动捕与对照 →</a>
+      <a href="gene/study/action.html">← 06　动作表情预设测试</a
+      ><a href="gene/study/realtime.html">实时动捕与对照 →</a>
     </header>
     <div class="row">
       <h1>视频动捕 <small>单人 · 全身 IK</small></h1>
@@ -63,15 +64,44 @@
         <option value="">视频缓存</option>
       </select>
       <button type="button" id="syncVideos" title="刷新视频列表">刷新列表</button>
+      <button id="manageCache" type="button">删除缓存</button>
+      <button id="labAccess" type="button">局域网访问码</button>
       <button id="reviewSaved" type="button" hidden>补算全身复核</button>
       <button id="biliLogin" type="button" hidden>B 站扫码登录</button>
     </form>
+    <dialog id="accessDialog">
+      <h2>局域网访问码</h2>
+      <p id="accessHelp"></p>
+      <form id="accessForm">
+        <input
+          id="accessInput"
+          type="password"
+          aria-label="局域网访问码"
+          autocomplete="off"
+          maxlength="32"
+          required
+        />
+        <p id="accessState" role="status"></p>
+        <button id="accessSubmit" class="primary">连接主机</button>
+        <button id="accessClose" type="button">关闭</button>
+      </form>
+    </dialog>
+    <dialog id="cacheDialog">
+      <h2>删除主机视频缓存</h2>
+      <select id="cacheTarget" aria-label="选择要删除的缓存"></select>
+      <p id="cacheDetails"></p>
+      <p>
+        将删除该画质的视频、识别和全身复核结果，所有设备都会受影响。其他画质和已另存的动作不受影响。删除后无法撤销。
+      </p>
+      <button type="button" id="cacheCancel" autofocus>取消</button>
+      <button type="button" id="cacheDelete">确认删除</button>
+    </dialog>
     <dialog id="biliDialog">
       <h2>B 站会员画质</h2>
       <p>请使用哔哩哔哩客户端扫码，在手机上核对并确认登录。</p>
       <img id="biliCode" hidden alt="B 站登录二维码" />
       <p id="biliState" role="status"></p>
-      <p>授权仅供本机请求视频，最多保留 8 小时。下载的缓存会与实验室局域网用户共享。</p>
+      <p>本机和已配对设备共享该账号的下载权限，最多 8 小时。下载缓存对实验室局域网用户可见。</p>
       <button id="biliClose">关闭</button>
     </dialog>
     <section class="bar">
@@ -106,7 +136,9 @@
       >帧/秒
       <label><input type="checkbox" id="faces" checked /> 面部局部识别（含眨眼）</label>
       <label><input type="checkbox" id="hands" checked /> 手部局部识别</label>
-      <label title="B 站视频识别完成后由主机运行，已有复核结果会自动复用"><input type="checkbox" id="autoArms" checked /> B 站自动全身复核</label>
+      <label title="B 站视频识别完成后由主机运行，已有复核结果会自动复用"
+        ><input type="checkbox" id="autoArms" checked /> B 站自动全身复核</label
+      >
       <button id="detect" disabled>重新识别</button><button id="cancel" hidden>取消</button>
       <small>本机识别 · 最长 15 分钟</small>
     </section>
@@ -222,12 +254,18 @@
           <option value="rightWrist">右手特写</option>
           <option value="leftWrist">左手特写</option>
         </select>
-        <label id="powerOption" hidden><input type="checkbox" id="power" checked /> 支撑脚与大幅动作</label>
-        <label id="legOption" hidden><input type="checkbox" id="legFusion" checked /> 腿部与转身复核</label>
+        <label id="powerOption" hidden
+          ><input type="checkbox" id="power" checked /> 支撑脚与大幅动作</label
+        >
+        <label id="legOption" hidden
+          ><input type="checkbox" id="legFusion" checked /> 腿部与转身复核</label
+        >
         <label id="armOption" hidden
           ><input type="checkbox" id="armFusion" checked /> RTMW 手臂复核</label
         >
-        <label id="flowOption" hidden><input type="checkbox" id="flowFusion" checked /> 分割与光流</label>
+        <label id="flowOption" hidden
+          ><input type="checkbox" id="flowFusion" checked /> 分割与光流</label
+        >
         <label><input type="checkbox" id="digits" checked /> 掌向与指节拟合</label>
         <label><input type="checkbox" id="contact" checked /> 扶腰与手部避碰</label>
         <label><input type="checkbox" id="garmentContact" checked /> 手臂与衣裙避碰</label>

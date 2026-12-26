@@ -4,6 +4,7 @@ import { armReview } from "./mocap-arms.js";
 import { readSample } from "./capture-sample.js";
 import {
   setupLogin,
+  setupDelete,
   qualityName,
   downloadVideo,
   runArmReview,
@@ -899,6 +900,20 @@ async function start() {
   const library = $("videoLibrary");
   setupLogin($, fail);
   const refreshLibrary = () => videoList(library, activeVideo?.key);
+  setupDelete(
+    $,
+    async (item) => {
+      if (activeVideo?.key === item.key) {
+        replaceVideo(null);
+        review = data = fit = blinks = null;
+        $("biliUrl").value = "";
+        await example();
+      }
+      await refreshLibrary();
+      message("已删除 " + qualityName(item.quality) + " 缓存 · " + item.title);
+    },
+    fail
+  );
   const defaultCredit = $("credit").href,
     defaultLabel = $("credit").textContent;
   function selectVideo(item) {

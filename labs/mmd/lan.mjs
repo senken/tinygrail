@@ -68,7 +68,7 @@ export function startLan(address) {
     if (
       req.method === "POST" &&
       !review &&
-      !/^\/bili\/(import|BV[0-9A-Za-z]{10}-[1-9]\d{0,3}(?:-q\d{1,3})?\/(?:track|arms))$/.test(
+      !/^\/bili\/(import|login|BV[0-9A-Za-z]{10}-[1-9]\d{0,3}(?:-q\d{1,3})?\/(?:track|arms|delete))$/.test(
         path
       ) &&
       !/^\/jobs\/(hy|sf)\/(5000|10000|25000|50000)$/.test(path)
@@ -79,6 +79,8 @@ export function startLan(address) {
     const headers = {};
     if (req.method === "POST") {
       headers["x-lab-lan"] = "1";
+      if (path.startsWith("/bili/") && req.headers["x-lab-access"])
+        headers["x-lab-access"] = req.headers["x-lab-access"];
       headers.origin = "http://127.0.0.1:4178";
       headers["content-type"] = req.headers["content-type"] || "";
     }

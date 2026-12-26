@@ -22,7 +22,7 @@ for (const address of ["127.0.0.1", ...process.argv.slice(armsOnly ? 3 : 2)]) {
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     if (req.method === "OPTIONS") {
       res.setHeader("Access-Control-Allow-Methods", "GET, POST");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Lab-Access");
       return res.writeHead(204).end();
     }
     req.headers.host = "127.0.0.1:4178";

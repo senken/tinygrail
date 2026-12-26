@@ -8,7 +8,7 @@ import { openAsBlob, createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 import { validate } from "./gene/study/capture-format.mjs";
 
 const dir = join(process.env.TG3D_ROOT || "G:/models/tg3d", "bili");
@@ -119,12 +119,12 @@ export function prioritize(sources, fast) {
   const tier = (s) => Math.min(60, Math.round(fpsOf(s) || nominal));
   return sources.sort((a, b) => (fast && tier(b) - tier(a)) || b.q - a.q);
 }
-async function download(input, signal, send, quality, local) {
+async function download(input, signal, send, quality, authorized) {
   const fast = quality === "fast";
   if (fast) quality = 0;
   if (quality !== 0 && !grades.includes(quality)) reject("未知清晰度");
   const { id, page } = await parseLink(input, signal);
-  const credentials = local ? memberHeaders() : {};
+  const credentials = authorized ? memberHeaders() : {};
   let hits = bv.test(id) ? await cached(id + "-" + page) : [];
   const exact = hits.find((x) => x.quality === (quality || grades[0]));
   if (exact && !fast) return exact;
@@ -417,6 +417,29 @@ async function reviewVideo(key, res, send) {
     reviewing = undefined;
   }
 }
+// Pairing is scoped to this lab process. The proxy sets x-lab-lan itself.
+let accessCode = randomBytes(9).toString("base64url");
+function paired(req) {
+  const supplied = Buffer.from(req.headers["x-lab-access"] ?? "");
+  const expected = Buffer.from(accessCode);
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
+const removing = new Set();
+async function deleteCache(key, updated) {
+  if (downloading || reviewing === key || saving.has(key) || removing.has(key))
+    reject("视频正在处理，请稍后再删除");
+  removing.add(key);
+  try {
+    const item = JSON.parse(await readFile(meta(key), "utf8"));
+    if (!Number.isFinite(updated) || updated !== item.updated || item.key !== key)
+      reject("缓存已更新，请刷新列表后再确认");
+    const review = fileURLToPath(new URL("./gene/mocap/" + key + ".arms.json", import.meta.url));
+    // Keep metadata until all payloads have been removed. Retries are idempotent.
+    for (const file of [review, track(key), movie(key), meta(key)]) await rm(file, { force: true });
+  } finally {
+    removing.delete(key);
+  }
+}
 let downloading = false;
 const saving = new Set();
 export async function bili(path, req, res, local = !req.headers["x-lab-lan"]) {
@@ -433,8 +456,17 @@ export async function bili(path, req, res, local = !req.headers["x-lab-lan"]) {
   const send = (data) => res.write(JSON.stringify(data) + "\n");
   try {
     await mkdir(dir, { recursive: true });
+    const authorized = local || paired(req);
+    const denied = () =>
+      res.writeHead(403).end(JSON.stringify({ error: "请先输入主机的局域网访问码" }));
+    if (post && path === "bili/access") {
+      if (!local) return denied();
+      const { action } = await body(req, 512);
+      if (action === "reset") accessCode = randomBytes(9).toString("base64url");
+      return res.end(JSON.stringify({ code: accessCode }));
+    }
     if (post && path === "bili/login") {
-      if (!local) return res.writeHead(403).end();
+      if (!authorized) return denied();
       const { action } = await body(req, 512);
       return res.end(JSON.stringify(await login(action, dir, headers)));
     }
@@ -446,7 +478,8 @@ export async function bili(path, req, res, local = !req.headers["x-lab-lan"]) {
       return res.end(JSON.stringify(items.filter(Boolean).sort((a, b) => b.updated - a.updated)));
     }
     if (post && path === "bili/import") {
-      if (downloading) reject("已有视频正在下载，请稍后重试");
+      if (req.headers["x-lab-access"] && !authorized) return denied();
+      if (downloading || removing.size) reject("已有视频正在下载，请稍后重试");
       downloading = true;
       const controller = new AbortController();
       res.on("close", () => controller.abort());
@@ -458,7 +491,7 @@ export async function bili(path, req, res, local = !req.headers["x-lab-lan"]) {
           AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
           send,
           quality,
-          local
+          authorized
         );
         send({ item });
         return res.end();
@@ -467,14 +500,27 @@ export async function bili(path, req, res, local = !req.headers["x-lab-lan"]) {
       }
     }
     const [, key, kind, extra] = path.split("/");
-    if (extra !== undefined || !keyPattern.test(key) || !["video", "track", "arms"].includes(kind))
+    if (
+      extra !== undefined ||
+      !keyPattern.test(key) ||
+      !["video", "track", "arms", "delete"].includes(kind)
+    )
       return res.writeHead(404).end();
+    if (kind === "delete") {
+      if (!post) return res.writeHead(405).end();
+      if (!authorized) return denied();
+      const { updated } = await body(req, 512);
+      await deleteCache(key, updated);
+      return res.end(JSON.stringify({ removed: key }));
+    }
+    if (removing.has(key)) reject("视频正在删除");
     const item = await info(key);
     if (kind === "arms") {
       if (!post) return res.writeHead(405).end();
       await body(req, 512);
       if (!item.track) reject("请先完成身体识别");
       res.setHeader("Content-Type", "application/x-ndjson");
+      if (removing.has(key)) reject("视频正在删除");
       await reviewVideo(key, res, send);
       if (!res.destroyed) send({ item: { done: true } });
       return res.end();
@@ -487,10 +533,12 @@ export async function bili(path, req, res, local = !req.headers["x-lab-lan"]) {
       await pipeline(createReadStream(file), res);
       return;
     }
-    if (kind !== "track" || saving.size || reviewing === key) reject("暂时无法保存，请稍后重试");
+    if (kind !== "track" || removing.has(key) || saving.size || reviewing === key)
+      reject("暂时无法保存，请稍后重试");
     saving.add(key);
     try {
       const { data, hands, faces, limit } = await body(req, 256 * mb);
+      if ((await info(key)).updated !== item.updated) reject("视频缓存已变化，请刷新列表");
       validate(data);
       if (
         !["full", "right", "split"].includes(data.crop) ||
