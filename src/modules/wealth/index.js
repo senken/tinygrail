@@ -1,5 +1,5 @@
 import wealthArtwork from "./wealth.svg?inline";
-import base from "./preview/style.css?inline";
+import base from "./base.css?inline";
 import styles from "./wealth.css?inline";
 import view from "./view.html?inline";
 import rulesText from "./rules.html?inline";
